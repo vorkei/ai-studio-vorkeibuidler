@@ -1,0 +1,564 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VORKEI Platform API",
+    "version": "1.0.0",
+    "description": "Zdieľaný API kontrakt generovaný priamo zo Zod schém v shared/contracts/ (web, server, mobilný klient)."
+  },
+  "components": {
+    "schemas": {
+      "Attachment": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "mimeType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "previewUrl": {
+            "type": "string",
+            "minLength": 1
+          },
+          "textContent": {
+            "type": "string",
+            "maxLength": 204800
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "mimeType",
+          "sizeBytes"
+        ],
+        "additionalProperties": false
+      },
+      "Message": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant",
+              "system"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "createdAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attachments": {
+            "default": [],
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "image"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 180
+                },
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "previewUrl": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "textContent": {
+                  "type": "string",
+                  "maxLength": 204800
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "mimeType",
+                "sizeBytes"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "role",
+          "content",
+          "createdAt",
+          "attachments"
+        ],
+        "additionalProperties": false
+      },
+      "DraftRecord": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ownerScope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectTitle": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "promptDraft": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "savedAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "ownerScope",
+          "projectId",
+          "projectTitle",
+          "promptDraft",
+          "savedAt",
+          "schemaVersion"
+        ],
+        "additionalProperties": false
+      },
+      "ApiErrorCode": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string",
+        "enum": [
+          "VALIDATION_ERROR",
+          "OWNER_SCOPE_MISMATCH",
+          "PAYLOAD_TOO_LARGE",
+          "UNAUTHORIZED",
+          "RATE_LIMITED",
+          "NETWORK_ERROR",
+          "INTERNAL_ERROR"
+        ]
+      },
+      "ApiErrorResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "OWNER_SCOPE_MISMATCH",
+              "PAYLOAD_TOO_LARGE",
+              "UNAUTHORIZED",
+              "RATE_LIMITED",
+              "NETWORK_ERROR",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "fieldErrors": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "code",
+          "message",
+          "retryable"
+        ],
+        "additionalProperties": false
+      },
+      "MessageResponseEnvelope": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "assistant",
+                      "system"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attachments": {
+                    "default": [],
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "image"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 180
+                        },
+                        "mimeType": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "sizeBytes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "previewUrl": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "textContent": {
+                          "type": "string",
+                          "maxLength": 204800
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "name",
+                        "mimeType",
+                        "sizeBytes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "projectId",
+                  "role",
+                  "content",
+                  "createdAt",
+                  "attachments"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ok",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "OWNER_SCOPE_MISMATCH",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNAUTHORIZED",
+                  "RATE_LIMITED",
+                  "NETWORK_ERROR",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "fieldErrors": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DraftRecordResponseEnvelope": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "ownerScope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "projectTitle": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "promptDraft": {
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "savedAt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "schemaVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "ownerScope",
+                  "projectId",
+                  "projectTitle",
+                  "promptDraft",
+                  "savedAt",
+                  "schemaVersion"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ok",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "OWNER_SCOPE_MISMATCH",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNAUTHORIZED",
+                  "RATE_LIMITED",
+                  "NETWORK_ERROR",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "fieldErrors": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/api/messages": {
+      "post": {
+        "summary": "Odoslanie novej správy do projektu",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Validovaná odpoveď so správou",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/drafts/restore": {
+      "post": {
+        "summary": "Obnova konceptu viazaného na ownerScope",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRecord"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Autorizovaný a validovaný koncept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftRecordResponseEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

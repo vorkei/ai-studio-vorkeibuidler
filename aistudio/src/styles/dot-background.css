@@ -1,0 +1,50 @@
+/* Bodkované pozadie celej aplikácie.
+   Dojem hĺbky vzniká tým, že mriežka stojí a hýbe sa iba obsah nad ňou. Preto žiadny JavaScript ani animácia:
+   jedna pevná vrstva, ktorú prehliadač vykreslí raz. background-attachment: fixed sa nepoužíva, v iOS nefunguje. */
+:root {
+  --dot-gap: 10px;
+  --dot-color: rgba(255, 255, 255, 0.26);
+  /* Stred leží na hranici pixelov, bodka je tak na displejoch 2× a 3× ostrý štvorček 2 × 2 fyzické pixely. */
+  --dot-center: 5px;
+}
+/* Na bežnom monitore (1×) by hranica pixelov bodku rozdelila na štyri, preto stred jedného pixela a slabší odtieň. */
+@media (max-resolution: 1.49dppx) {
+  :root { --dot-center: 5.5px; --dot-color: rgba(255, 255, 255, 0.17); }
+}
+
+body { isolation: isolate; }
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle at var(--dot-center) var(--dot-center), var(--dot-color) 0.5px, transparent 0.5px);
+  background-size: var(--dot-gap) var(--dot-gap);
+}
+
+/* Veľké plochy bodky prepustia. Karty, správy, polia, kód a rozdiely ostávajú plné, aby sa dobre čítali. */
+#root,
+.topbar,
+.mtabs,
+.home,
+#workspaceView,
+.chat-panel,
+.canvas-panel,
+.canvas-tabs,
+.viewport-wrap,
+#editorView,
+.ed-main,
+.auth-gate { background: transparent; }
+.carbon-canvas {
+  background-color: transparent;
+  background-image: radial-gradient(58% 44% at 50% 0%, rgba(74, 222, 128, 0.055) 0%, rgba(74, 222, 128, 0) 100%);
+}
+
+/* Používateľ, ktorý si v systéme zapne vyšší kontrast, dostane čisté pozadie. */
+@media (prefers-contrast: more), (forced-colors: active) {
+  body::before { content: none; }
+}
+
+/* Rozmazanie by bodky v lište rozpilo. blur(0) namiesto none zachová správanie okien otváraných z lišty. */
+.topbar { -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); }

@@ -1,0 +1,37 @@
+{
+  "contractVersion": "1.0.0",
+  "schemas": {
+    "Attachment": {
+      "required": ["id", "kind", "name", "mimeType", "sizeBytes"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["text", "image"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sizeBytes": { "type": "integer" }
+      }
+    },
+    "Message": {
+      "required": ["id", "projectId", "role", "content", "createdAt", "attachments"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "minLength": 1 },
+        "attachments": { "type": "array" }
+      }
+    },
+    "DraftRecord": {
+      "required": ["ownerScope", "projectId", "projectTitle", "promptDraft", "savedAt", "schemaVersion"],
+      "properties": {
+        "ownerScope": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "projectTitle": { "type": "string", "maxLength": 160 },
+        "promptDraft": { "type": "string", "maxLength": 10000 },
+        "savedAt": { "type": "string", "minLength": 1 },
+        "schemaVersion": { "type": "integer" }
+      }
+    }
+  }
+}

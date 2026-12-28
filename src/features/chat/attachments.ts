@@ -1,0 +1,153 @@
+export type AttachmentKind = 'image' | 'text' | 'file';
+
+export interface ComposerAttachment {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** Temporary object URL for image previews — always revoked on remove/send/unmount. */
+  objectUrl?: string;
+  /** Stored text content for pasted .txt files so prompts retain full payload. */
+  textContent?: string;
+  previewText?: string;
+  lineCount?: number;
+}
+
+export const PASTE_TEXT_CHAR_THRESHOLD = 250;
+export const PASTE_TEXT_LINE_THRESHOLD = 8;
+
+const MAX_READABLE_TEXT_BYTES = 256 * 1024;
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/svg+xml',
+]);
+
+let attachmentSeq = 0;
+function nextId(prefix: string): string {
+  attachmentSeq += 1;
+  return `${prefix}-${Date.now()}-${attachmentSeq}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+export function countLines(text: string): number {
+  if (!text) return 0;
+  return text.split(/\r?\n/).length;
+}
+
+/** True when pasted text exceeds 250 chars or 8 lines and should become a .txt attachment. */
+export function shouldConvertTextToFile(text: string): boolean {
+  if (!text) return false;
+  return text.length > PASTE_TEXT_CHAR_THRESHOLD || countLines(text) > PASTE_TEXT_LINE_THRESHOLD;
+}
+
+export function createTextAttachment(text: string, index: number): ComposerAttachment {
+  const bytes = new Blob([text], { type: 'text/plain;charset=utf-8' }).size;
+  const normalizedPreview = text.replace(/\s+/g, ' ').trim().slice(0, 140);
+  return {
+    id: nextId('txt'),
+    kind: 'text',
+    name: `vlozeny-text-${index}.txt`,
+    mimeType: 'text/plain',
+    sizeBytes: bytes,
+    textContent: text,
+    previewText: normalizedPreview,
+    lineCount: countLines(text),
+  };
+}
+
+function isTextLikeFile(file: File): boolean {
+  if (file.type.startsWith('text/')) return true;
+  if (file.type === 'application/json' || file.type === 'application/xml') return true;
+  return /\.(txt|md|json|log|csv|ts|tsx|js|jsx|mjs|css|html|xml|yml|yaml|sql|sh)$/i.test(file.name);
+}
+
+export async function createFileAttachment(file: File, fallbackName?: string): Promise<ComposerAttachment> {
+  const rawName = (file.name || fallbackName || 'priloha').trim();
+  const safeName = rawName.replace(/[\\/:*?"<>|]/g, '_') || 'priloha';
+
+  if (file.type.startsWith('image/') && ALLOWED_IMAGE_MIMES.has(file.type)) {
+    return {
+      id: nextId('img'),
+      kind: 'image',
+      name: safeName,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      objectUrl: URL.createObjectURL(file),
+    };
+  }
+
+  if (isTextLikeFile(file) && file.size <= MAX_READABLE_TEXT_BYTES) {
+    try {
+      const content = await file.text();
+      return {
+        id: nextId('doc'),
+        kind: 'text',
+        name: safeName,
+        mimeType: file.type || 'text/plain',
+        sizeBytes: file.size,
+        textContent: content,
+        previewText: content.replace(/\s+/g, ' ').trim().slice(0, 140),
+        lineCount: countLines(content),
+      };
+    } catch {
+      /* fallback to generic file entry */
+    }
+  }
+
+  return {
+    id: nextId('file'),
+    kind: 'file',
+    name: safeName,
+    mimeType: file.type || 'application/octet-stream',
+    sizeBytes: file.size,
+  };
+}
+
+export function revokeAttachmentUrl(attachment: ComposerAttachment | null | undefined): void {
+  if (!attachment?.objectUrl) return;
+  try {
+    URL.revokeObjectURL(attachment.objectUrl);
+  } catch {
+    /* ignore revoked URLs */
+  }
+}
+
+/**
+ * Formats user prompt plus attached files/images into a clean plain-text message
+ * so the existing store generate(text) flow displays & uses attached context cleanly.
+ */
+export function formatPromptWithAttachments(
+  text: string,
+  attachments: readonly ComposerAttachment[],
+): string {
+  const trimmed = text.trim();
+  if (attachments.length === 0) return trimmed;
+
+  const sections = attachments.map(att => {
+    if (att.kind === 'image') {
+      return `[Príloha obrázok: ${att.name} (${formatBytes(att.sizeBytes)})]`;
+    }
+    if (att.kind === 'text' && att.textContent) {
+      const snippet =
+        att.textContent.length > 1600
+          ? `${att.textContent.slice(0, 1600)}\n… (${att.lineCount ?? countLines(att.textContent)} riadkov celkom)`
+          : att.textContent;
+      return `[Príloha ${att.name} · ${formatBytes(att.sizeBytes)}]\n${snippet}`;
+    }
+    return `[Príloha súbor: ${att.name} (${formatBytes(att.sizeBytes)})]`;
+  });
+
+  return trimmed ? `${trimmed}\n\n${sections.join('\n\n')}` : sections.join('\n\n');
+}

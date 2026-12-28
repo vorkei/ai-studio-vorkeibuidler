@@ -1,0 +1,237 @@
+:root {
+  --color-bg: #f7f5f2;
+  --color-surface: #ffffff;
+  --color-text: #1f2933;
+  --color-text-muted: #6b7280;
+  --color-primary: #e05d44;
+  --color-primary-hover: #c94b34;
+  --color-primary-disabled: #f0b4aa;
+  --color-secondary: #2f6f6a;
+  --color-secondary-hover: #255a56;
+  --color-secondary-disabled: #a9c8c5;
+  --color-ghost: #4b5563;
+  --color-ghost-hover: #111827;
+  --color-border: #e5e0d8;
+  --radius-lg: 1rem;
+  --radius-md: 0.75rem;
+  --shadow: 0 10px 30px rgba(31, 41, 51, 0.08);
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--color-bg);
+  color: var(--color-text);
+  line-height: 1.5;
+}
+
+.app {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-6) var(--space-4);
+}
+
+.app__header {
+  text-align: center;
+  margin-bottom: var(--space-8);
+}
+
+.app__title {
+  margin: 0;
+  font-size: 1.75rem;
+}
+
+.app__subtitle {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+}
+
+.app__main {
+  width: 100%;
+  max-width: 22rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.timer-display {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: var(--space-8) var(--space-6);
+  text-align: center;
+}
+
+.timer-status {
+  margin: 0 0 var(--space-2);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+}
+
+.timer-status[data-status="running"] {
+  color: var(--color-secondary);
+}
+
+.timer-status[data-status="finished"] {
+  color: var(--color-primary);
+}
+
+.timer-time {
+  margin: 0;
+  font-size: 4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.btn {
+  appearance: none;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-6);
+  font-size: 1.05rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 3.5rem;
+  transition: background-color 0.15s ease, transform 0.05s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+}
+
+.btn:focus-visible {
+  outline: 3px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  grid-column: 1 / -1;
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.btn-primary:disabled {
+  background: var(--color-primary-disabled);
+}
+
+.btn-secondary {
+  background: var(--color-secondary);
+  color: #fff;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-secondary-hover);
+}
+
+.btn-secondary:disabled {
+  background: var(--color-secondary-disabled);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--color-ghost);
+  border: 1px solid var(--color-border);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  color: var(--color-ghost-hover);
+  border-color: var(--color-ghost);
+}
+
+.cycle-counter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-6);
+}
+
+.cycle-counter__label {
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+}
+
+.cycle-counter__value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-primary);
+}
+
+.app__footer {
+  margin-top: auto;
+  padding-top: var(--space-8);
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}
+
+@media (min-width: 480px) {
+  .app__title {
+    font-size: 2rem;
+  }
+
+  .app__main {
+    max-width: 24rem;
+  }
+
+  .timer-time {
+    font-size: 4.5rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .app {
+    padding: var(--space-10) var(--space-6);
+  }
+
+  .app__main {
+    max-width: 26rem;
+    gap: var(--space-8);
+  }
+
+  .timer-time {
+    font-size: 5rem;
+  }
+
+  .btn {
+    font-size: 1.15rem;
+    min-height: 3.75rem;
+  }
+}

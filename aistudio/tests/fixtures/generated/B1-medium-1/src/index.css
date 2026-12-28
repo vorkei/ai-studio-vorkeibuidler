@@ -1,0 +1,227 @@
+:root {
+  --color-primary: #e74c3c;
+  --color-secondary: #2c3e50;
+  --color-background: #f5f5f5;
+  --color-surface: #ffffff;
+  --color-text: #333333;
+  --color-text-light: #777777;
+  --color-success: #27ae60;
+  --color-warning: #f39c12;
+  --spacing-xs: 0.5rem;
+  --spacing-sm: 1rem;
+  --spacing-md: 1.5rem;
+  --spacing-lg: 2rem;
+  --spacing-xl: 3rem;
+  --border-radius: 8px;
+  --box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  --font-size-sm: 1rem;
+  --font-size-md: 1.25rem;
+  --font-size-lg: 2rem;
+  --font-size-xl: 3rem;
+  --transition: all 0.3s ease;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  line-height: 1.5;
+  color: var(--color-text);
+  background-color: var(--color-background);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--spacing-sm);
+}
+
+.app-layout__header {
+  text-align: center;
+  padding: var(--spacing-md) var(--spacing-sm);
+  background-color: var(--color-surface);
+  border-radius: var(--border-radius);
+  box-shadow: var(--box-shadow);
+  margin-bottom: var(--spacing-lg);
+}
+
+.app-layout__header h1 {
+  font-size: var(--font-size-lg);
+  color: var(--color-secondary);
+}
+
+.app-layout__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-md);
+}
+
+.app-layout__footer {
+  text-align: center;
+  padding: var(--spacing-md);
+  color: var(--color-text-light);
+  font-size: var(--font-size-sm);
+  margin-top: auto;
+}
+
+.pomodoro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-lg);
+  width: 100%;
+  max-width: 500px;
+  background-color: var(--color-surface);
+  padding: var(--spacing-xl);
+  border-radius: var(--border-radius);
+  box-shadow: var(--box-shadow);
+}
+
+.timer-display {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  color: var(--color-primary);
+  font-family: monospace;
+  letter-spacing: 0.1em;
+}
+
+.control-buttons {
+  display: flex;
+  gap: var(--spacing-sm);
+  width: 100%;
+  justify-content: center;
+}
+
+.btn {
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--font-size-md);
+  border: none;
+  border-radius: var(--border-radius);
+  cursor: pointer;
+  transition: var(--transition);
+  font-weight: 600;
+  min-width: 120px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.btn-start {
+  background-color: var(--color-primary);
+  color: white;
+}
+
+.btn-start:hover:not(:disabled) {
+  background-color: #c0392b;
+}
+
+.btn-pause {
+  background-color: var(--color-warning);
+  color: white;
+}
+
+.btn-pause:hover:not(:disabled) {
+  background-color: #d38c10;
+}
+
+.btn-reset {
+  background-color: var(--color-secondary);
+  color: white;
+}
+
+.btn-reset:hover:not(:disabled) {
+  background-color: #1a252f;
+}
+
+.counter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-md);
+  color: var(--color-text-light);
+}
+
+.counter__label {
+  font-weight: 500;
+}
+
+.counter__value {
+  font-weight: 700;
+  color: var(--color-success);
+}
+
+@media (max-width: 768px) {
+  .pomodoro {
+    padding: var(--spacing-lg);
+  }
+
+  .timer-display {
+    font-size: 2.5rem;
+  }
+
+  .btn {
+    padding: var(--spacing-sm) var(--spacing-lg);
+    min-width: 100px;
+  }
+
+  .control-buttons {
+    flex-direction: column;
+    gap: var(--spacing-sm);
+  }
+}
+
+@media (max-width: 480px) {
+  .timer-display {
+    font-size: 2rem;
+  }
+
+  .btn {
+    width: 100%;
+    padding: var(--spacing-sm);
+  }
+
+  .app-layout {
+    padding: var(--spacing-xs);
+  }
+
+  .pomodoro {
+    padding: var(--spacing-md);
+    width: 100%;
+  }
+}
+
+@media (min-width: 1024px) {
+  .timer-display {
+    font-size: 4rem;
+  }
+
+  .btn {
+    padding: var(--spacing-md) var(--spacing-lg);
+    min-width: 140px;
+  }
+}

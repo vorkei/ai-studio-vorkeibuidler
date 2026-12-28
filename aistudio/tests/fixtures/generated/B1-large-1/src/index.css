@@ -1,0 +1,271 @@
+:root {
+  --color-bg: #faf7f5;
+  --color-surface: #ffffff;
+  --color-primary: #e5484d;
+  --color-primary-hover: #d13438;
+  --color-primary-disabled: #f0b8ba;
+  --color-secondary: #30a46c;
+  --color-secondary-hover: #298a5d;
+  --color-secondary-disabled: #b5dcc7;
+  --color-ghost: #6b7280;
+  --color-ghost-hover: #374151;
+  --color-ghost-disabled: #d1d5db;
+  --color-text: #1f2937;
+  --color-text-muted: #6b7280;
+  --color-border: #e5e7eb;
+  --radius-lg: 1rem;
+  --radius-md: 0.75rem;
+  --shadow-card: 0 4px 24px rgba(31, 41, 55, 0.08);
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--color-bg);
+  color: var(--color-text);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  min-height: 100vh;
+  display: flex;
+}
+
+.app-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4);
+  width: 100%;
+}
+
+.app-shell__header {
+  text-align: center;
+  margin-bottom: var(--space-6);
+}
+
+.app-shell__title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.app-shell__subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+}
+
+.app-shell__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.app-shell__footer {
+  text-align: center;
+  margin-top: var(--space-8);
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}
+
+.timer-display {
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+}
+
+.timer-status {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.timer-time {
+  margin: 0;
+  font-size: 4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--color-primary);
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.btn {
+  appearance: none;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-2);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  min-height: 3.5rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  touch-action: manipulation;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:focus-visible {
+  outline: 3px solid rgba(229, 72, 77, 0.45);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.btn-primary:disabled {
+  background: var(--color-primary-disabled);
+}
+
+.btn-secondary {
+  background: var(--color-secondary);
+  color: #ffffff;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-secondary-hover);
+}
+
+.btn-secondary:disabled {
+  background: var(--color-secondary-disabled);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--color-ghost);
+  border: 2px solid var(--color-border);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  color: var(--color-ghost-hover);
+  border-color: var(--color-ghost);
+}
+
+.btn-ghost:disabled {
+  color: var(--color-ghost-disabled);
+  border-color: var(--color-border);
+}
+
+.cycle-counter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--color-surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-4);
+}
+
+.cycle-counter__icon {
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.cycle-counter__text {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+@media (min-width: 480px) {
+  .app-shell {
+    padding: var(--space-10) var(--space-6);
+  }
+
+  .app-shell__title {
+    font-size: 1.75rem;
+  }
+
+  .timer-time {
+    font-size: 4.75rem;
+  }
+
+  .btn {
+    font-size: 1.05rem;
+    min-height: 3.75rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .app-shell {
+    max-width: 30rem;
+  }
+
+  .timer-display {
+    padding: var(--space-10) var(--space-6);
+  }
+
+  .timer-time {
+    font-size: 5.5rem;
+  }
+
+  .controls {
+    gap: var(--space-4);
+  }
+
+  .btn {
+    min-height: 4rem;
+    font-size: 1.1rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-shell {
+    max-width: 32rem;
+  }
+
+  .app-shell__title {
+    font-size: 2rem;
+  }
+
+  .timer-time {
+    font-size: 6rem;
+  }
+}

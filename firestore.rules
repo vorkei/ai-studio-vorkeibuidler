@@ -1,0 +1,227 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default deny all.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isOwnedParentProject(userId, projectId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints (called on BOTH create & update) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomeDraft(data, userId) {
+      return data.keys().hasAll(['ownerScope', 'projectId', 'projectTitle', 'promptDraft', 'schemaVersion', 'savedAt'])
+        && data.keys().hasOnly(['ownerScope', 'projectId', 'projectTitle', 'promptDraft', 'schemaVersion', 'savedAt'])
+        && data.ownerScope is string && data.ownerScope == userId && isValidId(data.ownerScope)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.projectTitle is string && data.projectTitle.size() <= 160
+        && data.promptDraft is string && data.promptDraft.size() <= 10000
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.savedAt is timestamp;
+    }
+
+    function isValidProject(data, userId, projectId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'isPublic', 'liveSnapshotId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == projectId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.isPublic is bool
+        && (!('liveSnapshotId' in data) || (data.liveSnapshotId is string && data.liveSnapshotId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, userId, projectId, messageId) {
+      return data.keys().hasAll(['id', 'projectId', 'ownerId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'projectId', 'ownerId', 'role', 'content', 'createdAt'])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.role is string && data.role in ['user', 'assistant', 'system']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSnapshot(data, userId, projectId, snapshotId) {
+      return data.keys().hasAll(['id', 'projectId', 'ownerId', 'v', 'prompt', 'kind', 'time', 'html', 'pinned', 'createdAt'])
+        && data.keys().hasOnly(['id', 'projectId', 'ownerId', 'v', 'prompt', 'kind', 'time', 'html', 'pinned', 'parentId', 'createdAt'])
+        && data.id is string && data.id == snapshotId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.v is int && data.v >= 1 && data.v <= 10000
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000
+        && data.kind is string && data.kind.size() >= 1 && data.kind.size() <= 64
+        && data.time is string && data.time.size() >= 1 && data.time.size() <= 32
+        && data.html is string && data.html.size() <= 500000
+        && data.pinned is bool
+        && (!('parentId' in data) || (data.parentId is string && data.parentId.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Private PII profile — strictly owner only.
+    match /users/{userId}/private/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(docId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'profile'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'profile'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'profile';
+    }
+
+    // Synced Home draft — strictly owner only.
+    match /users/{userId}/drafts/{draftId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(draftId);
+      allow list: if isVerifiedOwner(userId) && isValidId(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && draftId == 'current'
+        && isValidHomeDraft(incoming(), userId)
+        && incoming().savedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && draftId == 'current'
+        && isValidHomeDraft(incoming(), userId)
+        && incoming().ownerScope == existing().ownerScope
+        && incoming().savedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'projectTitle', 'promptDraft', 'schemaVersion', 'savedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(draftId);
+    }
+
+    // Projects & subcollections.
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(projectId);
+      allow list: if isVerifiedOwner(userId) && isValidId(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId, projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId, projectId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'isPublic', 'liveSnapshotId', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(projectId);
+
+      // Messages subcollection (Master Gate checks parent project ownership).
+      match /messages/{messageId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(messageId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), userId, projectId, messageId)
+          && incoming().createdAt == request.time
+          && isOwnedParentProject(userId, projectId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), userId, projectId, messageId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['content'])
+          && isOwnedParentProject(userId, projectId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(messageId);
+      }
+
+      // Snapshots subcollection (Master Gate checks parent project ownership).
+      match /snapshots/{snapshotId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(snapshotId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(snapshotId)
+          && isValidSnapshot(incoming(), userId, projectId, snapshotId)
+          && incoming().createdAt == request.time
+          && isOwnedParentProject(userId, projectId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(snapshotId)
+          && isValidSnapshot(incoming(), userId, projectId, snapshotId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'prompt', 'html'])
+          && isOwnedParentProject(userId, projectId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(snapshotId);
+      }
+    }
+  }
+}

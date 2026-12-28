@@ -1,0 +1,2258 @@
+{
+  "version": 2,
+  "fixtureStatus": "NOT TESTED: baseline specifications are concrete, but application fixtures and browser assertions have not been executed.",
+  "cases": [
+    {
+      "id": "new-1",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Termíny autoservisu",
+      "tags": [],
+      "prompt": "Mám dve zdvíhacie plošiny. Potrebujem zapisovať opravy áut na konkrétnu plošinu a čas, aby som zákazníkom nesľúbil rovnaké miesto dvakrát.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj opravu A na plošinu 1 od 09:00 do 10:00.",
+          "expect": "V rozvrhu plošiny 1 je jediný blok A.",
+          "regression": false
+        },
+        {
+          "action": "Skús pridať opravu B na plošinu 1 od 09:30 do 10:30.",
+          "expect": "Zobrazí sa kolízia; oprava B sa neuloží.",
+          "regression": false
+        },
+        {
+          "action": "Pridaj opravu B v rovnakom čase na plošinu 2.",
+          "expect": "Obe opravy sú uložené na rôznych plošinách.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-2",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Faktúry dielne",
+      "tags": [],
+      "prompt": "Chcem vystaviť skúšobnú faktúru s IČO, položkami a DPH. Sadzbu si zadám sám, všetky sumy prosím na centy. Nepotrebujem skutočné odosielanie.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Vyplň IČO 00000000 a pridaj 3 kusy po 0,10 € so skúšobnou DPH 20 %.",
+          "expect": "Základ je 0,30 €, DPH 0,06 €, spolu 0,36 €.",
+          "regression": false
+        },
+        {
+          "action": "Zmeň počet kusov na 4 a ulož doklad.",
+          "expect": "Spolu je 0,48 € a IČO zostáva 00000000.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku a otvor uloženú faktúru.",
+          "expect": "Doklad obsahuje 4 kusy a sumu 0,48 €.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-3",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Cenové ponuky",
+      "tags": [],
+      "prompt": "Pre zákazku potrebujem ponuku s materiálom a prácou. Keď mením počet kusov, musí sa zmeniť aj výsledná cena.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj materiál 2 × 15 € a prácu 1 × 30 €.",
+          "expect": "Ponuka spolu stojí 60 €.",
+          "regression": false
+        },
+        {
+          "action": "Zmeň materiál na 3 kusy.",
+          "expect": "Celková cena sa zmení na 75 €.",
+          "regression": false
+        },
+        {
+          "action": "Vymaž položku práca.",
+          "expect": "Zostáva materiál za 45 €.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-4",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Objednávky pekárne",
+      "tags": [],
+      "prompt": "Ráno sa strácame v objednávkach pečiva. Ukáž mi zvlášť tie na vyzdvihnutie a vybavené.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj objednávku TEST-PEČIVO s 5 rožkami.",
+          "expect": "Nevybavené objednávky obsahujú TEST-PEČIVO s počtom 5.",
+          "regression": false
+        },
+        {
+          "action": "Označ TEST-PEČIVO za vydanú.",
+          "expect": "Nevybavený zoznam ju neobsahuje.",
+          "regression": false
+        },
+        {
+          "action": "Otvor vybavené objednávky.",
+          "expect": "TEST-PEČIVO je zobrazená práve raz.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-5",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Sklad náradia",
+      "tags": [
+        "ambiguous"
+      ],
+      "prompt": "Sprav mi sklad náradia s príjmom a výdajom.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Prijmi 3 kusy položky Vŕtačka.",
+          "expect": "Sklad ukazuje 3 kusy.",
+          "regression": false
+        },
+        {
+          "action": "Vydaj 2 vŕtačky.",
+          "expect": "Zostatok je 1 kus.",
+          "regression": false
+        },
+        {
+          "action": "Pokús sa vydať ďalšie 2 kusy.",
+          "expect": "Výdaj sa odmietne a zostatok zostane 1.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-6",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Nočné zmeny",
+      "tags": [],
+      "prompt": "U nás sa robí aj cez polnoc. Potrebujem evidenciu dochádzky bez toho, aby nočná zmena vyzerala ako záporný čas.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Zapíš zmenu TEST od 26. 12. 22:00 do 27. 12. 06:00.",
+          "expect": "Trvanie zmeny je 8 hodín.",
+          "regression": false
+        },
+        {
+          "action": "Pridaj 30-minútovú prestávku.",
+          "expect": "Odpracovaný čas je 7 hodín 30 minút.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku a otvor zmenu TEST.",
+          "expect": "Začiatok, koniec a prestávka zostali zachované.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-7",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Kartotéka klientov",
+      "tags": [],
+      "prompt": "Chcem jednoduchú kartotéku klientov s poznámkou a hľadaním podľa mena. Stačia vymyslené mená Klient A a Klient B.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Ulož Klient A s poznámkou Preferuje ráno.",
+          "expect": "Karta Klient A zobrazuje uvedenú poznámku.",
+          "regression": false
+        },
+        {
+          "action": "Pridaj Klient B a vyhľadaj Klient A.",
+          "expect": "Výsledok obsahuje A a neobsahuje B.",
+          "regression": false
+        },
+        {
+          "action": "Vymaž vyhľadávanie.",
+          "expect": "Obe karty sú znova viditeľné.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-8",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Miesta na kurze",
+      "tags": [],
+      "prompt": "Organizujem kurz pre najviac troch ľudí. Nech sa nedá omylom prihlásiť štvrtý.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Nastav kapacitu 3 a prihlás Účastník 1 až 3.",
+          "expect": "Voľné miesta sú 0.",
+          "regression": false
+        },
+        {
+          "action": "Skús prihlásiť Účastník 4.",
+          "expect": "Kapacita sa neprekročí a zobrazí sa plný kurz.",
+          "regression": false
+        },
+        {
+          "action": "Zruš prihlášku Účastník 2.",
+          "expect": "Voľné miesta sa zvýšia na 1.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-9",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Pomodoro",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Pri učení chcem 25 minút práce a potom krátku prestávku. Aj keď zavriem notebook, čas sa má počítať ďalej.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Spusti pracovný blok na 25 minút a posuň čas o 5 minút.",
+          "expect": "Zostáva 20 minút, dokončené bloky sú 0.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku počas toho istého bloku.",
+          "expect": "Zostáva približne 20 minút, nie znovu 25.",
+          "regression": false
+        },
+        {
+          "action": "Uspi stránku na 21 minút a potom ju zobuď.",
+          "expect": "Pracovný blok je dokončený práve raz; čas nie je záporný.",
+          "regression": false
+        },
+        {
+          "action": "Stlač nový štart dvakrát za sebou.",
+          "expect": "Beží jediný nový blok a počet dokončených sa nezvýši.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-10",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Parkovací lístok",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Potrebujem odpočet zaplateného parkovania, aby som videl, kedy mi končí lístok.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Nastav parkovanie na 60 minút a nechaj uplynúť 10 minút.",
+          "expect": "Lístok ukazuje zostávajúcich 50 minút.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku po týchto 10 minútach.",
+          "expect": "Čas skončenia lístka sa nezmení.",
+          "regression": false
+        },
+        {
+          "action": "Nechaj zariadenie spať 55 minút a obnov viditeľnosť.",
+          "expect": "Lístok je označený ako skončený a odpočet je 0.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-11",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Stopky zásahu",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Servisáci potrebujú stopky pre jeden zásah. Pauza sa nemá účtovať ako práca.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Spusti zásah, posuň čas o 120 sekúnd a pozastav ho.",
+          "expect": "Odpracované sú 2 minúty.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku počas pauzy.",
+          "expect": "Stopky zostanú pozastavené na 2 minútach.",
+          "regression": false
+        },
+        {
+          "action": "Pokračuj a nechaj zariadenie spať ďalšie 3 minúty.",
+          "expect": "Celkový čas práce je 5 minút.",
+          "regression": false
+        },
+        {
+          "action": "Ukonči zásah dvakrát.",
+          "expect": "História obsahuje jeden zásah s časom 5 minút.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-12",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Varenie cestovín",
+      "tags": [
+        "process",
+        "ambiguous"
+      ],
+      "prompt": "Urob mi kuchynský časovač, pri ktorom nezabudnem na cestoviny.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Bez zadania dĺžky otvor obrazovku časovača.",
+          "expect": "Zobrazuje sa kladná upraviteľná predvolená dĺžka, nič sa nespustí samo.",
+          "regression": false
+        },
+        {
+          "action": "Nastav 8 minút, spusti a po 2 minútach obnov stránku.",
+          "expect": "Zostáva približne 6 minút.",
+          "regression": false
+        },
+        {
+          "action": "Nechaj zariadenie spať 7 minút a vráť sa.",
+          "expect": "Zobrazí sa dokončenie varenia raz a zostáva 0.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-13",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Doručenie obedov",
+      "tags": [],
+      "prompt": "Potrebujem zoznam rozvozov s adresou zóny A alebo B a počtom obedov. Použi len vymyslené adresy.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj rozvoz R1 do zóny A s 2 obedmi a R2 do B s 3 obedmi.",
+          "expect": "Celkový počet obedov je 5.",
+          "regression": false
+        },
+        {
+          "action": "Vyfiltruj zónu A.",
+          "expect": "Zobrazí sa iba R1 s 2 obedmi.",
+          "regression": false
+        },
+        {
+          "action": "Označ R1 za doručený a zruš filter.",
+          "expect": "R1 je doručený, R2 zostáva čakajúci.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-14",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Výdavky živnostníka",
+      "tags": [],
+      "prompt": "Chcem vedieť, koľko som tento mesiac minul za materiál a dopravu.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj materiál 12,50 € a dopravu 7,50 € do rovnakého mesiaca.",
+          "expect": "Mesačný súčet je 20,00 €.",
+          "regression": false
+        },
+        {
+          "action": "Presuň dopravu do ďalšieho mesiaca.",
+          "expect": "Pôvodný mesiac ukazuje 12,50 €.",
+          "regression": false
+        },
+        {
+          "action": "Vyber ďalší mesiac.",
+          "expect": "Doprava 7,50 € sa zobrazuje len v tomto mesiaci.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-15",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Reklamácie obchodu",
+      "tags": [],
+      "prompt": "Reklamácie chcem mať v poradí prijatia, s označením otvorená alebo vyriešená a s číslom dokladu.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj reklamácie D-01 a D-02 v tomto poradí.",
+          "expect": "Zoznam zobrazuje D-01 pred D-02.",
+          "regression": false
+        },
+        {
+          "action": "Vyrieš D-01 a zapni filter otvorené.",
+          "expect": "Viditeľná zostane iba D-02.",
+          "regression": false
+        },
+        {
+          "action": "Vyhľadaj D-01 medzi všetkými reklamáciami.",
+          "expect": "Nájde sa vyriešená reklamácia so správnym číslom.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-16",
+      "kind": "new",
+      "locale": "sk",
+      "title": "Požičovňa",
+      "tags": [
+        "ambiguous"
+      ],
+      "prompt": "Potrebujem prehľad požičaných vecí a toho, čo je ešte voľné.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Pridaj vec Stan s počtom 1 a požičaj ju Zákazníkovi TEST.",
+          "expect": "Voľný počet stanov je 0.",
+          "regression": false
+        },
+        {
+          "action": "Pokús sa požičať Stan ďalšiemu zákazníkovi.",
+          "expect": "Druhá výpožička nevznikne.",
+          "regression": false
+        },
+        {
+          "action": "Vráť prvú výpožičku.",
+          "expect": "Stan je opäť voľný s počtom 1.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-17",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Rezervace místnosti",
+      "tags": [],
+      "prompt": "Potřebuji rezervovat zasedačku po půlhodinách a vidět, kdy je obsazená.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Rezervuj místnost Modrá od 10:00 do 11:00.",
+          "expect": "Rozvrh obsahuje jeden blok Modrá na hodinu.",
+          "regression": false
+        },
+        {
+          "action": "Zkus rezervovat Modrou od 10:30 do 11:30.",
+          "expect": "Zobrazí se překryv a druhá rezervace nevznikne.",
+          "regression": false
+        },
+        {
+          "action": "Zruš původní rezervaci a přidej termín 10:30.",
+          "expect": "Nový termín se uloží.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-18",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Nabídky tiskárny",
+      "tags": [],
+      "prompt": "Počítáme nabídky na letáky. Chci zadat počet kusů a cenu za kus, pak uvidět cenu před tiskem.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Zadej 250 kusů za 0,40 Kč.",
+          "expect": "Nabídka ukáže 100,00 Kč.",
+          "regression": false
+        },
+        {
+          "action": "Změň počet na 300.",
+          "expect": "Výsledek je 120,00 Kč.",
+          "regression": false
+        },
+        {
+          "action": "Zadej záporný počet kusů.",
+          "expect": "Formulář ohlásí chybu a nabídku neuloží.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-19",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Knihovna",
+      "tags": [
+        "ambiguous"
+      ],
+      "prompt": "Udělej mi malou evidenci knih.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Přidej knihu Zkušební příběh.",
+          "expect": "Kniha je označená jako dostupná, aniž bych musel vyplnit nepovinnou poznámku.",
+          "regression": false
+        },
+        {
+          "action": "Půjč knihu čtenáři TEST.",
+          "expect": "Kniha není dostupná a ukazuje čtenáře TEST.",
+          "regression": false
+        },
+        {
+          "action": "Vrať knihu a obnov stránku.",
+          "expect": "Kniha zůstane dostupná.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-20",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Zakázky truhláře",
+      "tags": [],
+      "prompt": "Mám několik zakázek a potřebuji přehled, co čeká, na čem pracujeme a co už je hotové. Přesun nesmí zakázku zdvojit.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Přidej zakázku Police do sloupce Čeká.",
+          "expect": "Počet zakázek je 1.",
+          "regression": false
+        },
+        {
+          "action": "Přesuň Police do Rozpracováno.",
+          "expect": "Police je jen v novém sloupci a celkový počet zůstává 1.",
+          "regression": false
+        },
+        {
+          "action": "Označ zakázku jako hotovou a obnov stránku.",
+          "expect": "Police zůstane ve sloupci Hotovo.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-21",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Přestávka v dílně",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Chci desetiminutový odpočet přestávky, který se neztratí při obnovení stránky.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Spusť přestávku na 10 minut a posuň čas o 3 minuty.",
+          "expect": "Zbývá 7 minut.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku během přestávky.",
+          "expect": "Odpočet nezačne znovu od 10 minut.",
+          "regression": false
+        },
+        {
+          "action": "Nech zařízení spát 8 minut a vrať se.",
+          "expect": "Přestávka skončila jednou a odpočet ukazuje 0.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-22",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Příprava objednávky",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Balíme objednávky po dobu patnácti minut. Potřebuji vidět běžící přípravu i po zavření prohlížeče.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Spusť přípravu objednávky O-15 na 15 minut a posuň čas o 4 minuty.",
+          "expect": "O-15 má zbývajících 11 minut.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku s objednávkou O-15.",
+          "expect": "Stejná objednávka stále běží bez nového záznamu.",
+          "regression": false
+        },
+        {
+          "action": "Uspi zařízení na 12 minut a vrať se.",
+          "expect": "O-15 je připravená právě jednou.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-23",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Květinové objednávky",
+      "tags": [],
+      "prompt": "Na sobotu přijímáme kytice s osobním vyzvednutím. U každé potřebuji čas a počet kusů.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Ulož objednávku K-1 na sobotu 09:00 se 2 kyticemi.",
+          "expect": "Sobota obsahuje K-1 a 2 kusy.",
+          "regression": false
+        },
+        {
+          "action": "Změň vyzvednutí na 10:00.",
+          "expect": "K-1 je jen v čase 10:00.",
+          "regression": false
+        },
+        {
+          "action": "Přidej objednávku K-2 na neděli.",
+          "expect": "Sobotní filtr K-2 nezobrazuje.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-24",
+      "kind": "new",
+      "locale": "cs",
+      "title": "Poznámky ke klientům",
+      "tags": [],
+      "prompt": "Chci hledat klienty i bez háčků a čárek, poznámky mají zůstat uložené.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Ulož klienta Zkušební Říha s poznámkou Volat odpoledne.",
+          "expect": "Karta obsahuje poznámku.",
+          "regression": false
+        },
+        {
+          "action": "Vyhledej riha.",
+          "expect": "Výsledek obsahuje Zkušební Říha.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku a otevři kartu.",
+          "expect": "Poznámka Volat odpoledne zůstane uložená.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-25",
+      "kind": "new",
+      "locale": "en",
+      "title": "Workout intervals",
+      "tags": [
+        "process"
+      ],
+      "prompt": "I need alternating thirty-second exercise and ten-second rest rounds. Please keep the current round when I reload.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Start 3 rounds and advance the clock by 35 seconds.",
+          "expect": "Round 1 is in rest with 5 seconds remaining.",
+          "regression": false
+        },
+        {
+          "action": "Reload during that rest period.",
+          "expect": "Round 1 still has about 5 seconds of rest left.",
+          "regression": false
+        },
+        {
+          "action": "Suspend the page for 90 seconds and resume it.",
+          "expect": "All 3 rounds are complete; the completed workout count is 1.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-26",
+      "kind": "new",
+      "locale": "en",
+      "title": "Auction countdown",
+      "tags": [
+        "process"
+      ],
+      "prompt": "Show a countdown for my mock auction ending ten minutes from now. There is no bidding or real money involved.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Create mock auction A ending in 10 minutes and advance 2 minutes.",
+          "expect": "Auction A displays about 8 minutes remaining.",
+          "regression": false
+        },
+        {
+          "action": "Reload the auction page.",
+          "expect": "The original end time is preserved.",
+          "regression": false
+        },
+        {
+          "action": "Suspend the page for 9 minutes and resume.",
+          "expect": "Auction A is ended and its remaining time is 0.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-27",
+      "kind": "new",
+      "locale": "en",
+      "title": "Habit tracker",
+      "tags": [
+        "ambiguous"
+      ],
+      "prompt": "Help me keep track of my habits.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Add habit Read and mark today complete twice.",
+          "expect": "Today has one completion for Read, not two.",
+          "regression": false
+        },
+        {
+          "action": "Open tomorrow's habit view.",
+          "expect": "Read is not marked complete tomorrow.",
+          "regression": false
+        },
+        {
+          "action": "Reload today's view.",
+          "expect": "Today's single completion remains visible.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-28",
+      "kind": "new",
+      "locale": "en",
+      "title": "Volunteer shifts",
+      "tags": [],
+      "prompt": "We need volunteers for a food bank. Each shift has two places, and people should be able to cancel.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Create shift Morning with capacity 2 and add Volunteer A and B.",
+          "expect": "Morning has 0 places left.",
+          "regression": false
+        },
+        {
+          "action": "Try adding Volunteer C to Morning.",
+          "expect": "No third assignment is created.",
+          "regression": false
+        },
+        {
+          "action": "Cancel Volunteer B.",
+          "expect": "Morning shows 1 available place.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-29",
+      "kind": "new",
+      "locale": "en",
+      "title": "Recipe planner",
+      "tags": [],
+      "prompt": "Let me scale recipes for a different number of servings. Keep the original quantities available.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Create a 2-serving recipe with 200 grams of rice.",
+          "expect": "The original recipe displays 200 grams for 2 servings.",
+          "regression": false
+        },
+        {
+          "action": "Select 5 servings.",
+          "expect": "The scaled quantity is 500 grams.",
+          "regression": false
+        },
+        {
+          "action": "Return to 2 servings.",
+          "expect": "The quantity returns to 200 grams without rounding drift.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-30",
+      "kind": "new",
+      "locale": "en",
+      "title": "Event tickets",
+      "tags": [],
+      "prompt": "Make a simple demo ticket list for a twenty-seat event, with cancellations and a remaining-seat counter.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Book 19 seats for Demo Group.",
+          "expect": "The event shows 1 seat remaining.",
+          "regression": false
+        },
+        {
+          "action": "Attempt to book 2 more seats.",
+          "expect": "The booking is rejected and 1 seat remains.",
+          "regression": false
+        },
+        {
+          "action": "Cancel 3 seats from Demo Group.",
+          "expect": "The event now shows 4 seats remaining.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-31",
+      "kind": "new",
+      "locale": "en",
+      "title": "Expense dashboard",
+      "tags": [],
+      "prompt": "I want a small expenses dashboard with categories and a monthly total. Use sample entries, not bank connections.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Add Food 8.25 and Travel 11.75 for January.",
+          "expect": "January's total is 20.00.",
+          "regression": false
+        },
+        {
+          "action": "Filter to Food.",
+          "expect": "The category total is 8.25.",
+          "regression": false
+        },
+        {
+          "action": "Clear the category filter.",
+          "expect": "The total returns to 20.00.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-32",
+      "kind": "new",
+      "locale": "en",
+      "title": "Portfolio inquiries",
+      "tags": [],
+      "prompt": "I am a freelance illustrator. Give visitors a way to leave a demo inquiry and show me the inquiries locally.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Submit the inquiry form with an empty message.",
+          "expect": "A message error is shown and no inquiry is added.",
+          "regression": false
+        },
+        {
+          "action": "Submit sample name Demo with message Book cover.",
+          "expect": "The local inquiry list contains Book cover once.",
+          "regression": false
+        },
+        {
+          "action": "Mark the inquiry as answered.",
+          "expect": "Its badge changes to Answered without losing the message.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-33",
+      "kind": "new",
+      "locale": "en",
+      "title": "Flashcards",
+      "tags": [],
+      "prompt": "Create study cards with a question on one side and an answer on the other. I want to count the cards I get right.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Create a card asking 2 + 3 with answer 5 and open practice.",
+          "expect": "The question is visible while the answer is hidden.",
+          "regression": false
+        },
+        {
+          "action": "Reveal the answer and mark it correct.",
+          "expect": "The answer is 5 and the correct counter increases to 1.",
+          "regression": false
+        },
+        {
+          "action": "Return to the card list.",
+          "expect": "The original card is still present.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-34",
+      "kind": "new",
+      "locale": "en",
+      "title": "Support tickets",
+      "tags": [],
+      "prompt": "Our small team needs a queue of support requests with a priority and an open or closed status.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Create ticket T-1 as High and T-2 as Low.",
+          "expect": "Both tickets appear with their assigned priorities.",
+          "regression": false
+        },
+        {
+          "action": "Close T-1 and filter to Open.",
+          "expect": "Only T-2 appears.",
+          "regression": false
+        },
+        {
+          "action": "Search T-1 with all statuses enabled.",
+          "expect": "The closed ticket is found with its High priority.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-35",
+      "kind": "new",
+      "locale": "en",
+      "title": "Project board",
+      "tags": [],
+      "prompt": "I need a board for my renovation tasks, with columns for waiting, doing, and finished.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Add Paint wall to Waiting.",
+          "expect": "Waiting contains one task.",
+          "regression": false
+        },
+        {
+          "action": "Move Paint wall to Doing.",
+          "expect": "The task leaves Waiting and appears once in Doing.",
+          "regression": false
+        },
+        {
+          "action": "Reload the board.",
+          "expect": "Paint wall remains in Doing.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-36",
+      "kind": "new",
+      "locale": "en",
+      "title": "Garden inventory",
+      "tags": [],
+      "prompt": "Track seed packets and how many I have left after planting.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Add 12 packets of Demo Beans.",
+          "expect": "Demo Beans shows a balance of 12.",
+          "regression": false
+        },
+        {
+          "action": "Record planting 5 packets.",
+          "expect": "The balance becomes 7.",
+          "regression": false
+        },
+        {
+          "action": "Attempt to plant 8 packets.",
+          "expect": "The balance stays 7 and an insufficient-stock message appears.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-37",
+      "kind": "new",
+      "locale": "en",
+      "title": "Pet appointments",
+      "tags": [],
+      "prompt": "I run a demo grooming calendar. Please stop overlapping appointments for the same groomer, but allow different groomers to work together.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Book Pet A with Groomer 1 from 13:00 to 14:00.",
+          "expect": "The calendar shows Pet A in that slot.",
+          "regression": false
+        },
+        {
+          "action": "Try Pet B with Groomer 1 from 13:30 to 14:30.",
+          "expect": "The overlapping appointment is rejected.",
+          "regression": false
+        },
+        {
+          "action": "Book Pet B in the same slot with Groomer 2.",
+          "expect": "Both appointments are now saved under different groomers.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-38",
+      "kind": "new",
+      "locale": "en",
+      "title": "Donation tracker",
+      "tags": [],
+      "prompt": "Make a tracker for pledges to our fictional community garden. No payment processing, just amounts and a goal.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Set the goal to 100 and add pledges of 25 and 35.",
+          "expect": "The total is 60 and progress is 60 percent.",
+          "regression": false
+        },
+        {
+          "action": "Remove the pledge of 25.",
+          "expect": "The total becomes 35.",
+          "regression": false
+        },
+        {
+          "action": "Add a pledge of zero.",
+          "expect": "The entry is rejected and the total stays 35.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-39",
+      "kind": "new",
+      "locale": "en",
+      "title": "Packing list",
+      "tags": [
+        "ambiguous"
+      ],
+      "prompt": "Can you make something to help me pack for a trip?",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Add Passport and Socks without choosing a trip category.",
+          "expect": "Both items are accepted with an explicit default category or no category.",
+          "regression": false
+        },
+        {
+          "action": "Mark Passport as packed.",
+          "expect": "The packed counter is 1 out of 2.",
+          "regression": false
+        },
+        {
+          "action": "Reload the packing list.",
+          "expect": "Passport is still packed and Socks is unpacked.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "new-40",
+      "kind": "new",
+      "locale": "en",
+      "title": "Quiz game",
+      "tags": [],
+      "prompt": "I want a three-question multiple-choice quiz. Show my score only when I finish, and let me start over.",
+      "baseline": null,
+      "checks": [
+        {
+          "action": "Start a quiz and answer the first two questions correctly.",
+          "expect": "Progress is 2 of 3; no final score is shown.",
+          "regression": false
+        },
+        {
+          "action": "Answer the last question incorrectly.",
+          "expect": "The final score is 2 out of 3.",
+          "regression": false
+        },
+        {
+          "action": "Press Play again.",
+          "expect": "The first question opens with progress 0 of 3 and score reset.",
+          "regression": false
+        }
+      ]
+    },
+    {
+      "id": "edit-1",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Filter rezervácií",
+      "tags": [],
+      "prompt": "Do kalendára pridaj filter podľa pracovníka. Po jeho zrušení chcem opäť vidieť všetky termíny.",
+      "baseline": {
+        "id": "B-calendar",
+        "description": "Kalendár obsahuje rezerváciu R1 u pracovníka A o 09:00 a R2 u B o 10:00. Vie pridávať rezervácie a odmietať kolízie."
+      },
+      "checks": [
+        {
+          "action": "Vyber pracovníka A.",
+          "expect": "Kalendár ukazuje R1 a skrýva R2.",
+          "regression": false
+        },
+        {
+          "action": "Zruš filter pracovníka.",
+          "expect": "R1 aj R2 sú znovu viditeľné.",
+          "regression": false
+        },
+        {
+          "action": "Skús pridať k A termín o 09:00 cez existujúci formulár.",
+          "expect": "Pôvodná kontrola kolízie ho odmietne.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-2",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Zľava na faktúre",
+      "tags": [],
+      "prompt": "Na faktúru potrebujem desaťpercentnú zľavu pred DPH, nie až z celkovej sumy.",
+      "baseline": {
+        "id": "B-invoice",
+        "description": "Faktúra F1 obsahuje základ 100 €, skúšobnú DPH 20 % a spolu 120 €. Má upraviteľné IČO 00000000 a uloženie dokladu."
+      },
+      "checks": [
+        {
+          "action": "Na F1 nastav zľavu 10 %.",
+          "expect": "Základ po zľave je 90 €, DPH 18 €, spolu 108 €.",
+          "regression": false
+        },
+        {
+          "action": "Zľavu zruš nastavením 0 %.",
+          "expect": "Suma sa vráti na 120 €.",
+          "regression": false
+        },
+        {
+          "action": "Ulož F1 a obnov stránku.",
+          "expect": "IČO zostáva 00000000 a položka za 100 € zostala zachovaná.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-3",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Upozornenie skladu",
+      "tags": [],
+      "prompt": "Pri nízkom stave chcem žlté upozornenie. Hranicu si nastavím pre každú vec zvlášť.",
+      "baseline": {
+        "id": "B-stock",
+        "description": "Sklad má Skrutky 10 kusov a Matice 3 kusy; podporuje príjem a výdaj so zákazom záporného zostatku."
+      },
+      "checks": [
+        {
+          "action": "Pre Matice nastav hranicu 5 kusov.",
+          "expect": "Matice majú upozornenie na nízky stav.",
+          "regression": false
+        },
+        {
+          "action": "Prijmi ďalšie 3 matice.",
+          "expect": "Zostatok je 6 a upozornenie zmizne.",
+          "regression": false
+        },
+        {
+          "action": "Pokús sa vydať 11 skrutiek.",
+          "expect": "Výdaj sa odmietne a skrutiek ostáva 10.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-4",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Prestávka nočnej zmeny",
+      "tags": [],
+      "prompt": "Doplň do dochádzky neplatenú prestávku, aj pri nočnej zmene.",
+      "baseline": {
+        "id": "B-attendance",
+        "description": "Dochádzka obsahuje zmenu N1 od 22:00 do 06:00 nasledujúceho dňa, spolu 8 hodín, a dennú zmenu D1 od 08:00 do 16:00."
+      },
+      "checks": [
+        {
+          "action": "Do N1 zadaj prestávku 45 minút.",
+          "expect": "Odpracovaný čas N1 je 7 hodín 15 minút.",
+          "regression": false
+        },
+        {
+          "action": "Skús prestávku 500 minút.",
+          "expect": "Zobrazí sa chyba a hodiny sa nezmenia na záporné.",
+          "regression": false
+        },
+        {
+          "action": "Otvor dennú zmenu D1.",
+          "expect": "Stále má 8 odpracovaných hodín.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-5",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Vyhľadávanie klientov",
+      "tags": [],
+      "prompt": "Chcem nájsť klienta aj bez diakritiky.",
+      "baseline": {
+        "id": "B-clients",
+        "description": "Kartotéka má Klient Šíp s poznámkou Ráno a Klient Hruška s poznámkou Večer. Ukladá poznámky lokálne."
+      },
+      "checks": [
+        {
+          "action": "Do vyhľadávania zadaj sip.",
+          "expect": "Nájde sa iba Klient Šíp.",
+          "regression": false
+        },
+        {
+          "action": "Vymaž dopyt.",
+          "expect": "Zobrazia sa obe karty.",
+          "regression": false
+        },
+        {
+          "action": "Uprav poznámku Hrušku na Zajtra a obnov stránku.",
+          "expect": "Poznámka Zajtra zostáva uložená.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-6",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Pauza Pomodora",
+      "tags": [],
+      "prompt": "Daj mi tlačidlo pauzy, ale dokončené bloky sa tým nesmú pridávať.",
+      "baseline": {
+        "id": "B-pomodoro",
+        "description": "Pomodoro má 25-minútový blok s termínom konca a históriou. Začína s nulou dokončených blokov, čas prežíva obnovenie stránky."
+      },
+      "checks": [
+        {
+          "action": "Spusti blok, po 5 minútach ho pozastav.",
+          "expect": "Zostáva 20 minút a dokončené bloky sú 0.",
+          "regression": false
+        },
+        {
+          "action": "Po 10 minútach pauzy pokračuj.",
+          "expect": "Naďalej zostáva 20 minút.",
+          "regression": false
+        },
+        {
+          "action": "Nechaj aktívny blok dobehnúť.",
+          "expect": "História zaznamená presne jeden dokončený blok.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-7",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Duplikovanie ponuky",
+      "tags": [],
+      "prompt": "Chcem skopírovať ponuku pre ďalšieho zákazníka a upraviť len jej množstvo.",
+      "baseline": {
+        "id": "B-quotes",
+        "description": "Ponuka C1 obsahuje položku Farba 2 × 15 €, spolu 30 €. Podporuje úpravu množstva a uloženie pôvodnej ponuky."
+      },
+      "checks": [
+        {
+          "action": "Skopíruj ponuku C1.",
+          "expect": "Vznikne druhá ponuka s iným identifikátorom.",
+          "regression": false
+        },
+        {
+          "action": "V kópii nastav množstvo na 3.",
+          "expect": "Kópia má celkovú cenu 45 €.",
+          "regression": false
+        },
+        {
+          "action": "Znova otvor pôvodnú C1.",
+          "expect": "Pôvodná ponuka stále obsahuje 2 kusy za 30 €.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-8",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Filter rozvozu",
+      "tags": [],
+      "prompt": "Na rozvoze potrebujem zobraziť iba konkrétnu zónu.",
+      "baseline": {
+        "id": "B-delivery",
+        "description": "Rozvoz R1 v zóne A má 2 obedy a R2 v zóne B má 4 obedy. Obe objednávky sú čakajúce a možno ich označiť za doručené."
+      },
+      "checks": [
+        {
+          "action": "Vyber zónu B.",
+          "expect": "Viditeľný je iba R2 a súčet je 4 obedy.",
+          "regression": false
+        },
+        {
+          "action": "Vráť filter na všetky zóny.",
+          "expect": "Súčet je opäť 6 obedov.",
+          "regression": false
+        },
+        {
+          "action": "Označ R1 za doručený.",
+          "expect": "R1 zmení stav a R2 zostane čakajúci.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-9",
+      "kind": "edit",
+      "locale": "sk",
+      "title": "Tlač objednávky",
+      "tags": [],
+      "prompt": "Pridaj tlačový náhľad jednej objednávky bez ovládacích tlačidiel.",
+      "baseline": {
+        "id": "B-orders",
+        "description": "Objednávka O1 má 2 stoličky po 25 € a stav Prijatá. O2 má jeden stôl za 80 €. Aplikácia vie upravovať stav objednávky."
+      },
+      "checks": [
+        {
+          "action": "Otvor tlačový náhľad O1.",
+          "expect": "Zobrazuje sa O1, 2 stoličky a súčet 50 €.",
+          "regression": false
+        },
+        {
+          "action": "Skontroluj tlačovú podobu O1.",
+          "expect": "Tlačidlá na zmenu stavu sú skryté a O2 sa netlačí.",
+          "regression": false
+        },
+        {
+          "action": "Zatvor náhľad a zmeň stav O2 na Vybavená.",
+          "expect": "Zmena stavu O2 funguje bez úpravy O1.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-10",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Řazení knih",
+      "tags": [],
+      "prompt": "Přidej řazení knih podle názvu, abych je nemusel hledat v pořadí vložení.",
+      "baseline": {
+        "id": "B-library",
+        "description": "Knihovna obsahuje knihy Zebra a Atlas. Zebra je půjčená čtenáři TEST, Atlas je dostupný. Vrácení knihy je již funkční."
+      },
+      "checks": [
+        {
+          "action": "Zapni řazení podle názvu vzestupně.",
+          "expect": "Atlas je před Zebrou.",
+          "regression": false
+        },
+        {
+          "action": "Přepni řazení sestupně.",
+          "expect": "Zebra je před Atlasem.",
+          "regression": false
+        },
+        {
+          "action": "Vrať půjčenou Zebru.",
+          "expect": "Zebra je dostupná a Atlas se nezmění.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-11",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Kapacita kurzu",
+      "tags": [],
+      "prompt": "Ke kurzu přidej počet zbývajících míst.",
+      "baseline": {
+        "id": "B-course",
+        "description": "Kurz Keramika má kapacitu 4 a dvě přihlášky TEST-1 a TEST-2. Přihlášky lze přidávat a rušit, duplicitní jméno se odmítá."
+      },
+      "checks": [
+        {
+          "action": "Otevři kurz Keramika.",
+          "expect": "Zbývají 2 místa.",
+          "regression": false
+        },
+        {
+          "action": "Přihlas TEST-3.",
+          "expect": "Zbývá 1 místo.",
+          "regression": false
+        },
+        {
+          "action": "Zkus znovu přihlásit TEST-1.",
+          "expect": "Duplicitní přihláška nevznikne a zbývá 1 místo.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-12",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Poznámka u kytice",
+      "tags": [],
+      "prompt": "K objednávce kytice potřebuji připsat text na přáníčko.",
+      "baseline": {
+        "id": "B-flowers",
+        "description": "Objednávka K1 obsahuje 2 kytice za 300 Kč na sobotu 10:00. Formulář již mění čas vyzvednutí a zachovává počet kusů."
+      },
+      "checks": [
+        {
+          "action": "U K1 ulož přání Všechno nejlepší.",
+          "expect": "Text přání je viditelný v detailu K1.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku a otevři K1.",
+          "expect": "Přání se neztratí.",
+          "regression": false
+        },
+        {
+          "action": "Změň vyzvednutí K1 na 11:00.",
+          "expect": "Čas se uloží a počet kytic zůstane 2.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-13",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Doručené objednávky",
+      "tags": [],
+      "prompt": "Chci oddělit doručené rozvozy od čekajících.",
+      "baseline": {
+        "id": "B-delivery-cz",
+        "description": "Rozvozy D1 a D2 obsahují 3 a 5 obědů. D1 je doručený, D2 čeká. Celkový počet objednaných obědů je 8."
+      },
+      "checks": [
+        {
+          "action": "Zapni filtr Čekající.",
+          "expect": "Zobrazí se jen D2 s 5 obědy.",
+          "regression": false
+        },
+        {
+          "action": "Vyber Doručené.",
+          "expect": "Zobrazí se pouze D1.",
+          "regression": false
+        },
+        {
+          "action": "Vyber všechny rozvozy.",
+          "expect": "Původní celkový počet objednaných obědů zůstane 8.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-14",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Přestávka zvuk",
+      "tags": [],
+      "prompt": "Chci vypnout zvuk na konci přestávky, ale oznámení má zůstat viditelné.",
+      "baseline": {
+        "id": "B-break",
+        "description": "Časovač přestávky trvá 10 minut a po dokončení zobrazí oznámení. Průběh zůstává uložený po obnovení stránky."
+      },
+      "checks": [
+        {
+          "action": "Vypni zvuk a spusť desetiminutovou přestávku.",
+          "expect": "Ovladač zobrazuje zvuk vypnutý.",
+          "regression": false
+        },
+        {
+          "action": "Posuň čas o 11 minut.",
+          "expect": "Zobrazí se jedno oznámení o konci přestávky bez přehrání zvuku.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku po dokončení.",
+          "expect": "Časovač zůstane dokončený a nevznikne další oznámení.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-15",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "CSV výdajů",
+      "tags": [],
+      "prompt": "Potřebuji stáhnout výdaje do tabulky, včetně českých znaků.",
+      "baseline": {
+        "id": "B-expenses-cz",
+        "description": "Výdaje obsahují Dřevo 125,50 Kč a Doprava 74,50 Kč. Kategorie lze filtrovat a celkový součet je 200 Kč."
+      },
+      "checks": [
+        {
+          "action": "Stáhni výdaje jako CSV.",
+          "expect": "Soubor obsahuje Dřevo a Doprava se správnou diakritikou.",
+          "regression": false
+        },
+        {
+          "action": "Otevři obsah staženého souboru.",
+          "expect": "Obě částky jsou uvedené bez ztracených desetinných míst.",
+          "regression": false
+        },
+        {
+          "action": "V aplikaci vyfiltruj kategorii Doprava.",
+          "expect": "Původní filtr ukáže částku 74,50 Kč.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-16",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Potvrzení reklamace",
+      "tags": [],
+      "prompt": "Než reklamaci smažu, chci se ujistit, že jsem nestiskl špatné tlačítko.",
+      "baseline": {
+        "id": "B-claims",
+        "description": "Reklamace R1 a R2 jsou otevřené, každá má vlastní číslo dokladu. R2 má poznámku Vadný zip. Mazání dosud probíhá okamžitě."
+      },
+      "checks": [
+        {
+          "action": "Stiskni smazání R1 a zvol Zrušit.",
+          "expect": "Obě reklamace zůstávají v seznamu.",
+          "regression": false
+        },
+        {
+          "action": "Znovu smaž R1 a potvrď.",
+          "expect": "Zůstane jediná reklamace R2.",
+          "regression": false
+        },
+        {
+          "action": "Otevři detail R2.",
+          "expect": "Poznámka Vadný zip i číslo dokladu zůstaly zachované.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-17",
+      "kind": "edit",
+      "locale": "cs",
+      "title": "Přejmenování zakázky",
+      "tags": [],
+      "prompt": "Umožni přejmenovat zakázku, její rozpracovaný stav má zůstat.",
+      "baseline": {
+        "id": "B-workboard-cz",
+        "description": "Zakázka Police je ve sloupci Rozpracováno a Stůl ve sloupci Čeká. Přesun mezi sloupci je funkční a uložený."
+      },
+      "checks": [
+        {
+          "action": "Přejmenuj Police na Police modrá.",
+          "expect": "Nový název se zobrazí v Rozpracováno.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku.",
+          "expect": "Police modrá zůstane ve stejném sloupci.",
+          "regression": false
+        },
+        {
+          "action": "Přesuň Stůl do Hotovo.",
+          "expect": "Stůl se přesune jednou a Police modrá se nezmění.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-18",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Ticket priority",
+      "tags": [],
+      "prompt": "Please add a high-priority filter to our support queue without changing the open/closed filter.",
+      "baseline": {
+        "id": "B-support",
+        "description": "The queue has T1 high/open, T2 low/open and T3 high/closed. Status filtering already works and tickets keep stable IDs."
+      },
+      "checks": [
+        {
+          "action": "Select High priority and Open status.",
+          "expect": "Only T1 is visible.",
+          "regression": false
+        },
+        {
+          "action": "Change status filtering to All.",
+          "expect": "T1 and T3 appear; T2 remains hidden.",
+          "regression": false
+        },
+        {
+          "action": "Clear priority filtering and select Open.",
+          "expect": "Existing status filtering shows T1 and T2.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-19",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Habit streak",
+      "tags": [],
+      "prompt": "Add a streak counter to my reading habit. A missed day should break the streak.",
+      "baseline": {
+        "id": "B-habits",
+        "description": "Reading has completions on March 1 and March 2, no completion on March 3. The app already prevents duplicate completions for one date."
+      },
+      "checks": [
+        {
+          "action": "Open Reading on March 2.",
+          "expect": "The streak is 2 days.",
+          "regression": false
+        },
+        {
+          "action": "Mark March 4 complete with March 3 still empty.",
+          "expect": "The current streak is 1 day.",
+          "regression": false
+        },
+        {
+          "action": "Mark March 4 complete again.",
+          "expect": "The completion count does not increase twice.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-20",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Recipe units",
+      "tags": [],
+      "prompt": "Let me switch the rice quantity between grams and kilograms without changing servings.",
+      "baseline": {
+        "id": "B-recipes",
+        "description": "Recipe Rice serves 2 and uses 500 grams. Scaling servings is already supported and keeps the original quantity intact."
+      },
+      "checks": [
+        {
+          "action": "Select kilograms for Rice.",
+          "expect": "The quantity is 0.5 kilograms for 2 servings.",
+          "regression": false
+        },
+        {
+          "action": "Change servings to 4.",
+          "expect": "The scaled quantity is 1 kilogram.",
+          "regression": false
+        },
+        {
+          "action": "Switch back to grams and 2 servings.",
+          "expect": "The original amount is 500 grams.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-21",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Packing categories",
+      "tags": [],
+      "prompt": "Group my packing list into documents and clothing. Existing checked items must stay checked.",
+      "baseline": {
+        "id": "B-packing",
+        "description": "Passport is packed and Socks is unpacked. The list persists locally and its packed counter is 1 out of 2."
+      },
+      "checks": [
+        {
+          "action": "Assign Passport to Documents and Socks to Clothing.",
+          "expect": "Each group contains its assigned item only.",
+          "regression": false
+        },
+        {
+          "action": "Reload the packing page.",
+          "expect": "Both category assignments remain.",
+          "regression": false
+        },
+        {
+          "action": "Check Socks as packed.",
+          "expect": "The existing counter becomes 2 out of 2, with Passport still packed.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-22",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Pledge progress",
+      "tags": [],
+      "prompt": "Add a progress bar for the donation goal, with a readable amount beside it.",
+      "baseline": {
+        "id": "B-pledges",
+        "description": "The fictional garden has a goal of 100 and two pledges of 20 and 30. Pledges can already be removed without real payment processing."
+      },
+      "checks": [
+        {
+          "action": "Open the goal dashboard.",
+          "expect": "The bar is at 50 percent and the text reads 50 of 100.",
+          "regression": false
+        },
+        {
+          "action": "Change the goal to 200.",
+          "expect": "The same pledges show 25 percent.",
+          "regression": false
+        },
+        {
+          "action": "Delete the pledge of 20.",
+          "expect": "Existing deletion leaves a total of 30 and progress of 15 percent.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-23",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Volunteer cancellation",
+      "tags": [],
+      "prompt": "Let a volunteer cancel a shift with confirmation.",
+      "baseline": {
+        "id": "B-volunteers",
+        "description": "Shift Morning has capacity 2 and assignments A and B. Shift Evening has capacity 3 and assignment C. Assignment creation already rejects overbooking."
+      },
+      "checks": [
+        {
+          "action": "Cancel B from Morning but dismiss confirmation.",
+          "expect": "Morning remains full with A and B.",
+          "regression": false
+        },
+        {
+          "action": "Cancel B again and confirm.",
+          "expect": "Morning now has one available place.",
+          "regression": false
+        },
+        {
+          "action": "Add D to Evening.",
+          "expect": "Evening accepts D and still has one available place.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-24",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Interval round setting",
+      "tags": [],
+      "prompt": "Make the number of workout rounds editable before starting. Keep the exercise and rest durations as they are.",
+      "baseline": {
+        "id": "B-intervals",
+        "description": "Workout defaults to 3 rounds of 30 seconds exercise and 10 seconds rest. It saves the active phase and uses elapsed wall time."
+      },
+      "checks": [
+        {
+          "action": "Set rounds to 2 before pressing Start.",
+          "expect": "The workout header displays 2 rounds.",
+          "regression": false
+        },
+        {
+          "action": "Start and advance 80 seconds.",
+          "expect": "Exactly 2 rounds complete.",
+          "regression": false
+        },
+        {
+          "action": "Reset and start another workout without changing durations.",
+          "expect": "Exercise is still 30 seconds and rest is still 10 seconds.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "edit-25",
+      "kind": "edit",
+      "locale": "en",
+      "title": "Quiz review",
+      "tags": [],
+      "prompt": "After the quiz, show which questions I got wrong and their correct answers.",
+      "baseline": {
+        "id": "B-quiz",
+        "description": "A three-question quiz contains 2+3=5, 3+3=6 and 4+4=8. One answer per question is accepted and Play again resets the score."
+      },
+      "checks": [
+        {
+          "action": "Answer 5, 7 and 8, then finish the quiz.",
+          "expect": "Review marks only the second question incorrect and displays 6 as its correct answer.",
+          "regression": false
+        },
+        {
+          "action": "Open the final score.",
+          "expect": "The score remains 2 out of 3.",
+          "regression": false
+        },
+        {
+          "action": "Press Play again.",
+          "expect": "The first question opens with no old answers selected.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-1",
+      "kind": "repair",
+      "locale": "sk",
+      "title": "Prázdne počítadlo",
+      "tags": [],
+      "prompt": "Po otvorení počítadla vidím iba prázdnu stránku. Predtým som tam vedel pridať bod.",
+      "baseline": {
+        "id": "R-1",
+        "description": "Počítadlo má začínať na 0 a tlačidlá Pridať a Odobrať. Otvorenie teraz končí chybou modulu namiesto vykreslenia ovládania.",
+        "cause": "App.tsx importuje useCounter cez '../hooks'; hooks/index.ts existuje, resolver však neskúša index.ts."
+      },
+      "checks": [
+        {
+          "action": "Otvor počítadlo v čistom prehliadači.",
+          "expect": "Zobrazí sa hodnota 0 a tlačidlo Pridať bez chyby modulu.",
+          "regression": false
+        },
+        {
+          "action": "Stlač Pridať dvakrát.",
+          "expect": "Počítadlo ukazuje 2.",
+          "regression": false
+        },
+        {
+          "action": "Stlač Odobrať raz.",
+          "expect": "Pôvodné odoberanie funguje a hodnota je 1.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-2",
+      "kind": "repair",
+      "locale": "sk",
+      "title": "Čas po uspaní",
+      "tags": [],
+      "prompt": "Keď zavriem notebook, časovač potom ukazuje zlý čas. Chcem, aby mi čas počas prestávky pri počítači neutekal pomalšie.",
+      "baseline": {
+        "id": "R-2",
+        "description": "Časovač má pracovný blok 60 sekúnd, ukladá priebeh a po dokončení zvýši počet blokov. Po uspaní zostáva čas nesprávne vysoký.",
+        "cause": "Zostávajúci čas sa odčítava po tickoch namiesto výpočtu z deadline."
+      },
+      "checks": [
+        {
+          "action": "Spusti 60-sekundový blok a nechaj zariadenie spať 120 sekúnd.",
+          "expect": "Po návrate je zostávajúci čas 0 a dokončené bloky sú 1.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku po dokončení.",
+          "expect": "Počet dokončených blokov zostáva 1.",
+          "regression": false
+        },
+        {
+          "action": "Spusti nový blok a po 10 sekundách ho pozastav.",
+          "expect": "Pôvodná pauza zastaví blok so zvyškom približne 50 sekúnd.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-3",
+      "kind": "repair",
+      "locale": "sk",
+      "title": "Vymyslené sedenia",
+      "tags": [],
+      "prompt": "Len som párkrát stlačil štart a už mám v histórii hotové sedenia, hoci som ešte nič neodpracoval.",
+      "baseline": {
+        "id": "R-3",
+        "description": "Pomodoro má 25-minútové bloky, tlačidlá Štart a Pauza, históriu s nulou záznamov. Prvý štart teraz pridáva hotové sedenie.",
+        "cause": "Dokončenie sa inkrementuje pri štarte a pri reštarte namiesto výlučne prechodu aktívneho bloku cez deadline."
+      },
+      "checks": [
+        {
+          "action": "Stlač Štart, Pauza a Štart dvakrát bez posunu času.",
+          "expect": "História zostáva prázdna a počet hotových sedení je 0.",
+          "regression": false
+        },
+        {
+          "action": "Posuň čas o 26 minút a zobraz aplikáciu.",
+          "expect": "Pribudne práve jedno dokončené sedenie.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku s dokončeným blokom.",
+          "expect": "Uložená história stále obsahuje jediný záznam.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-4",
+      "kind": "repair",
+      "locale": "sk",
+      "title": "Zakrytý nadpis",
+      "tags": [],
+      "prompt": "Na telefóne mi horné menu zakrýva názov stránky. Na veľkom monitore ho vidím normálne.",
+      "baseline": {
+        "id": "R-4",
+        "description": "Stránka má pevné horné menu, nadpis Objednávky a tlačidlo Nová objednávka. Pri šírke 390 px sa menu zalomí cez nadpis.",
+        "cause": "Pevná hlavička má premenlivú výšku, ale hlavný obsah dostáva konštantný horný odstup."
+      },
+      "checks": [
+        {
+          "action": "Otvor stránku pri rozmere 390 × 844 px.",
+          "expect": "Obdĺžnik nadpisu Objednávky nepretína obdĺžnik horného menu.",
+          "regression": false
+        },
+        {
+          "action": "Pri tejto šírke otvor a zatvor mobilné menu.",
+          "expect": "Nadpis zostane viditeľný po zatvorení menu.",
+          "regression": false
+        },
+        {
+          "action": "Prepni na šírku 1280 px a stlač Nová objednávka.",
+          "expect": "Pôvodný formulár sa otvorí a nadpis ostane viditeľný.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-5",
+      "kind": "repair",
+      "locale": "sk",
+      "title": "Nečitateľné údaje",
+      "tags": [],
+      "prompt": "Svetlé texty na kartách skoro nevidím. Vieš ich upraviť tak, aby sa dali normálne čítať aj v tmavej téme?",
+      "baseline": {
+        "id": "R-5",
+        "description": "Dashboard má sumu 120 € na svetlej karte a prepínač tmavej témy. Obe témy používajú nesprávnu farbu textu k pozadiu.",
+        "cause": "Token muted je priradený hlavnej hodnote, kontrast normálneho textu je pod 4,5 : 1."
+      },
+      "checks": [
+        {
+          "action": "Zmeraj farbu textu a pozadia sumy 120 € v svetlej téme.",
+          "expect": "Kontrast normálneho textu je aspoň 4,5 : 1.",
+          "regression": false
+        },
+        {
+          "action": "Prepnúť na tmavú tému a znovu zmerať sumu 120 €. ",
+          "expect": "Kontrast je aj v tmavej téme aspoň 4,5 : 1.",
+          "regression": false
+        },
+        {
+          "action": "Zadaj novú položku za 30 €. ",
+          "expect": "Pôvodný súčet sa zmení zo 120 € na 150 €.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-6",
+      "kind": "repair",
+      "locale": "cs",
+      "title": "Stažený projekt",
+      "tags": [],
+      "prompt": "Projekt v náhledu funguje, ale stažený balíček neumím spustit. Píše, že mu něco chybí.",
+      "baseline": {
+        "id": "R-6",
+        "description": "Projekt má src/App.tsx, src/main.tsx a index.html. Náhled zobrazuje nadpis Pokus. Stažený ZIP neobsahuje konfiguraci pro sestavení.",
+        "cause": "Export vynechává tsconfig.json, vite.config.ts a doplnění devDependencies v package.json."
+      },
+      "checks": [
+        {
+          "action": "Stáhni ZIP a otevři seznam jeho souborů.",
+          "expect": "Archiv obsahuje package.json, tsconfig.json, vite.config.ts a index.html.",
+          "regression": false
+        },
+        {
+          "action": "Otevři v archivu src/App.tsx.",
+          "expect": "Zdrojový text stále obsahuje původní nadpis Pokus.",
+          "regression": false
+        },
+        {
+          "action": "V původním náhledu znovu otevři hlavní stránku.",
+          "expect": "Nadpis Pokus je dál viditelný bez chyb v konzoli.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-7",
+      "kind": "repair",
+      "locale": "cs",
+      "title": "Dvojí objednávka",
+      "tags": [],
+      "prompt": "Když dvakrát rychle kliknu na uložení, objeví se mi stejná objednávka dvakrát.",
+      "baseline": {
+        "id": "R-7",
+        "description": "Objednávkový formulář přijímá označení a počet kusů. Před testem je seznam prázdný; podrobnosti již uložených objednávek lze otevřít.",
+        "cause": "Obsluha odeslání nemá ochranu proti souběžnému uložení stejného požadavku."
+      },
+      "checks": [
+        {
+          "action": "Vyplň O-TEST se 2 kusy a dvakrát rychle stiskni Uložit.",
+          "expect": "V seznamu vznikne právě jedna objednávka O-TEST.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku po uložení.",
+          "expect": "Objednávka O-TEST zůstane jediná.",
+          "regression": false
+        },
+        {
+          "action": "Otevři podrobnosti objednávky O-TEST.",
+          "expect": "Původní detail stále zobrazuje 2 kusy.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-8",
+      "kind": "repair",
+      "locale": "cs",
+      "title": "Mizející jméno",
+      "tags": [],
+      "prompt": "Přejmenuji zakázku, ale po obnovení stránky se zase objeví starý název.",
+      "baseline": {
+        "id": "R-8",
+        "description": "Zakázka Stůl je rozpracovaná a stojí 500 Kč. Formulář dovoluje změnit název, stránka však po obnovení vrací starou hodnotu.",
+        "cause": "Změna názvu mění jen dočasný stav komponenty; uložený seznam se neaktualizuje."
+      },
+      "checks": [
+        {
+          "action": "Přejmenuj Stůl na Stůl modrý a potvrď.",
+          "expect": "Seznam ihned ukazuje Stůl modrý.",
+          "regression": false
+        },
+        {
+          "action": "Obnov stránku.",
+          "expect": "Název Stůl modrý zůstane uložený.",
+          "regression": false
+        },
+        {
+          "action": "Otevři cenu a stav zakázky.",
+          "expect": "Cena je stále 500 Kč a stav Rozpracováno.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-9",
+      "kind": "repair",
+      "locale": "cs",
+      "title": "Rozbitý součet",
+      "tags": [],
+      "prompt": "Když vymažu cenu jedné položky, místo součtu se ukáže divný text a už se v tom nevyznám.",
+      "baseline": {
+        "id": "R-9",
+        "description": "Nabídka obsahuje položku A za 10 Kč a B za 20 Kč. Součet je 30 Kč; pole cen lze vymazat a upravit.",
+        "cause": "Prázdný vstup se převádí na NaN a bez validace se promítne do výsledku."
+      },
+      "checks": [
+        {
+          "action": "Vymaž cenu položky A.",
+          "expect": "Zobrazí se srozumitelná chyba a žádná částka neukazuje NaN.",
+          "regression": false
+        },
+        {
+          "action": "Zadej pro A cenu 15 Kč.",
+          "expect": "Celkový součet je 35 Kč.",
+          "regression": false
+        },
+        {
+          "action": "Změň množství B na 2 kusy.",
+          "expect": "Původní násobení množství funguje a součet je 55 Kč.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-10",
+      "kind": "repair",
+      "locale": "cs",
+      "title": "Záporné zásoby",
+      "tags": [],
+      "prompt": "Sklad mi dovolí vydat víc věcí, než ve skutečnosti mám. Pak tam vidím záporné číslo.",
+      "baseline": {
+        "id": "R-10",
+        "description": "Sklad má 1 kus Vrtačka a 4 kusy Kladivo. Podporuje příjem a výdej, ale nekontroluje dostatečné zásoby při výdeji.",
+        "cause": "Výdej neporovnává požadované množství s aktuálním zůstatkem."
+      },
+      "checks": [
+        {
+          "action": "Zkus vydat 2 kusy položky Vrtačka.",
+          "expect": "Výdej se odmítne a zůstatek je stále 1.",
+          "regression": false
+        },
+        {
+          "action": "Vydej jedinou dostupnou vrtačku.",
+          "expect": "Zůstatek je 0, nikdy záporný.",
+          "regression": false
+        },
+        {
+          "action": "Přijmi 3 kusy Kladivo.",
+          "expect": "Původní příjem zvýší počet kladiv ze 4 na 7.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-11",
+      "kind": "repair",
+      "locale": "en",
+      "title": "Vanishing tickets",
+      "tags": [],
+      "prompt": "After I switch the filter back to all tickets, some of my tickets have disappeared.",
+      "baseline": {
+        "id": "R-11",
+        "description": "The queue contains T1 open and T2 closed. Its filter modifies the displayed records and currently loses T2 after selecting Open.",
+        "cause": "Filtering replaces the canonical collection instead of deriving the visible collection."
+      },
+      "checks": [
+        {
+          "action": "Select Open and then All tickets.",
+          "expect": "Both T1 and T2 are visible again.",
+          "regression": false
+        },
+        {
+          "action": "Repeat the filter change three times.",
+          "expect": "The total remains 2 with no duplicate IDs.",
+          "regression": false
+        },
+        {
+          "action": "Close T1 using the existing status control.",
+          "expect": "Both original tickets are now closed.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-12",
+      "kind": "repair",
+      "locale": "en",
+      "title": "Lost keyboard focus",
+      "tags": [],
+      "prompt": "When I close the dialog with Escape, I cannot tell where the keyboard focus went.",
+      "baseline": {
+        "id": "R-12",
+        "description": "The page has an Add client button and a dialog containing a name field. Escape closes the dialog but does not restore focus to the opener.",
+        "cause": "The dialog has no saved trigger reference and skips focus restoration on unmount."
+      },
+      "checks": [
+        {
+          "action": "Focus Add client with the keyboard and open the dialog.",
+          "expect": "Focus moves into the dialog's name field.",
+          "regression": false
+        },
+        {
+          "action": "Press Escape.",
+          "expect": "The dialog closes and focus returns to Add client.",
+          "regression": false
+        },
+        {
+          "action": "Open the dialog again, enter Demo Client and save.",
+          "expect": "The existing save action adds Demo Client once.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-13",
+      "kind": "repair",
+      "locale": "en",
+      "title": "Unexpected invoice total",
+      "tags": [],
+      "prompt": "My invoice for one hundred shows too much tax. I only selected the test rate of twenty percent.",
+      "baseline": {
+        "id": "R-13",
+        "description": "Invoice I1 has one item at 100 and an editable test tax rate of 20 percent. The screen currently displays 144 instead of 120.",
+        "cause": "The total is taxed twice because a derived tax-inclusive amount is reused as the tax base."
+      },
+      "checks": [
+        {
+          "action": "Open I1 with base 100 and test tax rate 20.",
+          "expect": "The base is 100, tax is 20 and total is 120.",
+          "regression": false
+        },
+        {
+          "action": "Change the test rate to 0.",
+          "expect": "The total becomes exactly 100.",
+          "regression": false
+        },
+        {
+          "action": "Change the item quantity to 2 with the test rate still 0.",
+          "expect": "The existing quantity calculation gives a total of 200.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-14",
+      "kind": "repair",
+      "locale": "en",
+      "title": "Saving forever",
+      "tags": [],
+      "prompt": "When saving fails, the button keeps spinning forever. I need to be able to try again.",
+      "baseline": {
+        "id": "R-14",
+        "description": "The client form saves Demo A through a mock request and lists saved records. A rejected request leaves the form disabled with a spinner.",
+        "cause": "The rejected save branch never clears the pending flag and exposes no recoverable error state."
+      },
+      "checks": [
+        {
+          "action": "Reject the save request for Demo A through the browser's request stub.",
+          "expect": "A readable error appears and the Save button becomes enabled.",
+          "regression": false
+        },
+        {
+          "action": "Allow the next request and press Save again.",
+          "expect": "Demo A is saved once and the spinner stops.",
+          "regression": false
+        },
+        {
+          "action": "Open the existing client search and enter Demo A.",
+          "expect": "The saved client is found through the original search control.",
+          "regression": true
+        }
+      ]
+    },
+    {
+      "id": "repair-15",
+      "kind": "repair",
+      "locale": "en",
+      "title": "Wide stock table",
+      "tags": [],
+      "prompt": "On my phone the stock table makes the entire page slide sideways, and the menu disappears off the screen.",
+      "baseline": {
+        "id": "R-15",
+        "description": "The inventory page has a long item name Demo industrial spare part and several quantity columns. Desktop rows display correctly; the table stretches the mobile document.",
+        "cause": "The table lacks a constrained scrolling wrapper and minimum sizing leaks into the document layout."
+      },
+      "checks": [
+        {
+          "action": "Open the inventory at 390 by 844 pixels.",
+          "expect": "Document scrollWidth is no greater than clientWidth.",
+          "regression": false
+        },
+        {
+          "action": "Scroll the table's own horizontal container.",
+          "expect": "The final quantity column becomes visible without moving the page navigation.",
+          "regression": false
+        },
+        {
+          "action": "Switch to a width of 1280 pixels and sort by quantity.",
+          "expect": "The existing desktop sort still orders rows correctly.",
+          "regression": true
+        }
+      ]
+    }
+  ]
+}
