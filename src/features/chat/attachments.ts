@@ -8,6 +8,10 @@ export interface ComposerAttachment {
   sizeBytes: number;
   /** Temporary object URL for image previews — always revoked on remove/send/unmount. */
   objectUrl?: string;
+  /** Original File reference kept only until send so image bytes aren't duplicated in React state. */
+  rawFile?: File;
+  /** Base64 image bytes without data URL prefix (populated only when dispatching to /api/generate). */
+  dataBase64?: string;
   /** Stored text content for pasted .txt files so prompts retain full payload. */
   textContent?: string;
   previewText?: string;
@@ -85,6 +89,7 @@ export async function createFileAttachment(file: File, fallbackName?: string): P
       mimeType: file.type,
       sizeBytes: file.size,
       objectUrl: URL.createObjectURL(file),
+      rawFile: file,
     };
   }
 
@@ -122,6 +127,20 @@ export function revokeAttachmentUrl(attachment: ComposerAttachment | null | unde
   } catch {
     /* ignore revoked URLs */
   }
+}
+
+/** Encodes a File to raw base64 without the `data:...;base64,` prefix. */
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx !== -1 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Nepodarilo sa prečítať prílohu.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 /**

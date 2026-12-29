@@ -5,11 +5,12 @@ import {
   LayoutGrid,
   LogOut,
   Plus,
-  ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { signOutAccount, type ActiveAccountInfo } from '../services/auth';
 import { useStore } from '../stores/useAppStore';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeTab: string;
@@ -24,21 +25,27 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
   const setMobileOpen = useStore(s => s.setMobileSidebarOpen);
   const goHome = useStore(s => s.goHome);
   const newProject = useStore(s => s.newProject);
+  const hasActiveProject = useStore(s => s.snapshots.length > 0 || s.messages.length > 0);
+
+  const navigateAndClose = (fn: () => void) => {
+    fn();
+    setMobileOpen(false);
+  };
 
   const content = (
-    <div className="flex flex-col h-full justify-between px-4 py-5 select-none">
-      <div className="space-y-6">
-        <div className="flex items-center justify-between px-2">
+    <div className="flex flex-col h-full justify-between px-3.5 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] select-none">
+      <div className="space-y-5">
+        <div className="flex items-center justify-between px-1.5">
           <button
             type="button"
-            onClick={goHome}
-            className="text-[16px] font-bold tracking-tight text-[#FAFAFA] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80] rounded"
+            onClick={() => navigateAndClose(goHome)}
+            className="text-[17px] font-bold tracking-tight text-[var(--text)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-[8px]"
           >
-            VORKEI<span className="text-[#4ADE80]">.</span>
+            VORKEI<span className="text-[var(--accent)]">.</span>
           </button>
           <button
             type="button"
-            className="lg:hidden p-1.5 rounded-md text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06]"
+            className="lg:hidden vk-circle-btn"
             onClick={() => setMobileOpen(false)}
             aria-label="Zavrieť navigáciu"
           >
@@ -48,59 +55,87 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
 
         <button
           type="button"
-          onClick={() => {
-            newProject();
-            goHome();
-          }}
-          className="w-full h-9 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-[#052E16] font-semibold text-[13px] flex items-center justify-center gap-2 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1C1C1F]"
+          onClick={() =>
+            navigateAndClose(() => {
+              newProject();
+              goHome();
+            })
+          }
+          className="w-full min-h-[42px] px-3.5 rounded-[999px] bg-[var(--accent)] hover:opacity-92 active:scale-[0.98] text-[var(--accent-ink)] font-semibold text-[13px] flex items-center justify-center gap-2 transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Nový koncept
+          <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+          Nový projekt
         </button>
 
         <nav className="space-y-1" aria-label="Hlavná navigácia">
           <button
             type="button"
-            onClick={() => {
-              onSelect('overview');
-              goHome();
-            }}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap ${
+            onClick={() =>
+              navigateAndClose(() => {
+                onSelect('overview');
+                goHome();
+              })
+            }
+            className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
               activeTab === 'overview' && mode === 'home'
-                ? 'bg-white/[0.07] text-[#FAFAFA]'
-                : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04]'
+                ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Prehľad
+            Domov
           </button>
+
+          {hasActiveProject && (
+            <button
+              type="button"
+              onClick={() =>
+                navigateAndClose(() => {
+                  onSelect('workspace');
+                  useStore.getState().setMode('work');
+                })
+              }
+              className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
+                mode === 'work'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
+                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+              Pracovisko
+            </button>
+          )}
 
           <button
             type="button"
-            onClick={() => {
-              onSelect('projects');
-              if (onOpenProjects) onOpenProjects();
-            }}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap ${
+            onClick={() =>
+              navigateAndClose(() => {
+                onSelect('projects');
+                if (onOpenProjects) onOpenProjects();
+              })
+            }
+            className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
               activeTab === 'projects'
-                ? 'bg-white/[0.07] text-[#FAFAFA]'
-                : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04]'
+                ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <FolderOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Projekty a žurnál
+            Projekty
           </button>
 
           <button
             type="button"
-            onClick={() => {
-              onSelect('templates');
-              useStore.getState().goEditor();
-            }}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap ${
+            onClick={() =>
+              navigateAndClose(() => {
+                onSelect('templates');
+                useStore.getState().goEditor();
+              })
+            }
+            className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
               mode === 'editor'
-                ? 'bg-white/[0.07] text-[#FAFAFA]'
-                : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04]'
+                ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <LayoutGrid className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -109,47 +144,50 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
 
           <button
             type="button"
-            onClick={() => {
-              onSelect('v0pack');
-              useStore.getState().goV0Pack();
-            }}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap ${
+            onClick={() =>
+              navigateAndClose(() => {
+                onSelect('v0pack');
+                useStore.getState().goV0Pack();
+              })
+            }
+            className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
               mode === 'v0pack'
-                ? 'bg-[#16A34A]/15 text-[#4ADE80]'
-                : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
+                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
             }`}
           >
             <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
             v0 Balík
           </button>
         </nav>
+      </div>
 
+      <div className="pt-3.5 border-t border-[var(--border)] space-y-2.5">
         {accountInfo && (
-          <div className="border-t border-white/[0.07] pt-5 space-y-2.5">
-            <div className="px-2 flex items-center gap-2 text-[12px] font-medium text-[#A1A1AA]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
-              <span>Aktívny cloud účet</span>
+          <div className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-[999px] bg-[var(--surface-elevated)] border border-[var(--border-strong)] flex items-center justify-center text-[11px] font-semibold text-[var(--text)] shrink-0">
+              {accountInfo.initials}
             </div>
-            <div className="rounded-lg border border-white/[0.08] bg-[#171717] px-3 py-2.5 space-y-0.5">
-              <div className="text-[13px] font-medium text-[#FAFAFA] truncate">
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-semibold text-[var(--text)] truncate">
                 {accountInfo.displayName}
               </div>
               {accountInfo.email && (
-                <div className="text-[11px] text-[#71717A] truncate">{accountInfo.email}</div>
+                <div className="text-[11px] text-[var(--muted)] truncate">{accountInfo.email}</div>
               )}
             </div>
           </div>
         )}
-      </div>
 
-      <div className="pt-4 border-t border-white/[0.07]">
+        <PWAInstallButton variant="sidebar" />
+
         <button
           type="button"
           onClick={() => void signOutAccount()}
-          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12px] text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04] transition-colors whitespace-nowrap"
+          className="w-full min-h-[38px] flex items-center gap-2 px-3 rounded-[10px] text-[12.5px] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors whitespace-nowrap"
         >
           <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Odhlásiť a zamknúť
+          Odhlásiť sa
         </button>
       </div>
     </div>
@@ -157,7 +195,7 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
 
   return (
     <>
-      <aside className="hidden lg:block w-[252px] shrink-0 border-r border-white/[0.07] bg-[#1B1B1E] h-full">
+      <aside className="hidden lg:block w-[236px] shrink-0 border-r border-[var(--border)] bg-[var(--bg-outer)] h-[100dvh]">
         {content}
       </aside>
 
@@ -166,10 +204,10 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
           <button
             type="button"
             aria-label="Zavrieť ponuku"
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/65 backdrop-blur-[4px]"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-[264px] max-w-[85vw] h-full bg-[#1B1B1E] border-r border-white/[0.08]">
+          <aside className="relative z-10 w-[272px] max-w-[85vw] h-[100dvh] vk-glass border-r border-[var(--border-strong)] shadow-2xl">
             {content}
           </aside>
         </div>

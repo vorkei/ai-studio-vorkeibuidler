@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import {
+  applyThoughtDeltaToSteps,
+  attachCachedActivity,
+  finalizeRunningSteps,
+  saveProjectActivityMap,
+} from '../services/persistence/activityCache';
+import {
   checkpoint,
   discardOwnJournal,
   findRecovery,
@@ -16,22 +22,34 @@ import {
   restoreWorkspace,
 } from '../services/persistence/projectStore';
 import {
+  deleteCloudSnapshot,
   loadCloudHomeDraft,
   loadCloudProjectBundle,
   loadCloudProjects,
+  loadCloudSnapshotBody,
+  loadOlderCloudMessages,
+  loadOlderCloudSnapshots,
   saveCloudHomeDraft,
   saveCloudProjectBundle,
   updateCloudSnapshotPin,
+  updateCloudSnapshotPrompt,
+  type FirestoreCursor,
 } from '../services/persistence/cloudStore';
 import {
-  buildDashboard,
-  buildKanban,
-  buildSaas,
-  buildSettings,
   detectKind,
   KIND_INFO,
   type AppKind,
 } from '../lib/templates';
+import {
+  ApiErrorResponseSchema,
+  GenerateStreamEventSchema,
+  MAX_ACTIVITY_STEPS_PER_MESSAGE,
+  type ActivityStep,
+  type AttachmentContract,
+  type GenerationMode,
+  type SubmitIntent,
+} from '../../shared/contracts';
+import { fileToBase64, type ComposerAttachment } from '../features/chat/attachments';
 import { filesFor, type VfsFile } from '../lib/vfs/filesFor';
 import { now, uid } from '../lib/utils';
 
@@ -40,6 +58,10 @@ export interface Message {
   role: 'user' | 'assistant';
   text: string;
   done?: boolean;
+  /** Client-only intent metadata (never written to Firestore messages doc). */
+  intent?: SubmitIntent;
+  /** Client-only activity timeline steps (never written to Firestore messages doc). */
+  steps?: ActivityStep[];
 }
 
 export interface Snapshot {
@@ -89,6 +111,9 @@ export interface AppState {
   liveId: string | null;
   viewing: Snapshot | null;
   generating: boolean;
+  streamingPhase: 'idle' | 'text' | 'code';
+  generationMode: GenerationMode;
+  submitIntent: SubmitIntent;
   console: ConsoleEntry[];
   toasts: ToastItem[];
 
@@ -100,6 +125,11 @@ export interface AppState {
   recovery: Recovery | null;
   autoRestoredDraft: { scopeName: string; savedAt: number; length: number } | null;
   legacyKeyScrubbed: boolean;
+  hasMoreMessages: boolean;
+  hasMoreSnapshots: boolean;
+  loadingOlderMessages: boolean;
+  loadingOlderSnapshots: boolean;
+  loadingSnapshotBodyId: string | null;
 
   /* UI menus & panels */
   settingsOpen: boolean;
@@ -128,15 +158,29 @@ export interface AppState {
   toast: (msg: string, kind?: string) => void;
   dismissToast: (id: string) => void;
 
-  generate: (prompt: string, kindOverride?: AppKind) => void;
+  setGenerationMode: (mode: GenerationMode) => void;
+  setSubmitIntent: (intent: SubmitIntent) => void;
+  cancelGeneration: () => void;
+  generate: (
+    prompt: string,
+    kindOverride?: AppKind,
+    attachments?: ComposerAttachment[],
+    intentOverride?: SubmitIntent,
+  ) => void;
   createSnapshot: (kind: string, prompt: string, html: string) => Snapshot;
   manualSnapshot: () => void;
+  saveEditedCode: (html: string, promptNote?: string, files?: VfsFile[]) => Snapshot | null;
   viewSnapshot: (id: string) => void;
+  loadSnapshotBodyIfMissing: (id: string) => Promise<string | null>;
   backToLive: () => void;
   restoreSnapshot: (id: string) => void;
   pinSnapshot: (id: string) => void;
+  renameSnapshotPrompt: (id: string, nextPrompt: string) => void;
+  deleteSnapshot: (id: string) => Promise<boolean>;
 
   restoreFromDb: (requestedId?: string) => Promise<void>;
+  loadOlderMessages: () => Promise<void>;
+  loadOlderSnapshots: () => Promise<void>;
   persistNow: () => Promise<boolean>;
   recoverDraft: (options?: { force?: boolean; preserveCurrentAsCopy?: boolean }) => {
     ok: boolean;
@@ -145,14 +189,69 @@ export interface AppState {
   dismissRecovery: () => void;
   dismissAutoRestoredBanner: () => void;
   saveLocalCopy: () => Promise<boolean>;
+  duplicateProject: () => Promise<boolean>;
 
   currentHtml: () => string | null;
   edSnap: () => Snapshot | null;
 }
 
-const generationTimers: number[] = [];
+const GENERATION_MODE_LABELS: Record<GenerationMode, string> = {
+  fast: 'Rýchly návrh',
+  balanced: 'Vyvážený',
+  deep: 'Detailný návrh',
+};
+
+export const SUBMIT_INTENT_STORAGE_KEY = 'vorkei_submit_intent';
+
+const SUBMIT_INTENT_LABELS: Record<SubmitIntent, string> = {
+  plan: 'Plánovať',
+  code: 'Generovať kód',
+  auto: 'Automaticky',
+};
+
+function readSavedSubmitIntent(): SubmitIntent {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'plan';
+    const raw = window.localStorage.getItem(SUBMIT_INTENT_STORAGE_KEY);
+    if (raw === 'plan' || raw === 'code' || raw === 'auto') return raw;
+  } catch {
+    /* ignore storage access errors */
+  }
+  return 'plan';
+}
+
+function writeSavedSubmitIntent(intent: SubmitIntent): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(SUBMIT_INTENT_STORAGE_KEY, intent);
+  } catch {
+    /* ignore storage access errors */
+  }
+}
+
+let activeGenerationAbort: AbortController | null = null;
 const pendingWrites = new Map<string, Promise<boolean>>();
 let cloudDraftTimer: number | null = null;
+let cloudMessagesCursor: FirestoreCursor | null = null;
+let cloudSnapshotsCursor: FirestoreCursor | null = null;
+let clearHomeDraftOnNextSave = false;
+let checkpointFailureWarned = false;
+let truncationWarned = false;
+const cloudSyncPendingProjects = new Set<string>();
+
+export function hasPendingCloudSync(projectId?: string): boolean {
+  if (projectId) return cloudSyncPendingProjects.has(projectId);
+  return cloudSyncPendingProjects.size > 0;
+}
+
+function resetCloudCursors(): void {
+  cloudMessagesCursor = null;
+  cloudSnapshotsCursor = null;
+  clearHomeDraftOnNextSave = false;
+  checkpointFailureWarned = false;
+  truncationWarned = false;
+  cloudSyncPendingProjects.clear();
+}
 
 function cancelCloudDraftTimer(): void {
   if (cloudDraftTimer !== null) {
@@ -233,7 +332,7 @@ export const useStore = create<AppState>((set, get) => ({
   mview: 'chat',
   tab: 'preview',
   edTab: 'preview',
-  model: 'Instant Draft',
+  model: GENERATION_MODE_LABELS.balanced,
   isPublic: false,
   projectId: 'prj_' + uid(),
   projectTitle: 'Nový projekt',
@@ -248,6 +347,9 @@ export const useStore = create<AppState>((set, get) => ({
   liveId: null,
   viewing: null,
   generating: false,
+  streamingPhase: 'idle',
+  generationMode: 'balanced',
+  submitIntent: readSavedSubmitIntent(),
   console: [],
   toasts: [],
 
@@ -258,6 +360,11 @@ export const useStore = create<AppState>((set, get) => ({
   recovery: null,
   autoRestoredDraft: null,
   legacyKeyScrubbed: false,
+  hasMoreMessages: false,
+  hasMoreSnapshots: false,
+  loadingOlderMessages: false,
+  loadingOlderSnapshots: false,
+  loadingSnapshotBodyId: null,
 
   settingsOpen: false,
   mobileSidebarOpen: false,
@@ -273,6 +380,16 @@ export const useStore = create<AppState>((set, get) => ({
   setTab: tab => set({ tab }),
   setEdTab: edTab => set({ edTab }),
   setModel: model => set({ model }),
+  setGenerationMode: mode => set({ generationMode: mode, model: GENERATION_MODE_LABELS[mode] }),
+  setSubmitIntent: intent => {
+    writeSavedSubmitIntent(intent);
+    set({ submitIntent: intent });
+  },
+  cancelGeneration: () => {
+    if (activeGenerationAbort) {
+      activeGenerationAbort.abort();
+    }
+  },
   togglePublic: () => {
     set(state => ({ isPublic: !state.isPublic }));
     const s = get();
@@ -337,8 +454,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   newProject: () => {
     cancelCloudDraftTimer();
-    for (const timer of generationTimers.splice(0)) {
-      window.clearTimeout(timer);
+    resetCloudCursors();
+    if (activeGenerationAbort) {
+      activeGenerationAbort.abort();
+      activeGenerationAbort = null;
     }
     set({
       localVersion: null,
@@ -347,6 +466,11 @@ export const useStore = create<AppState>((set, get) => ({
       saveStatus: 'local',
       recovery: null,
       autoRestoredDraft: null,
+      hasMoreMessages: false,
+      hasMoreSnapshots: false,
+      loadingOlderMessages: false,
+      loadingOlderSnapshots: false,
+      loadingSnapshotBodyId: null,
       workspaceEpoch: persistenceScope().epoch,
       messages: [],
       snapshots: [],
@@ -358,6 +482,7 @@ export const useStore = create<AppState>((set, get) => ({
       projectId: 'prj_' + uid(),
       promptDraft: '',
       generating: false,
+      streamingPhase: 'idle',
       titleEditing: false,
       tab: 'preview',
       edTab: 'preview',
@@ -384,7 +509,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   dismissToast: id => set(state => ({ toasts: state.toasts.filter(item => item.id !== id) })),
 
-  generate: (prompt, kindOverride) => {
+  generate: (prompt, kindOverride, attachments = [], intentOverride) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       get().toast('Bez pripojenia je generovanie vypnuté.', 'warn');
       return;
@@ -397,52 +522,386 @@ export const useStore = create<AppState>((set, get) => ({
         ? { kind: kindOverride, ...KIND_INFO[kindOverride] }
         : detectKind(text);
 
-    const prevProjectId = get().projectId;
+    const stateBefore = get();
+    const projectId = stateBefore.projectId;
+    const projectTitle = stateBefore.projectTitle;
+    const generationMode = stateBefore.generationMode;
+    const activeIntent: SubmitIntent = intentOverride ?? stateBefore.submitIntent;
+    const currentHtml = stateBefore.liveHtml;
+    const history = stateBefore.messages
+      .filter(m => m.done !== false && m.text.trim().length > 0)
+      .slice(-8)
+      .map(m => ({
+        role: m.role,
+        content: m.text.slice(0, 4000),
+      }));
+
     cancelCloudDraftTimer();
-    discardOwnJournal(prevProjectId);
+    discardOwnJournal(projectId);
+
     const scope = persistenceScope();
-    if (scope.kind === 'account' && scope.userId) {
-      void saveCloudHomeDraft(scope.userId, {
-        projectId: prevProjectId,
-        projectTitle: 'Nový projekt',
-        promptDraft: '',
-      }).catch(() => {});
+    const epoch = scope.epoch;
+    if (scope.kind === 'account' && scope.userId && stateBefore.snapshots.length === 0) {
+      clearHomeDraftOnNextSave = true;
     }
 
-    get().addMsg('user', text);
-    set({ generating: true, mode: 'work', promptDraft: '', autoRestoredDraft: null });
-    if (typeof document !== 'undefined') document.body.dataset.mode = 'work';
-    get().log(`Prijaté zadanie: ${kind.name}`, 'info');
+    if (activeGenerationAbort) {
+      activeGenerationAbort.abort();
+    }
+    const controller = new AbortController();
+    activeGenerationAbort = controller;
 
-    const timer = window.setTimeout(() => {
-      const builder =
-        kind.kind === 'kanban'
-          ? buildKanban
-          : kind.kind === 'dashboard'
-            ? buildDashboard
-            : kind.kind === 'settings'
-              ? buildSettings
-              : buildSaas;
-      const html = builder(text);
-      const snap = get().createSnapshot(kind.kind, text, html);
-      const files = filesFor({ kind: kind.kind, html });
-      get().addMsg(
-        'assistant',
-        `Hotovo. Pripravil som návrh „${kind.name}“ ako verziu v${snap.v} pre tvoj účet.`,
+    get().addMsg('user', text);
+    const startTs = Date.now();
+    const liveSnap = stateBefore.liveId
+      ? stateBefore.snapshots.find(s => s.id === stateBefore.liveId)
+      : undefined;
+    const contextParts: string[] = [`Režim ${SUBMIT_INTENT_LABELS[activeIntent]}`];
+    if (liveSnap) contextParts.push(`aktuálny náhľad v${liveSnap.v}`);
+    if (attachments.length > 0) {
+      contextParts.push(
+        attachments.length === 1 ? '1 príloha' : `${attachments.length} prílohy`,
       );
+    }
+    const initialSteps: ActivityStep[] = [
+      {
+        id: 'context_init',
+        kind: 'context',
+        title: 'Kontext projektu',
+        detail: contextParts.join(' · '),
+        status: 'done',
+        startedAt: startTs,
+        endedAt: startTs,
+      },
+      {
+        id: 'phase_text',
+        kind: 'phase',
+        title: activeIntent === 'plan' ? 'Príprava plánu' : 'Príprava odpovede',
+        status: 'running',
+        startedAt: startTs,
+      },
+    ];
+    const assistantMsg = get().addMsg('assistant', '', {
+      done: false,
+      intent: activeIntent,
+      steps: initialSteps,
+    });
+    const assistantMsgId = assistantMsg.id;
+
+    set({
+      generating: true,
+      streamingPhase: 'text',
+      mode: 'work',
+      promptDraft: '',
+      autoRestoredDraft: null,
+    });
+    if (typeof document !== 'undefined') document.body.dataset.mode = 'work';
+    get().log(
+      activeIntent === 'plan'
+        ? `Pripravujem plán bez zmeny kódu (${GENERATION_MODE_LABELS[generationMode]})…`
+        : currentHtml
+          ? `Spúšťam iteratívnu úpravu (${SUBMIT_INTENT_LABELS[activeIntent]}, ${GENERATION_MODE_LABELS[generationMode]})…`
+          : `Spúšťam generovanie: ${kind.name} (${SUBMIT_INTENT_LABELS[activeIntent]}, ${GENERATION_MODE_LABELS[generationMode]})…`,
+      'info',
+    );
+
+    const isStillActive = () =>
+      !controller.signal.aborted &&
+      persistenceScope().epoch === epoch &&
+      get().projectId === projectId;
+
+    const updateAssistant = (updater: (prev: string) => string, done = false) => {
       set(state => ({
-        generating: false,
-        liveHtml: html,
-        liveId: snap.id,
-        viewing: null,
-        vfs: { ...state.vfs, [snap.id]: files },
-        tab: 'preview',
-        projectTitle: state.projectTitle === 'Nový projekt' ? kind.name : state.projectTitle,
+        messages: state.messages.map(m =>
+          m.id === assistantMsgId ? { ...m, text: updater(m.text), done } : m,
+        ),
       }));
-      void get().persistNow();
-      get().toast(`Verzia v${snap.v} pripravená`, 'ok');
-    }, 520);
-    generationTimers.push(timer);
+    };
+
+    const updateAssistantSteps = (updater: (prev: ActivityStep[]) => ActivityStep[]) => {
+      set(state => ({
+        messages: state.messages.map(m =>
+          m.id === assistantMsgId ? { ...m, steps: updater(m.steps ?? []) } : m,
+        ),
+      }));
+    };
+
+    const persistActivityForProject = () => {
+      saveProjectActivityMap(projectId, get().messages);
+    };
+
+    const failGeneration = (message: string) => {
+      if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+      const errTs = Date.now();
+      updateAssistantSteps(prev => {
+        const closed = finalizeRunningSteps(prev, 'error', errTs);
+        if (closed.length < MAX_ACTIVITY_STEPS_PER_MESSAGE) {
+          closed.push({
+            id: `status_err_${errTs}`,
+            kind: 'status',
+            title: 'Generovanie zlyhalo',
+            detail: message.slice(0, 280),
+            status: 'error',
+            startedAt: errTs,
+            endedAt: errTs,
+          });
+        }
+        return closed;
+      });
+      updateAssistant(prev => (prev.trim() ? `${prev.trim()}\n\n${message}` : message), true);
+      set({ generating: false, streamingPhase: 'idle' });
+      persistActivityForProject();
+      get().log(message, 'err');
+      get().toast(message, 'err');
+    };
+
+    void (async () => {
+      let createdSnap: Snapshot | null = null;
+      try {
+        // Prepare attachment payloads (encode image bytes lazily right before fetch).
+        const payloadAttachments: AttachmentContract[] = [];
+        for (const att of attachments) {
+          if (att.kind === 'image') {
+            const base64 = att.dataBase64 ?? (att.rawFile ? await fileToBase64(att.rawFile) : undefined);
+            payloadAttachments.push({
+              id: att.id,
+              kind: 'image',
+              name: att.name,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+              ...(base64 ? { dataBase64: base64 } : {}),
+            });
+          } else {
+            payloadAttachments.push({
+              id: att.id,
+              kind: 'text',
+              name: att.name,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+              ...(att.textContent ? { textContent: att.textContent } : {}),
+            });
+          }
+        }
+
+        const response = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            projectTitle,
+            prompt: text.slice(0, 4000),
+            mode: generationMode,
+            intent: activeIntent,
+            currentHtml: currentHtml ?? null,
+            history,
+            attachments: payloadAttachments,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!isStillActive()) return;
+
+        if (!response.ok) {
+          let errMsg = `Generovanie zlyhalo (HTTP ${response.status}).`;
+          try {
+            const raw: unknown = await response.json();
+            const parsedErr = ApiErrorResponseSchema.safeParse(raw);
+            if (parsedErr.success) {
+              errMsg = parsedErr.data.message;
+            }
+          } catch {
+            /* keep default message */
+          }
+          failGeneration(errMsg);
+          return;
+        }
+
+        if (!response.body) {
+          failGeneration('Server neposlal streamovaciu odpoveď.');
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let finished = false;
+        let receivedError = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!isStillActive()) {
+            await reader.cancel().catch(() => {});
+            return;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const dataLines = frame
+              .split(/\r?\n/)
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart());
+            if (dataLines.length === 0) continue;
+
+            const jsonStr = dataLines.join('\n');
+            let parsedJson: unknown;
+            try {
+              parsedJson = JSON.parse(jsonStr);
+            } catch {
+              continue;
+            }
+
+            const eventParsed = GenerateStreamEventSchema.safeParse(parsedJson);
+            if (!eventParsed.success) continue;
+            const event = eventParsed.data;
+
+            if (event.type === 'phase') {
+              const phaseTs = Date.now();
+              set({ streamingPhase: event.phase });
+              if (event.phase === 'code') {
+                updateAssistantSteps(prev => {
+                  const closed = finalizeRunningSteps(prev, 'done', phaseTs);
+                  if (closed.some(s => s.id === 'phase_code') || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) {
+                    return closed;
+                  }
+                  return [
+                    ...closed,
+                    {
+                      id: 'phase_code',
+                      kind: 'phase',
+                      title: 'Generovanie kódu',
+                      detail: 'Tvorím kompletný HTML dokument…',
+                      status: 'running',
+                      startedAt: phaseTs,
+                    },
+                  ];
+                });
+                persistActivityForProject();
+              }
+            } else if (event.type === 'thought') {
+              updateAssistantSteps(prev =>
+                applyThoughtDeltaToSteps(prev, event.stepId, event.delta, Boolean(event.done)),
+              );
+              if (event.done) {
+                persistActivityForProject();
+              }
+            } else if (event.type === 'text') {
+              if (event.delta) {
+                updateAssistant(prev => prev + event.delta, false);
+              }
+            } else if (event.type === 'html') {
+              if (activeIntent === 'plan') {
+                // Defense in depth: never mutate preview or snapshots during plan mode.
+                continue;
+              }
+              const snapTs = Date.now();
+              const snap = get().createSnapshot(kind.kind, text, event.html);
+              createdSnap = snap;
+              const files = filesFor({ kind: kind.kind, html: event.html });
+              updateAssistantSteps(prev => {
+                const closed = finalizeRunningSteps(prev, 'done', snapTs);
+                if (closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+                return [
+                  ...closed,
+                  {
+                    id: `artifact_${snap.id}`,
+                    kind: 'artifact',
+                    title: `Nová verzia v${snap.v}`,
+                    detail: 'Uložené do histórie a otvorené v náhľade',
+                    status: 'done',
+                    startedAt: snapTs,
+                    endedAt: snapTs,
+                  },
+                ];
+              });
+              persistActivityForProject();
+              set(state => ({
+                liveHtml: event.html,
+                liveId: snap.id,
+                viewing: null,
+                vfs: { ...state.vfs, [snap.id]: files },
+                tab: 'preview',
+                projectTitle:
+                  state.projectTitle === 'Nový projekt'
+                    ? (event.suggestedTitle?.trim() || kind.name)
+                    : state.projectTitle,
+              }));
+            } else if (event.type === 'done') {
+              finished = true;
+              const doneTs = Date.now();
+              updateAssistantSteps(prev => finalizeRunningSteps(prev, 'done', doneTs));
+              updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
+              set({ generating: false, streamingPhase: 'idle' });
+              persistActivityForProject();
+              if (createdSnap) {
+                get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
+                get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
+              }
+              void get().persistNow();
+            } else if (event.type === 'error') {
+              receivedError = true;
+              failGeneration(event.error.message);
+            }
+          }
+        }
+
+        if (!finished && !receivedError && isStillActive()) {
+          const endTs = Date.now();
+          updateAssistantSteps(prev => finalizeRunningSteps(prev, 'done', endTs));
+          updateAssistant(
+            prev => (prev.trim() ? prev : 'Odpoveď bola dokončená.'),
+            true,
+          );
+          set({ generating: false, streamingPhase: 'idle' });
+          persistActivityForProject();
+          if (createdSnap) {
+            void get().persistNow();
+            get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          if (persistenceScope().epoch === epoch && get().projectId === projectId) {
+            const stopTs = Date.now();
+            updateAssistantSteps(prev => {
+              const closed = finalizeRunningSteps(prev, 'done', stopTs);
+              if (closed.length < MAX_ACTIVITY_STEPS_PER_MESSAGE) {
+                closed.push({
+                  id: `status_stop_${stopTs}`,
+                  kind: 'status',
+                  title: 'Generovanie zastavené',
+                  status: 'done',
+                  startedAt: stopTs,
+                  endedAt: stopTs,
+                });
+              }
+              return closed;
+            });
+            updateAssistant(
+              prev => (prev.trim() ? prev : 'Generovanie bolo zastavené.'),
+              true,
+            );
+            set({ generating: false, streamingPhase: 'idle' });
+            persistActivityForProject();
+            get().toast('Generovanie bolo zastavené', 'warn');
+          }
+          return;
+        }
+        console.error('Chyba pri streamovaní /api/generate:', err);
+        const offlineHint =
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'Stratilo sa internetové pripojenie. Skontroluj sieť a skús to znova.'
+            : 'Spojenie so serverom sa prerušilo. Skús to o chvíľu znova.';
+        failGeneration(offlineHint);
+      } finally {
+        if (activeGenerationAbort === controller) {
+          activeGenerationAbort = null;
+        }
+      }
+    })();
   },
 
   createSnapshot: (kind, prompt, html) => {
@@ -478,10 +937,75 @@ export const useStore = create<AppState>((set, get) => ({
     get().toast(`Verzia v${snap.v} uložená`, 'ok');
   },
 
+  saveEditedCode: (html, promptNote, customFiles) => {
+    const s = get();
+    const trimmed = html ?? '';
+    if (!trimmed.trim()) {
+      get().toast('Kód nemôže byť prázdny.', 'warn');
+      return null;
+    }
+    const baseKind =
+      s.viewing?.kind ??
+      s.snapshots.find(item => item.id === s.liveId)?.kind ??
+      'manual';
+    const files = customFiles && customFiles.length > 0
+      ? customFiles.map(f => ({ ...f, modified: false }))
+      : filesFor({ kind: baseKind, html: trimmed });
+    const snap: Snapshot = {
+      id: uid(),
+      parentId: s.viewing?.id ?? s.liveId,
+      v: Math.max(0, ...s.snapshots.map(item => item.v)) + 1,
+      prompt: (promptNote?.trim() || 'Ručná úprava kódu').slice(0, 4000),
+      kind: baseKind,
+      time: now(),
+      html: trimmed,
+      sourceFiles: JSON.stringify(files),
+    };
+    set(state => ({
+      snapshots: [...state.snapshots, snap],
+      liveId: snap.id,
+      liveHtml: trimmed,
+      viewing: null,
+      vfs: { ...state.vfs, [snap.id]: files },
+      saveStatus: 'dirty',
+    }));
+    void get().persistNow();
+    get().toast(`Uložená nová verzia v${snap.v}`, 'ok');
+    return snap;
+  },
+
   viewSnapshot: id => {
     const snap = get().snapshots.find(item => item.id === id);
     if (!snap) return;
     set({ viewing: snap, tab: 'preview' });
+    if (snap.html) return;
+
+    const scope = persistenceScope();
+    const projectId = get().projectId;
+    const epoch = scope.epoch;
+    if (scope.kind !== 'account' || !scope.userId) return;
+
+    set({ loadingSnapshotBodyId: id });
+    void loadCloudSnapshotBody(scope.userId, projectId, id)
+      .then(html => {
+        if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+        if (html === null) return;
+        const files = filesFor({ kind: snap.kind, html });
+        set(state => ({
+          snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
+          vfs: { ...state.vfs, [id]: files },
+          viewing: state.viewing?.id === id ? { ...state.viewing, html } : state.viewing,
+        }));
+      })
+      .catch(err => {
+        console.warn('Načítanie tela snímky zlyhalo:', err);
+        get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
+      })
+      .finally(() => {
+        if (get().loadingSnapshotBodyId === id) {
+          set({ loadingSnapshotBodyId: null });
+        }
+      });
   },
 
   backToLive: () => set({ viewing: null }),
@@ -489,9 +1013,82 @@ export const useStore = create<AppState>((set, get) => ({
   restoreSnapshot: id => {
     const snap = get().snapshots.find(item => item.id === id);
     if (!snap) return;
-    set({ liveId: snap.id, liveHtml: snap.html, viewing: null });
-    void get().persistNow();
-    get().toast(`Obnovená verzia v${snap.v}`, 'ok');
+
+    const applyRestore = (html: string) => {
+      const files = filesFor({ kind: snap.kind, html });
+      set(state => ({
+        liveId: snap.id,
+        liveHtml: html,
+        viewing: null,
+        snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
+        vfs: { ...state.vfs, [id]: files },
+      }));
+      void get().persistNow();
+      get().toast(`Obnovená verzia v${snap.v}`, 'ok');
+    };
+
+    if (snap.html) {
+      applyRestore(snap.html);
+      return;
+    }
+
+    const scope = persistenceScope();
+    const projectId = get().projectId;
+    const epoch = scope.epoch;
+    if (scope.kind !== 'account' || !scope.userId) return;
+
+    set({ loadingSnapshotBodyId: id });
+    void loadCloudSnapshotBody(scope.userId, projectId, id)
+      .then(html => {
+        if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+        if (html === null) {
+          get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
+          return;
+        }
+        applyRestore(html);
+      })
+      .catch(err => {
+        console.warn('Obnova tela snímky zlyhala:', err);
+        get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
+      })
+      .finally(() => {
+        if (get().loadingSnapshotBodyId === id) {
+          set({ loadingSnapshotBodyId: null });
+        }
+      });
+  },
+
+  loadSnapshotBodyIfMissing: async id => {
+    const snap = get().snapshots.find(item => item.id === id);
+    if (!snap) return null;
+    if (snap.html) return snap.html;
+
+    const scope = persistenceScope();
+    const projectId = get().projectId;
+    const epoch = scope.epoch;
+    if (scope.kind !== 'account' || !scope.userId) return null;
+
+    set({ loadingSnapshotBodyId: id });
+    try {
+      const html = await loadCloudSnapshotBody(scope.userId, projectId, id);
+      if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return null;
+      if (html === null) return null;
+      const files = filesFor({ kind: snap.kind, html });
+      set(state => ({
+        snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
+        vfs: { ...state.vfs, [id]: files },
+        viewing: state.viewing?.id === id ? { ...state.viewing, html } : state.viewing,
+      }));
+      return html;
+    } catch (err) {
+      console.warn('Načítanie tela snímky zlyhalo:', err);
+      get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
+      return null;
+    } finally {
+      if (get().loadingSnapshotBodyId === id) {
+        set({ loadingSnapshotBodyId: null });
+      }
+    }
   },
 
   pinSnapshot: id => {
@@ -499,16 +1096,104 @@ export const useStore = create<AppState>((set, get) => ({
     if (!target) return;
     const nextPinned = !target.pinned;
     set(state => ({
-      saveStatus: 'dirty',
       snapshots: state.snapshots.map(item => (item.id === id ? { ...item, pinned: nextPinned } : item)),
     }));
     const scope = persistenceScope();
     if (scope.kind === 'account' && scope.userId) {
+      // Targeted single-field update on compact metadata doc (never rewrites project or HTML body).
       void updateCloudSnapshotPin(scope.userId, get().projectId, id, nextPinned).catch(err => {
         console.warn('Aktualizácia pripnutia v cloude zlyhala:', err);
+        set(state => ({
+          snapshots: state.snapshots.map(item => (item.id === id ? { ...item, pinned: !nextPinned } : item)),
+        }));
+        get().toast('Zmenu pripnutia sa nepodarilo uložiť do cloudu.', 'warn');
       });
+      checkpoint(get());
+      return;
     }
+    set({ saveStatus: 'dirty' });
     void get().persistNow();
+  },
+
+  renameSnapshotPrompt: (id, nextPrompt) => {
+    const target = get().snapshots.find(item => item.id === id);
+    if (!target) return;
+    const trimmed = nextPrompt.trim();
+    if (!trimmed || trimmed === target.prompt) return;
+    const prevPrompt = target.prompt;
+    set(state => ({
+      snapshots: state.snapshots.map(item => (item.id === id ? { ...item, prompt: trimmed } : item)),
+      viewing: state.viewing?.id === id ? { ...state.viewing, prompt: trimmed } : state.viewing,
+    }));
+    const scope = persistenceScope();
+    if (scope.kind === 'account' && scope.userId) {
+      void updateCloudSnapshotPrompt(scope.userId, get().projectId, id, trimmed)
+        .then(() => {
+          get().toast('Popis verzie upravený', 'ok');
+        })
+        .catch(err => {
+          console.warn('Premenovanie verzie v cloude zlyhalo:', err);
+          set(state => ({
+            snapshots: state.snapshots.map(item =>
+              item.id === id ? { ...item, prompt: prevPrompt } : item,
+            ),
+            viewing:
+              state.viewing?.id === id ? { ...state.viewing, prompt: prevPrompt } : state.viewing,
+          }));
+          get().toast('Popis verzie sa nepodarilo uložiť do cloudu.', 'warn');
+        });
+      checkpoint(get());
+      return;
+    }
+    set({ saveStatus: 'dirty' });
+    void get().persistNow();
+    get().toast('Popis verzie upravený', 'ok');
+  },
+
+  deleteSnapshot: async id => {
+    const s = get();
+    if (id === s.liveId) {
+      get().toast('Aktívnu verziu nemožno odstrániť.', 'warn');
+      return false;
+    }
+    const target = s.snapshots.find(item => item.id === id);
+    if (!target) return false;
+
+    const prevSnapshots = s.snapshots;
+    const prevVfs = s.vfs;
+    const prevViewing = s.viewing;
+    const nextVfs = { ...s.vfs };
+    delete nextVfs[id];
+
+    set({
+      snapshots: s.snapshots.filter(item => item.id !== id),
+      vfs: nextVfs,
+      viewing: s.viewing?.id === id ? null : s.viewing,
+    });
+
+    const scope = persistenceScope();
+    if (scope.kind === 'account' && scope.userId) {
+      try {
+        await deleteCloudSnapshot(scope.userId, s.projectId, id);
+        checkpoint(get());
+        get().toast(`Verzia v${target.v} odstránená`, 'ok');
+        return true;
+      } catch (err) {
+        console.warn('Odstránenie verzie z cloudu zlyhalo:', err);
+        set({
+          snapshots: prevSnapshots,
+          vfs: prevVfs,
+          viewing: prevViewing,
+        });
+        get().toast('Verziu sa nepodarilo odstrániť z cloudu.', 'err');
+        return false;
+      }
+    }
+
+    set({ saveStatus: 'dirty' });
+    const ok = await get().persistNow();
+    if (ok) get().toast(`Verzia v${target.v} odstránená`, 'ok');
+    return ok;
   },
 
   restoreFromDb: async requestedId => {
@@ -524,13 +1209,14 @@ export const useStore = create<AppState>((set, get) => ({
         let cloudDraft = null;
 
         if (!targetProjectId) {
-          const [cloudProjects, fetchedDraft] = await Promise.all([
-            loadCloudProjects(uidForRead),
+          // Only read 1 latest project metadata doc on startup instead of 30.
+          const [cloudPage, fetchedDraft] = await Promise.all([
+            loadCloudProjects(uidForRead, { pageSize: 1 }),
             loadCloudHomeDraft(uidForRead),
           ]);
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
           cloudDraft = fetchedDraft;
-          targetProjectId = cloudProjects[0]?.id ?? null;
+          targetProjectId = cloudPage.projects[0]?.id ?? null;
         }
 
         if (targetProjectId) {
@@ -538,6 +1224,8 @@ export const useStore = create<AppState>((set, get) => ({
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
 
           if (bundle.project) {
+            cloudMessagesCursor = bundle.messagesCursor;
+            cloudSnapshotsCursor = bundle.snapshotsCursor;
             const reload = requestedId === projectId && bundle.project.id === projectId;
             const promptDraft = reload ? get().promptDraft : '';
             const recovery = requestedId ? null : (findRecovery(bundle.project.id) ?? findRecovery());
@@ -546,14 +1234,19 @@ export const useStore = create<AppState>((set, get) => ({
               snaps.find(s => s.id === bundle.project?.liveSnapshotId) ?? snaps[snaps.length - 1];
             const restoredVfs: Record<string, VfsFile[]> = {};
             for (const snapshot of snaps) {
-              restoredVfs[snapshot.id] = filesFor(snapshot);
+              if (snapshot.html) {
+                restoredVfs[snapshot.id] = filesFor(snapshot);
+              }
             }
-            const restoredMessages: Message[] = bundle.messages.map(m => ({
-              id: m.id,
-              role: m.role,
-              text: m.text,
-              done: m.done,
-            }));
+            const restoredMessages: Message[] = attachCachedActivity(
+              bundle.project.id,
+              bundle.messages.map(m => ({
+                id: m.id,
+                role: m.role,
+                text: m.text,
+                done: m.done,
+              })),
+            );
             const autoRestorePureHomeDraft =
               !reload &&
               !live &&
@@ -577,6 +1270,11 @@ export const useStore = create<AppState>((set, get) => ({
                     length: recovery.promptDraft.trim().length,
                   }
                 : null,
+              hasMoreMessages: bundle.hasMoreMessages,
+              hasMoreSnapshots: bundle.hasMoreSnapshots,
+              loadingOlderMessages: false,
+              loadingOlderSnapshots: false,
+              loadingSnapshotBodyId: null,
               promptDraft: autoRestorePureHomeDraft ? recovery.promptDraft : promptDraft,
               messages: restoredMessages,
               workspaceEpoch: epoch,
@@ -600,6 +1298,7 @@ export const useStore = create<AppState>((set, get) => ({
             return;
           }
         } else if (cloudDraft && cloudDraft.promptDraft.trim()) {
+          resetCloudCursors();
           set({
             projectId: cloudDraft.projectId,
             projectTitle: cloudDraft.projectTitle || 'Nový projekt',
@@ -607,6 +1306,8 @@ export const useStore = create<AppState>((set, get) => ({
             lastDraftSavedAt: cloudDraft.savedAt,
             saveStatus: 'server',
             recovery: null,
+            hasMoreMessages: false,
+            hasMoreSnapshots: false,
             autoRestoredDraft: {
               scopeName: 'Firebase Cloud',
               savedAt: cloudDraft.savedAt,
@@ -686,12 +1387,16 @@ export const useStore = create<AppState>((set, get) => ({
         }));
       }
 
-      const restoredMessages: Message[] = (restored.project.conversation ?? []).map(turn => ({
-        id: uid(),
-        role: turn.role,
-        text: turn.content,
-        done: true,
-      }));
+      const restoredMessages: Message[] = attachCachedActivity(
+        restored.project.id,
+        (restored.project.conversation ?? []).map(turn => ({
+          id: turn.id || uid(),
+          role: turn.role,
+          text: turn.content,
+          done: true,
+          ...(turn.intent ? { intent: turn.intent } : {}),
+        })),
+      );
 
       const autoRestorePureHomeDraft =
         !reload &&
@@ -782,32 +1487,46 @@ export const useStore = create<AppState>((set, get) => ({
 
     const previous = pendingWrites.get(st.projectId);
     set({ saveStatus: 'saving' });
-    checkpoint(st, true);
+    const initialCheckpointOk = checkpoint(st, true);
+    if (!initialCheckpointOk && !checkpointFailureWarned) {
+      checkpointFailureWarned = true;
+      get().toast(
+        'Lokálne úložisko prehliadača je plné — bod obnovy sa nepodarilo uložiť.',
+        'warn',
+      );
+    }
 
     const write = async (): Promise<boolean> => {
       if (previous) await previous;
       if (!active()) return false;
 
-      const expectedVersion = previous ? get().localVersion : st.localVersion;
-      const live = st.snapshots.find(item => item.id === st.liveId);
-      const files = live ? (st.vfs[live.id] ?? filesFor(live)) : [];
+      // Always read fresh state after waiting so concurrent edits never get overwritten by a stale closure.
+      const current = get();
+      const expectedVersion = current.localVersion;
+      const live = current.snapshots.find(item => item.id === current.liveId);
+      const files = live ? (current.vfs[live.id] ?? filesFor(live)) : [];
       const savedAt = Math.max(Date.now(), (expectedVersion ?? 0) + 1);
 
       const err = await persistProjectState({
         expectedVersion,
         project: {
-          id: st.projectId,
-          title: st.projectTitle,
+          id: current.projectId,
+          title: current.projectTitle,
           createdAt: savedAt,
           updatedAt: savedAt,
-          liveSnapshotId: st.liveId,
+          liveSnapshotId: current.liveId,
           publishedUrl: null,
-          isPublic: st.isPublic,
-          conversation: st.messages.map(m => ({ role: m.role, content: m.text })),
+          isPublic: current.isPublic,
+          conversation: current.messages.map(m => ({
+            id: m.id,
+            role: m.role,
+            content: m.text,
+            ...(m.intent ? { intent: m.intent } : {}),
+          })),
         },
-        snapshots: st.snapshots.map(s => ({ ...s, projectId: st.projectId, pinned: !!s.pinned })),
+        snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
         files: files.map(f => ({
-          projectId: st.projectId,
+          projectId: current.projectId,
           path: f.name,
           content: f.content,
           updatedAt: savedAt,
@@ -829,34 +1548,53 @@ export const useStore = create<AppState>((set, get) => ({
       // Sync project, messages & snapshots to Firebase Firestore when signed in.
       const currentScope = persistenceScope();
       if (!err && currentScope.kind === 'account' && currentScope.userId) {
+        const shouldClearDraft = clearHomeDraftOnNextSave;
         try {
           const cloudResult = await saveCloudProjectBundle(currentScope.userId, {
-            projectId: st.projectId,
-            title: st.projectTitle,
-            isPublic: st.isPublic,
-            liveSnapshotId: st.liveId,
-            messages: st.messages.map(m => ({
+            projectId: current.projectId,
+            title: current.projectTitle,
+            isPublic: current.isPublic,
+            liveSnapshotId: current.liveId,
+            clearHomeDraft: shouldClearDraft,
+            messages: current.messages.map(m => ({
               id: m.id,
               role: m.role,
               text: m.text,
               done: Boolean(m.done ?? true),
             })),
-            snapshots: st.snapshots.map(s => ({ ...s, projectId: st.projectId, pinned: !!s.pinned })),
+            snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
           });
           if (!active()) return false;
           if (cloudResult.ok) {
+            if (shouldClearDraft) {
+              clearHomeDraftOnNextSave = false;
+            }
+            cloudSyncPendingProjects.delete(current.projectId);
+            if (cloudResult.truncatedMessages && cloudResult.truncatedMessages > 0 && !truncationWarned) {
+              truncationWarned = true;
+              get().toast(
+                'Niektoré dlhé správy boli pri ukladaní do cloudu skrátené na 4 000 znakov.',
+                'warn',
+              );
+            }
             if (latest && get().saveStatus === 'saving') {
               set({ saveStatus: 'server', lastSavedAt: savedAt });
-              checkpoint(get());
+              const ok = checkpoint(get());
+              if (!ok && !checkpointFailureWarned) {
+                checkpointFailureWarned = true;
+                get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
+              }
             }
             return true;
           }
+          cloudSyncPendingProjects.add(current.projectId);
           if (latest) {
             set({ saveStatus: 'local' });
             get().toast(cloudResult.message, 'warn');
           }
           return true;
         } catch (cloudErr) {
+          cloudSyncPendingProjects.add(current.projectId);
           console.warn('Cloud uloženie zlyhalo, kópia zostáva uložená lokálne:', cloudErr);
           if (active() && latest) {
             set({ saveStatus: 'local' });
@@ -868,9 +1606,17 @@ export const useStore = create<AppState>((set, get) => ({
 
       if (!err && latest && get().saveStatus === 'saving') {
         set({ saveStatus: 'local' });
-        checkpoint(get());
+        const ok = checkpoint(get());
+        if (!ok && !checkpointFailureWarned) {
+          checkpointFailureWarned = true;
+          get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
+        }
       } else if (!err) {
-        checkpoint(get(), true);
+        const ok = checkpoint(get(), true);
+        if (!ok && !checkpointFailureWarned) {
+          checkpointFailureWarned = true;
+          get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
+        }
       }
       return !err;
     };
@@ -881,6 +1627,71 @@ export const useStore = create<AppState>((set, get) => ({
       return await task;
     } finally {
       if (pendingWrites.get(st.projectId) === task) pendingWrites.delete(st.projectId);
+    }
+  },
+
+  loadOlderMessages: async () => {
+    const scope = persistenceScope();
+    const { hasMoreMessages, loadingOlderMessages, projectId } = get();
+    if (scope.kind !== 'account' || !scope.userId || !hasMoreMessages || loadingOlderMessages || !cloudMessagesCursor) {
+      return;
+    }
+    const epoch = scope.epoch;
+    set({ loadingOlderMessages: true });
+    try {
+      const page = await loadOlderCloudMessages(scope.userId, projectId, cloudMessagesCursor);
+      if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+      cloudMessagesCursor = page.lastDoc;
+      const hydratedOlder = attachCachedActivity(
+        projectId,
+        page.messages.map(m => ({
+          id: m.id,
+          role: m.role,
+          text: m.text,
+          done: m.done,
+        })),
+      );
+      set(state => {
+        const existingIds = new Set(state.messages.map(m => m.id));
+        const older = hydratedOlder.filter(m => !existingIds.has(m.id));
+        return {
+          messages: [...older, ...state.messages],
+          hasMoreMessages: page.hasMore,
+          loadingOlderMessages: false,
+        };
+      });
+    } catch (err) {
+      console.warn('Načítanie starších správ zlyhalo:', err);
+      set({ loadingOlderMessages: false });
+      get().toast('Staršie správy sa nepodarilo načítať.', 'warn');
+    }
+  },
+
+  loadOlderSnapshots: async () => {
+    const scope = persistenceScope();
+    const { hasMoreSnapshots, loadingOlderSnapshots, projectId } = get();
+    if (scope.kind !== 'account' || !scope.userId || !hasMoreSnapshots || loadingOlderSnapshots || !cloudSnapshotsCursor) {
+      return;
+    }
+    const epoch = scope.epoch;
+    set({ loadingOlderSnapshots: true });
+    try {
+      const page = await loadOlderCloudSnapshots(scope.userId, projectId, cloudSnapshotsCursor);
+      if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+      cloudSnapshotsCursor = page.lastDoc;
+      set(state => {
+        const existingIds = new Set(state.snapshots.map(s => s.id));
+        const older = page.snapshots.filter(s => !existingIds.has(s.id));
+        return {
+          snapshots: [...older, ...state.snapshots],
+          hasMoreSnapshots: page.hasMore,
+          loadingOlderSnapshots: false,
+        };
+      });
+    } catch (err) {
+      console.warn('Načítanie starších verzií zlyhalo:', err);
+      set({ loadingOlderSnapshots: false });
+      get().toast('Staršie verzie sa nepodarilo načítať.', 'warn');
     }
   },
 
@@ -987,7 +1798,7 @@ export const useStore = create<AppState>((set, get) => ({
         projectId: draft.projectId,
         projectTitle: draft.projectTitle,
         snapshots: draft.changes.snapshots ?? [],
-        messages: draft.changes.messages ?? [],
+        messages: attachCachedActivity(draft.projectId, draft.changes.messages ?? []),
         liveId: draft.changes.liveId ?? null,
         liveHtml: draft.changes.liveHtml ?? null,
         isPublic: draft.changes.isPublic ?? get().isPublic,
@@ -1049,6 +1860,41 @@ export const useStore = create<AppState>((set, get) => ({
     if (ok) {
       discardOwnJournal(s.projectId);
       get().toast('Kópia projektu bola uložená lokálne', 'ok');
+    }
+    return ok;
+  },
+
+  duplicateProject: async () => {
+    const s = get();
+    if (s.snapshots.length === 0 && !s.liveHtml) {
+      get().toast('Najprv vytvor projekt, ktorý chceš duplikovať.', 'warn');
+      return false;
+    }
+    const ids = new Map(s.snapshots.map(snap => [snap.id, uid()]));
+    const projectId = 'prj_' + uid();
+    const snapshots = s.snapshots.map(snap => ({
+      ...snap,
+      id: ids.get(snap.id)!,
+      parentId: snap.parentId ? (ids.get(snap.parentId) ?? null) : snap.parentId,
+    }));
+    const vfs = Object.fromEntries(
+      [...ids].flatMap(([oldId, newId]) => (s.vfs[oldId] ? [[newId, s.vfs[oldId]]] : [])),
+    );
+    resetCloudCursors();
+    set({
+      projectId,
+      snapshots,
+      vfs,
+      projectTitle: `${s.projectTitle} (duplikát)`,
+      liveId: s.liveId ? (ids.get(s.liveId) ?? null) : null,
+      viewing: null,
+      localVersion: null,
+      isPublic: false,
+      saveStatus: 'dirty',
+    });
+    const ok = await get().persistNow();
+    if (ok) {
+      get().toast('Projekt bol duplikovaný', 'ok');
     }
     return ok;
   },

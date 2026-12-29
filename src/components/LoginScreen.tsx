@@ -26,41 +26,42 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
 
   return (
     <main
-      className="min-h-screen w-full bg-[#171717] text-[#FAFAFA] flex items-center justify-center px-6 py-12"
+      className="h-[100dvh] w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-5 py-8 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
       aria-label="Prihlásenie do VORKEI"
     >
-      <div className="w-full max-w-[440px]">
-        <div className="mb-8">
-          <div className="text-[20px] font-bold tracking-tight text-[#FAFAFA] mb-2">
-            VORKEI<span className="text-[#4ADE80]">.</span>
+      <div className="w-full max-w-[420px] vk-fade-slide-in">
+        <div className="text-center mb-7 space-y-2.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] text-[12px] font-medium text-[var(--muted)] mb-2">
+            <span className="vk-status-dot" aria-hidden="true" />
+            <span>Tvorivé štúdio</span>
           </div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-[#FAFAFA] leading-tight text-balance mb-2">
+          <div className="text-[24px] font-bold tracking-tight text-[var(--text)]">
+            VORKEI<span className="text-[var(--accent)]">.</span>
+          </div>
+          <h1 className="text-[26px] sm:text-[30px] font-semibold tracking-tight text-[var(--text)] leading-[1.15] text-balance">
             Prihlás sa do svojho pracoviska
           </h1>
-          <p className="text-[14px] text-[#A1A1AA] leading-relaxed">
-            Projekty, konverzácie aj rozpísané koncepty sú izolované a bezpečne synchronizované pod tvojím Google účtom vo Firestore.
+          <p className="text-[14px] text-[var(--muted)] leading-relaxed max-w-[340px] mx-auto">
+            Projekty, verzie aj rozpísané nápady zostávajú bezpečne synchronizované pod tvojím účtom.
           </p>
         </div>
 
         {legacyKeyScrubbed && (
           <div
             role="status"
-            className="mb-6 flex items-start gap-3 rounded-[10px] border border-[#16A34A]/35 bg-[#16A34A]/10 px-4 py-3 text-[13px] text-[#D4D4D8]"
+            className="mb-5 flex items-center gap-2.5 rounded-[14px] border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 text-[12.5px] text-[var(--text)]"
           >
-            <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              Starý neizolovaný kľúč <code className="font-mono text-[12px] text-[#FAFAFA]">vorkei_prompt_draft</code>{' '}
-              bol pri štarte bezpečne vymazaný bez zobrazenia obsahu.
-            </span>
+            <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span>Staré nechránené koncepty z prehliadača boli bezpečne odstránené.</span>
           </div>
         )}
 
-        <div className="rounded-[14px] border border-white/[0.1] bg-[#1F1F22] p-6 space-y-4">
+        <div className="vk-glass rounded-[22px] p-5 sm:p-6 shadow-[0_28px_70px_rgba(0,0,0,0.65)] space-y-4">
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleGoogleLogin()}
-            className="w-full h-11 px-4 rounded-xl bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-60 text-[#171717] text-[14px] font-semibold flex items-center justify-center gap-3 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80]"
+            className="w-full min-h-[48px] px-4 rounded-[999px] bg-[var(--text)] hover:opacity-92 disabled:opacity-60 text-[var(--bg-canvas)] text-[14.5px] font-semibold flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             {busy ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -88,14 +89,17 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
           </button>
 
           {errorMessage && (
-            <p role="alert" className="text-[13px] text-[#FCA5A5] text-center leading-relaxed">
+            <p
+              role="alert"
+              className="rounded-[12px] border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)] text-center leading-relaxed"
+            >
               {errorMessage}
             </p>
           )}
         </div>
 
-        <p className="mt-5 text-[12px] text-[#71717A] text-center">
-          Pri zamknutom úložisku sa žiadne projekty ani koncepty nečítajú ani nezapisujú.
+        <p className="mt-5 text-[12px] text-[var(--dim)] text-center">
+          Súkromný priestor · Každý účet vidí iba vlastné projekty
         </p>
       </div>
     </main>

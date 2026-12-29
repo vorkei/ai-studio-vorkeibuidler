@@ -492,19 +492,19 @@ function ChatSurface({
   const lastAssistantIdx = [...messages].map(m => m.role).lastIndexOf('assistant');
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 items-stretch h-[calc(100vh-220px)] min-h-[560px]">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 items-stretch h-[calc(100dvh-230px)] min-h-[540px]">
       {/* Left interactive chat viewport */}
-      <div className="relative rounded-[14px] border border-white/[0.1] bg-[#171717] overflow-hidden flex flex-col">
+      <div className="relative rounded-[20px] vk-card overflow-hidden flex flex-col bg-[var(--bg-canvas)]">
         {/* Compact toolbar */}
-        <div className="h-12 px-4 border-b border-white/[0.08] bg-[#1B1B1E] flex items-center justify-between gap-3 shrink-0 z-10">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#141416] border border-white/[0.06]">
+        <div className="h-12 px-3.5 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-3 shrink-0 z-10">
+          <div className="flex items-center gap-1 p-1 rounded-[999px] bg-[var(--bg-outer)] border border-[var(--border)]">
             <button
               type="button"
               onClick={() => onSwitchChat('new')}
-              className={`h-7 px-3 rounded-md text-[12px] font-medium whitespace-nowrap transition-colors ${
+              className={`h-7 px-3 rounded-[999px] text-[12px] font-medium whitespace-nowrap transition-colors ${
                 activeChat === 'new'
-                  ? 'bg-[#27272B] text-[#FAFAFA]'
-                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                  ? 'bg-[var(--surface-elevated)] text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
               Nový chat
@@ -512,10 +512,10 @@ function ChatSurface({
             <button
               type="button"
               onClick={() => onSwitchChat('existing')}
-              className={`h-7 px-3 rounded-md text-[12px] font-medium whitespace-nowrap transition-colors ${
+              className={`h-7 px-3 rounded-[999px] text-[12px] font-medium whitespace-nowrap transition-colors ${
                 activeChat === 'existing'
-                  ? 'bg-[#27272B] text-[#FAFAFA]'
-                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                  ? 'bg-[var(--surface-elevated)] text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
               Existujúci chat
@@ -526,10 +526,10 @@ function ChatSurface({
             <button
               type="button"
               onClick={() => setValidatorOpen(prev => !prev)}
-              className={`h-8 px-2.5 rounded-lg border text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`h-8 px-3 rounded-[999px] border text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                 validatorOpen
-                  ? 'border-[#4ADE80]/40 bg-[#16A34A]/15 text-[#4ADE80]'
-                  : 'border-white/[0.1] text-[#D4D4D8] hover:bg-white/[0.05]'
+                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] text-[var(--text)]/85 hover:bg-white/[0.06]'
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -538,7 +538,7 @@ function ChatSurface({
             <button
               type="button"
               onClick={() => setSheetOpen(true)}
-              className="h-8 px-2.5 rounded-lg border border-white/[0.1] text-[12px] font-medium text-[#D4D4D8] hover:bg-white/[0.05] flex items-center gap-1.5 whitespace-nowrap"
+              className="h-8 px-3 rounded-[999px] border border-[var(--border)] text-[12px] font-medium text-[var(--text)]/85 hover:bg-white/[0.06] flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
               <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Rýchle akcie</span>
@@ -550,7 +550,7 @@ function ChatSurface({
         <div
           ref={listRef}
           onScroll={handleScroll}
-          className="flex-1 overflow-y-auto px-4 sm:px-6 pt-5 transition-opacity duration-200"
+          className="flex-1 overflow-y-auto vk-scroll-clean px-4 sm:px-6 pt-5 transition-opacity duration-200"
           style={{
             paddingBottom: `${blankSize + composerHeight + keyboardHeight + 24}px`,
             opacity: initialSettled ? 1 : 0,
@@ -558,14 +558,14 @@ function ChatSurface({
         >
           {messages.length === 0 ? (
             <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center max-w-[460px] mx-auto space-y-4">
-              <div className="w-10 h-10 rounded-xl border border-white/[0.08] bg-[#1F1F22] flex items-center justify-center text-[#4ADE80]">
+              <div className="w-11 h-11 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] flex items-center justify-center text-[var(--accent)]">
                 <MessageSquare className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="space-y-1.5">
-                <h3 className="text-[16px] font-semibold text-[#FAFAFA]">
+                <h3 className="text-[16px] font-semibold text-[var(--text)]">
                   Vyskúšaj zdieľaný chat engine
                 </h3>
-                <p className="text-[13px] text-[#A1A1AA] leading-relaxed">
+                <p className="text-[13px] text-[var(--muted)] leading-relaxed">
                   Tento náhľad používa rovnaký animačný pool, kontrakty, bottom sheet aj Paste-to-File mechanizmus ako hlavné pracovisko.
                 </p>
               </div>
@@ -573,14 +573,14 @@ function ChatSurface({
                 <button
                   type="button"
                   onClick={() => sendMessage(QUICK_PROMPTS[0])}
-                  className="h-8 px-3 rounded-lg border border-white/[0.1] bg-[#1F1F22] hover:bg-[#27272B] text-[12px] text-[#E4E4E7]"
+                  className="h-9 px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[12px] text-[var(--text)] transition-colors"
                 >
                   Spustiť ukážku streamu
                 </button>
                 <button
                   type="button"
                   onClick={() => addTextAttachment(SAMPLE_PASTE_BRIEF)}
-                  className="h-8 px-3 rounded-lg border border-white/[0.1] bg-[#1F1F22] hover:bg-[#27272B] text-[12px] text-[#E4E4E7]"
+                  className="h-9 px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[12px] text-[var(--text)] transition-colors"
                 >
                   Vyskúšať Paste-to-File (.txt)
                 </button>
@@ -616,18 +616,18 @@ function ChatSurface({
                   >
                     {msg.role === 'user' ? (
                       <div className="flex justify-end">
-                        <div className="max-w-[85%] rounded-[14px] bg-[#27272B] border border-white/[0.08] px-4 py-3 text-[14px] leading-relaxed text-[#FAFAFA] space-y-2">
+                        <div className="max-w-[85%] rounded-[18px] bg-[var(--surface-elevated)] border border-[var(--border)] px-4 py-3 text-[14px] leading-relaxed text-[var(--text)] space-y-2">
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 pb-1">
                               {msg.attachments.map(att => (
                                 <span
                                   key={att.id}
-                                  className="inline-flex items-center gap-1.5 rounded-md bg-[#171717] border border-white/[0.1] px-2 py-1 text-[11px] font-mono text-[#D4D4D8]"
+                                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--bg-canvas)] border border-[var(--border)] px-2 py-1 text-[11px] font-mono text-[var(--text)]/90"
                                 >
                                   {att.kind === 'image' ? (
-                                    <ImageIcon className="w-3 h-3 text-[#4ADE80]" aria-hidden="true" />
+                                    <ImageIcon className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                                   ) : (
-                                    <FileText className="w-3 h-3 text-[#4ADE80]" aria-hidden="true" />
+                                    <FileText className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
                                   )}
                                   {att.name}
                                 </span>
@@ -638,8 +638,8 @@ function ChatSurface({
                         </div>
                       </div>
                     ) : (
-                      <div className="text-[14px] leading-[1.7] text-[#E4E4E7] space-y-1">
-                        <div className="text-[12px] font-medium text-[#A1A1AA] mb-1">
+                      <div className="text-[14px] leading-[1.7] text-[var(--text)]/90 space-y-1">
+                        <div className="text-[12px] font-medium text-[var(--muted)] mb-1">
                           VORKEI
                           {msg.streaming ? ' · streamujem…' : ''}
                         </div>
@@ -665,9 +665,9 @@ function ChatSurface({
             type="button"
             onClick={() => scrollToEnd(true)}
             style={{ bottom: `${composerHeight + keyboardHeight + 18}px` }}
-            className="absolute left-1/2 -translate-x-1/2 z-20 h-9 px-3.5 rounded-full border border-white/[0.14] bg-[#1F1F22]/90 backdrop-blur-md text-[12px] font-medium text-[#FAFAFA] shadow-lg flex items-center gap-1.5 hover:bg-[#27272B] transition-colors whitespace-nowrap"
+            className="absolute left-1/2 -translate-x-1/2 z-20 h-9 px-3.5 rounded-[999px] vk-glass text-[12px] font-medium text-[var(--text)] flex items-center gap-1.5 hover:brightness-110 transition whitespace-nowrap"
           >
-            <ArrowDown className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+            <ArrowDown className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
             Skočiť na koniec
           </button>
         )}
@@ -676,9 +676,9 @@ function ChatSurface({
         <div
           ref={composerRef as RefObject<HTMLDivElement | null>}
           style={{ bottom: `${keyboardHeight}px` }}
-          className="absolute left-0 right-0 z-20 p-3 sm:p-4 bg-gradient-to-t from-[#171717] via-[#171717]/80 to-transparent transition-[bottom] duration-200"
+          className="absolute left-0 right-0 z-20 p-3 sm:p-4 vk-dock-scrim transition-[bottom] duration-200"
         >
-          <div className="max-w-[680px] mx-auto rounded-[16px] border border-white/[0.14] bg-[#1F1F22]/85 backdrop-blur-md shadow-2xl overflow-hidden">
+          <div className="max-w-[680px] mx-auto rounded-[22px] vk-glass overflow-hidden">
             {/* Swipe-up-to-focus / swipe-down-to-blur drag handle */}
             <div
               onPointerDown={onHandlePointerDown}
@@ -694,7 +694,7 @@ function ChatSurface({
                 {attachments.map(att => (
                   <div
                     key={att.id}
-                    className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#171717]/90 pl-2 pr-1.5 py-1 text-[12px]"
+                    className="flex items-center gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--bg-canvas)]/90 pl-2 pr-1.5 py-1 text-[12px]"
                   >
                     {att.kind === 'image' && att.objectUrl ? (
                       <img
@@ -703,15 +703,15 @@ function ChatSurface({
                         className="w-6 h-6 rounded object-cover"
                       />
                     ) : (
-                      <FileText className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" aria-hidden="true" />
+                      <FileText className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
                     )}
-                    <span className="font-mono text-[#E4E4E7] max-w-[160px] truncate">{att.name}</span>
-                    <span className="font-mono text-[11px] text-[#71717A]">{formatBytes(att.sizeBytes)}</span>
+                    <span className="font-mono text-[var(--text)]/90 max-w-[160px] truncate">{att.name}</span>
+                    <span className="font-mono text-[11px] text-[var(--muted)]">{formatBytes(att.sizeBytes)}</span>
                     <button
                       type="button"
                       onClick={() => removeAttachment(att.id)}
                       aria-label={`Odstrániť prílohu ${att.name}`}
-                      className="p-1 rounded hover:bg-white/[0.1] text-[#A1A1AA] hover:text-[#FAFAFA]"
+                      className="p-1 rounded-[999px] hover:bg-white/[0.1] text-[var(--muted)] hover:text-[var(--text)]"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -749,7 +749,7 @@ function ChatSurface({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="Pridať prílohu"
-                className="h-10 w-10 rounded-xl border border-white/[0.1] hover:bg-white/[0.06] text-[#A1A1AA] hover:text-[#FAFAFA] flex items-center justify-center shrink-0"
+                className="vk-circle-btn shrink-0"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -767,7 +767,7 @@ function ChatSurface({
                   }
                 }}
                 placeholder="Napíš správu alebo vlož dlhý text / obrázok (Ctrl+V)…"
-                className="v0-clean-textarea flex-1 resize-none bg-transparent py-2 text-[14px] text-[#FAFAFA] placeholder:text-[#71717A] focus:outline-none leading-relaxed"
+                className="v0-clean-textarea flex-1 resize-none bg-transparent py-2 text-[14px] text-[var(--text)] placeholder:text-[var(--dim)] focus:outline-none leading-relaxed"
               />
 
               <button
@@ -775,7 +775,7 @@ function ChatSurface({
                 disabled={streaming || (!input.trim() && attachments.length === 0)}
                 onClick={() => sendMessage()}
                 aria-label="Odoslať správu"
-                className="h-10 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:bg-[#27272B] disabled:text-[#71717A] text-[#052E16] font-semibold text-[13px] flex items-center gap-1.5 shrink-0 transition-colors"
+                className="h-10 w-10 rounded-[999px] bg-[var(--text)] hover:opacity-90 disabled:bg-[var(--surface-elevated)] disabled:text-[var(--dim)] text-[var(--bg-canvas)] font-semibold flex items-center justify-center shrink-0 transition"
               >
                 <Send className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -787,14 +787,14 @@ function ChatSurface({
         {keyboardHeight > 0 && (
           <div
             style={{ height: `${keyboardHeight}px` }}
-            className="absolute bottom-0 left-0 right-0 z-10 border-t border-white/[0.1] bg-[#141416] flex flex-col items-center justify-center text-[12px] text-[#71717A] gap-2"
+            className="absolute bottom-0 left-0 right-0 z-10 border-t border-[var(--border)] bg-[var(--bg-outer)] flex flex-col items-center justify-center text-[12px] text-[var(--muted)] gap-2"
           >
-            <Keyboard className="w-5 h-5 text-[#A1A1AA]" aria-hidden="true" />
+            <Keyboard className="w-5 h-5 text-[var(--muted)]" aria-hidden="true" />
             <span className="font-mono tabular-nums">Výška virtuálnej klávesnice · {keyboardHeight}px</span>
             <button
               type="button"
               onClick={() => setSimulatedKeyboard(0)}
-              className="h-7 px-3 rounded-md border border-white/[0.12] text-[#D4D4D8] hover:bg-white/[0.06]"
+              className="h-7 px-3 rounded-[999px] border border-[var(--border-strong)] text-[var(--text)] hover:bg-white/[0.06]"
             >
               Skryť klávesnicu
             </button>
@@ -803,31 +803,31 @@ function ChatSurface({
 
         {/* Contract validator overlay backed by shared Zod contracts */}
         {validatorOpen && (
-          <div className="absolute top-14 right-3 z-30 w-[340px] max-w-[calc(100%-24px)] rounded-[12px] border border-white/[0.12] bg-[#1F1F22] shadow-2xl p-4 space-y-3">
+          <div className="absolute top-14 right-3 z-30 w-[340px] max-w-[calc(100%-24px)] rounded-[18px] vk-glass p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[13px] font-semibold text-[#FAFAFA]">Validátor API kontraktu</span>
+              <span className="text-[13px] font-semibold text-[var(--text)]">Validátor API kontraktu</span>
               <button
                 type="button"
                 onClick={() => setValidatorOpen(false)}
                 aria-label="Zavrieť validátor"
-                className="p-1 rounded text-[#A1A1AA] hover:text-[#FAFAFA]"
+                className="p-1.5 rounded-[999px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <div
-              className={`rounded-lg border p-3 text-[12px] space-y-1.5 ${
+              className={`rounded-[12px] border p-3 text-[12px] space-y-1.5 ${
                 validation.ok && scopeCheck.ok
-                  ? 'border-[#16A34A]/35 bg-[#16A34A]/10 text-[#DCFCE7]'
-                  : 'border-[#DC2626]/40 bg-[#DC2626]/10 text-[#FECACA]'
+                  ? 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--text)]'
+                  : 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--text)]'
               }`}
             >
               <div className="flex items-center gap-1.5 font-semibold">
                 {validation.ok && scopeCheck.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-[#4ADE80]" aria-hidden="true" />
+                  <CheckCircle2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
                 ) : (
-                  <AlertCircle className="w-4 h-4 text-[#EF4444]" aria-hidden="true" />
+                  <AlertCircle className="w-4 h-4 text-[var(--danger)]" aria-hidden="true" />
                 )}
                 <span>
                   {validation.ok && scopeCheck.ok
@@ -836,7 +836,7 @@ function ChatSurface({
                 </span>
               </div>
               {validation.ok && scopeCheck.ok ? (
-                <div className="font-mono text-[11px] text-[#A7F3D0]">
+                <div className="font-mono text-[11px] text-[var(--accent)]">
                   ownerScope: {ownerScope} · prílohy: {attachments.length}
                 </div>
               ) : (
@@ -860,81 +860,81 @@ function ChatSurface({
       </div>
 
       {/* Right inspector panel showing live production module values */}
-      <aside className="rounded-[14px] border border-white/[0.08] bg-[#1F1F22] p-4 flex flex-col gap-5 overflow-y-auto">
+      <aside className="rounded-[20px] vk-card p-4 flex flex-col gap-5 overflow-y-auto vk-scroll-clean">
         <div className="space-y-3">
-          <h3 className="text-[13px] font-semibold text-[#FAFAFA]">Živé hodnoty jadra</h3>
-          <div className="divide-y divide-white/[0.06] text-[12px]">
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">Živé hodnoty jadra</h3>
+          <div className="divide-y divide-[var(--border)] text-[12px]">
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">blankSize</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{blankSize}px</span>
+              <span className="text-[var(--muted)]">blankSize</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{blankSize}px</span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">composerHeight</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{composerHeight}px</span>
+              <span className="text-[var(--muted)]">composerHeight</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{composerHeight}px</span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">keyboardHeight</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{keyboardHeight}px</span>
+              <span className="text-[var(--muted)]">keyboardHeight</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{keyboardHeight}px</span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">distanceFromEnd</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{distanceFromEnd}px</span>
+              <span className="text-[var(--muted)]">distanceFromEnd</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{distanceFromEnd}px</span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">Animačný pool</span>
-              <span className="font-mono tabular-nums text-[#4ADE80]">
+              <span className="text-[var(--muted)]">Animačný pool</span>
+              <span className="font-mono tabular-nums text-[var(--accent)]">
                 {poolStats.active} / {poolStats.maxConcurrent}
               </span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">Fronta slov</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{poolStats.queued}</span>
+              <span className="text-[var(--muted)]">Fronta slov</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{poolStats.queued}</span>
             </div>
             <div className="py-2 flex items-center justify-between">
-              <span className="text-[#A1A1AA]">Videné správy</span>
-              <span className="font-mono tabular-nums text-[#FAFAFA]">{seenMessageIds.size}</span>
+              <span className="text-[var(--muted)]">Videné správy</span>
+              <span className="font-mono tabular-nums text-[var(--text)]">{seenMessageIds.size}</span>
             </div>
           </div>
         </div>
 
-        <div className="space-y-2.5 pt-2 border-t border-white/[0.07]">
-          <h3 className="text-[13px] font-semibold text-[#FAFAFA]">Náhľad výšky klávesnice</h3>
+        <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">Náhľad výšky klávesnice</h3>
           <div className="grid grid-cols-3 gap-1.5">
             {[0, 200, 280].map(val => (
               <button
                 key={val}
                 type="button"
                 onClick={() => setSimulatedKeyboard(val)}
-                className={`h-8 rounded-lg border font-mono text-[12px] transition-colors ${
+                className={`h-8 rounded-[999px] border font-mono text-[12px] transition-colors ${
                   simulatedKeyboard === val
-                    ? 'border-[#16A34A]/50 bg-[#16A34A]/15 text-[#4ADE80]'
-                    : 'border-white/[0.1] bg-[#171717] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--bg-outer)] text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 {val === 0 ? '0px' : `${val}px`}
               </button>
             ))}
           </div>
-          <p className="text-[12px] text-[#71717A] leading-relaxed">
-            Zvyšuje <code className="font-mono text-[#D4D4D8]">keyboardHeight</code>, skracuje <code className="font-mono text-[#D4D4D8]">blankSize</code> a posúva plávajúci composer nad klávesnicu.
+          <p className="text-[12px] text-[var(--muted)] leading-relaxed">
+            Zvyšuje <code className="font-mono text-[var(--text)]">keyboardHeight</code>, skracuje <code className="font-mono text-[var(--text)]">blankSize</code> a posúva plávajúci composer nad klávesnicu.
           </p>
         </div>
 
-        <div className="space-y-2 pt-2 border-t border-white/[0.07]">
-          <h3 className="text-[13px] font-semibold text-[#FAFAFA]">Rýchle ukážky</h3>
+        <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">Rýchle ukážky</h3>
           <button
             type="button"
             onClick={() => addTextAttachment(SAMPLE_PASTE_BRIEF)}
-            className="w-full h-9 px-3 rounded-lg border border-white/[0.1] bg-[#171717] hover:bg-[#27272B] text-[12px] font-medium text-[#E4E4E7] flex items-center justify-center gap-2"
+            className="w-full h-9 px-3 rounded-[999px] border border-[var(--border)] bg-[var(--bg-outer)] hover:bg-[var(--surface-elevated)] text-[12px] font-medium text-[var(--text)] flex items-center justify-center gap-2 transition-colors"
           >
-            <FileText className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+            <FileText className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
             Vložiť ukážkový Paste (.txt)
           </button>
           <button
             type="button"
             onClick={() => sendMessage(QUICK_PROMPTS[1])}
             disabled={streaming}
-            className="w-full h-9 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:bg-[#27272B] disabled:text-[#71717A] text-[#052E16] text-[12px] font-semibold"
+            className="w-full h-9 px-3 rounded-[999px] bg-[var(--accent)] hover:brightness-110 disabled:bg-[var(--surface-elevated)] disabled:text-[var(--dim)] text-[var(--accent-ink)] text-[12px] font-semibold transition"
           >
             Odoslať ukážkovú správu
           </button>
@@ -953,7 +953,7 @@ function ChatSurface({
               key={prompt}
               type="button"
               onClick={() => sendMessage(prompt)}
-              className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl border border-white/[0.08] bg-[#171717] hover:bg-[#27272B] text-[13px] text-[#E4E4E7] transition-colors"
+              className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[13px] text-[var(--text)] transition-colors"
             >
               {prompt}
             </button>

@@ -23,7 +23,7 @@ function renderHighlighted(text: string, indices: readonly number[]) {
   const hitSet = new Set(indices);
   return text.split('').map((char, idx) =>
     hitSet.has(idx) ? (
-      <span key={idx} className="text-[#4ADE80] font-semibold">
+      <span key={idx} className="text-[var(--accent)] font-semibold">
         {char}
       </span>
     ) : (
@@ -77,18 +77,18 @@ export function QuickFileSwitcher({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12dvh] px-4 bg-black/65 backdrop-blur-[4px]"
       role="dialog"
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[520px] rounded-[12px] border border-white/[0.12] bg-[#1B1B1E] shadow-2xl overflow-hidden"
+        className="w-full max-w-[520px] rounded-[18px] vk-glass overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
-        <div className="h-12 px-3.5 border-b border-white/[0.08] flex items-center gap-2.5">
-          <Search className="w-4 h-4 text-[#71717A] shrink-0" aria-hidden="true" />
+        <div className="h-12 px-3.5 border-b border-[var(--border)] flex items-center gap-2.5">
+          <Search className="w-4 h-4 text-[var(--muted)] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -115,21 +115,21 @@ export function QuickFileSwitcher({
               }
             }}
             placeholder={placeholder}
-            className="flex-1 bg-transparent text-[13px] text-[#FAFAFA] placeholder:text-[#71717A] focus:outline-none"
+            className="flex-1 bg-transparent text-[13px] text-[var(--text)] placeholder:text-[var(--dim)] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Zavrieť vyhľadávanie"
-            className="p-1 rounded-md text-[#71717A] hover:text-[#FAFAFA] hover:bg-white/[0.06]"
+            className="p-1.5 rounded-[999px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08] transition-colors"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <ul className="max-h-[300px] overflow-y-auto p-1.5" role="listbox">
+        <ul className="max-h-[300px] overflow-y-auto vk-scroll-clean p-1.5" role="listbox">
           {matches.length === 0 ? (
-            <li className="px-3 py-6 text-center text-[12px] text-[#71717A]">
+            <li className="px-3 py-6 text-center text-[12px] text-[var(--muted)]">
               Žiadna zhoda pre „{query}“.
             </li>
           ) : (
@@ -141,19 +141,21 @@ export function QuickFileSwitcher({
                     type="button"
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => commit(idx)}
-                    className={`w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 transition-colors ${
-                      active ? 'bg-[#16A34A]/15 text-[#FAFAFA]' : 'text-[#D4D4D8] hover:bg-white/[0.04]'
+                    className={`w-full min-h-[40px] px-3 py-2 rounded-[12px] text-left flex items-center gap-2.5 transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-soft)] text-[var(--text)]'
+                        : 'text-[var(--text)]/85 hover:bg-white/[0.05]'
                     }`}
                   >
                     <FileCode2
-                      className={`w-4 h-4 shrink-0 ${active ? 'text-[#4ADE80]' : 'text-[#71717A]'}`}
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
                       aria-hidden="true"
                     />
                     <span className="flex-1 min-w-0 truncate text-[13px]">
                       {renderHighlighted(item.label, match.indices)}
                     </span>
                     {item.meta && (
-                      <span className="font-mono text-[11px] text-[#71717A] whitespace-nowrap shrink-0">
+                      <span className="font-mono text-[11px] text-[var(--muted)] whitespace-nowrap shrink-0">
                         {item.meta}
                       </span>
                     )}
@@ -164,7 +166,7 @@ export function QuickFileSwitcher({
           )}
         </ul>
 
-        <div className="px-3.5 py-2 border-t border-white/[0.06] bg-[#171717] flex items-center justify-between text-[11px] text-[#71717A]">
+        <div className="px-3.5 py-2 border-t border-[var(--border)] bg-[var(--bg-outer)]/70 flex items-center justify-between text-[11px] text-[var(--muted)]">
           <span>↑↓ pohyb · Enter vybrať · Esc zavrieť</span>
           <span className="font-mono">Ctrl+P</span>
         </div>

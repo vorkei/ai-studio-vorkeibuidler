@@ -1,3 +1,5 @@
+import type { ActivityStep } from '../../../shared/contracts/schemas';
+import { sanitizeActivitySteps } from './activityCache';
 import { persistenceScope } from './db';
 
 export const LEGACY_PROMPT_DRAFT_KEY = 'vorkei_prompt_draft';
@@ -21,6 +23,8 @@ export interface RecoveryChanges {
     role: 'user' | 'assistant';
     text: string;
     done?: boolean;
+    intent?: 'plan' | 'code' | 'auto';
+    steps?: ActivityStep[];
   }>;
   liveId?: string | null;
   liveHtml?: string | null;
@@ -35,6 +39,7 @@ export interface Recovery {
   savedAt: number;
   ownerDatabaseName?: string;
   partial?: boolean;
+  compacted?: boolean;
   first?: boolean;
   changes?: RecoveryChanges;
 }
@@ -61,6 +66,8 @@ export interface CheckpointSource {
     role: 'user' | 'assistant';
     text: string;
     done?: boolean;
+    intent?: 'plan' | 'code' | 'auto';
+    steps?: ActivityStep[];
   }>;
   liveId: string | null;
   liveHtml: string | null;
@@ -94,7 +101,53 @@ export function isRecoveryOwnedByCurrentScope(record: Recovery | null | undefine
   return true;
 }
 
+let lastCheckpointCompacted = false;
+
+export function didLastCheckpointCompact(): boolean {
+  return lastCheckpointCompacted;
+}
+
+function isLocalStorageQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number; message?: string };
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014 ||
+    (typeof e.message === 'string' && /quota/i.test(e.message))
+  );
+}
+
+function buildCompactRecovery(record: Recovery, mode: 'keep-live' | 'metadata-only'): Recovery {
+  if (!record.changes) {
+    return { ...record, partial: true, compacted: true };
+  }
+  const liveId = record.changes.liveId ?? null;
+  const compactedSnapshots = record.changes.snapshots?.map(snap => {
+    if (mode === 'keep-live' && liveId && snap.id === liveId) {
+      return { ...snap, sourceFiles: undefined };
+    }
+    return {
+      ...snap,
+      html: '',
+      sourceFiles: undefined,
+    };
+  });
+  return {
+    ...record,
+    partial: true,
+    compacted: true,
+    changes: {
+      ...record.changes,
+      snapshots: compactedSnapshots,
+      liveHtml: mode === 'keep-live' ? record.changes.liveHtml : null,
+    },
+  };
+}
+
 export function checkpoint(state: CheckpointSource, includeChanges = false, partial = false): boolean {
+  lastCheckpointCompacted = false;
   const scope = persistenceScope();
   // Strict per-account lock: never read or write when no account/pilot scope is active.
   if (!scope.databaseName || typeof window === 'undefined') return false;
@@ -125,7 +178,19 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
     changes: includeChanges && (state.snapshots.length > 0 || state.messages.length > 0 || state.isPublic)
       ? {
           snapshots: state.snapshots.length > 0 ? state.snapshots : undefined,
-          messages: state.messages.length > 0 ? state.messages.map(({ id, role, text, done }) => ({ id, role, text, done })) : undefined,
+          messages: state.messages.length > 0
+            ? state.messages.map(({ id, role, text, done, intent, steps }) => {
+                const safeSteps = steps && steps.length > 0 ? sanitizeActivitySteps(steps) : [];
+                return {
+                  id,
+                  role,
+                  text,
+                  done,
+                  ...(intent ? { intent } : {}),
+                  ...(safeSteps.length > 0 ? { steps: safeSteps } : {}),
+                };
+              })
+            : undefined,
           liveId: state.liveId,
           liveHtml: state.liveHtml,
           isPublic: state.isPublic,
@@ -136,7 +201,22 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
   try {
     window.localStorage.setItem(key, JSON.stringify(record));
     return true;
-  } catch {
+  } catch (err) {
+    if (!isLocalStorageQuotaError(err) || !record.changes) {
+      return false;
+    }
+    // Progressive compaction keeps live preview first, then falls back to metadata + messages + draft.
+    for (const mode of ['keep-live', 'metadata-only'] as const) {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(buildCompactRecovery(record, mode)));
+        lastCheckpointCompacted = true;
+        return true;
+      } catch (retryErr) {
+        if (!isLocalStorageQuotaError(retryErr)) {
+          return false;
+        }
+      }
+    }
     return false;
   }
 }

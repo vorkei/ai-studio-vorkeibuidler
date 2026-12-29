@@ -7,6 +7,13 @@ import {
   AttachmentSchema,
   CONTRACT_VERSION,
   DraftRecordSchema,
+  GenerateRequestSchema,
+  GenerateStreamEventSchema,
+  GenerationModeSchema,
+  GitHubPushRequestSchema,
+  GitHubPushResultSchema,
+  GitHubRepoSchema,
+  GitHubStatusSchema,
   MessageSchema,
   createApiResponseSchema,
 } from '../shared/contracts/schemas.ts';
@@ -32,6 +39,14 @@ const openApiDoc = {
       ApiErrorResponse: toSchema(ApiErrorResponseSchema),
       MessageResponseEnvelope: toSchema(createApiResponseSchema(MessageSchema)),
       DraftRecordResponseEnvelope: toSchema(createApiResponseSchema(DraftRecordSchema)),
+      GenerationMode: toSchema(GenerationModeSchema),
+      GenerateRequest: toSchema(GenerateRequestSchema),
+      GenerateStreamEvent: toSchema(GenerateStreamEventSchema),
+      GitHubStatus: toSchema(GitHubStatusSchema),
+      GitHubRepo: toSchema(GitHubRepoSchema),
+      GitHubPushRequest: toSchema(GitHubPushRequestSchema),
+      GitHubPushResult: toSchema(GitHubPushResultSchema),
+      GitHubPushResponseEnvelope: toSchema(createApiResponseSchema(GitHubPushResultSchema)),
     },
   },
   paths: {
@@ -77,6 +92,103 @@ const openApiDoc = {
                 schema: { $ref: '#/components/schemas/DraftRecordResponseEnvelope' },
               },
             },
+          },
+        },
+      },
+    },
+    '/api/generate': {
+      post: {
+        summary: 'Server-side generovanie a iteratívna úprava HTML cez SSE stream',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/GenerateRequest' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Server-Sent Events stream objektov GenerateStreamEvent',
+            content: {
+              'text/event-stream': {
+                schema: { $ref: '#/components/schemas/GenerateStreamEvent' },
+              },
+            },
+          },
+          '400': {
+            description: 'Validačná chyba v diskriminovanej obálke',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorResponse' },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/github/status': {
+      get: {
+        summary: 'Stav konfigurácie a pripojenia GitHub OAuth 2.0 session',
+        responses: {
+          '200': {
+            description: 'Stav GitHub integrácie',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/GitHubStatus' },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/github/repos': {
+      get: {
+        summary: 'Zoznam repozitárov pripojeného GitHub účtu',
+        responses: {
+          '200': {
+            description: 'Pole repozitárov používateľa',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'array',
+                  items: { $ref: '#/components/schemas/GitHubRepo' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/github/push': {
+      post: {
+        summary: 'Vytvorenie repozitára (voliteľne) a commit VFS súborov na GitHub',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/GitHubPushRequest' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Výsledok push operácie',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/GitHubPushResponseEnvelope' },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/github/disconnect': {
+      post: {
+        summary: 'Odpojenie GitHub session a vymazanie HttpOnly cookie',
+        responses: {
+          '200': {
+            description: 'Odpojenie prebehlo úspešne',
           },
         },
       },

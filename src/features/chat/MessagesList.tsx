@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, type RefObject } from 'react';
-import { ArrowDown } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { ArrowDown, ClipboardList, Code2, Eye, Pencil } from 'lucide-react';
 import type { Message } from '../../stores/useAppStore';
 import { useMessageList } from './ChatProvider';
 import { useDisableFade } from './DisableFadeProvider';
@@ -10,6 +10,7 @@ import {
   useMessageBlankSize,
   useScrollWhenComposerSizeUpdates,
 } from './hooks';
+import { ActivityTimeline } from './ActivityTimeline';
 import { StreamingMarkdown } from './StreamFadeText';
 
 interface MessageBubbleProps {
@@ -18,14 +19,12 @@ interface MessageBubbleProps {
   waitForFade: boolean;
   animateFadeIn: boolean;
   isStreaming?: boolean;
+  canGenerateFromPlan?: boolean;
+  onGenerateFromPlan?: (planText: string) => void;
   onShown?: (id: string) => void;
   bubbleRef?: RefObject<HTMLDivElement | null>;
 }
 
-/**
- * Memoized message item so typing in ChatComposer or unrelated store changes
- * never force older messages in the list to re-render.
- */
 const MessageBubble = memo(
   function MessageBubble({
     message,
@@ -33,6 +32,8 @@ const MessageBubble = memo(
     waitForFade,
     animateFadeIn,
     isStreaming = false,
+    canGenerateFromPlan = false,
+    onGenerateFromPlan,
     onShown,
     bubbleRef,
   }: MessageBubbleProps) {
@@ -51,26 +52,57 @@ const MessageBubble = memo(
           ? 'v0-first-assistant-in'
           : '';
 
+    if (message.role === 'user') {
+      return (
+        <div ref={bubbleRef} className={`flex justify-end ${motionClass}`}>
+          <div className="max-w-[85%] rounded-[18px] bg-[var(--surface-elevated)] border border-[var(--border)] px-3.5 py-2.5 text-[14px] leading-[1.45] text-[var(--text)] whitespace-pre-wrap break-words">
+            {message.text}
+          </div>
+        </div>
+      );
+    }
+
+    const showPlanCta =
+      message.intent === 'plan' &&
+      message.done !== false &&
+      !isStreaming &&
+      message.text.trim().length > 0 &&
+      !!onGenerateFromPlan;
+
+    const hasSteps = Boolean(message.steps && message.steps.length > 0);
+
     return (
       <div
         ref={bubbleRef}
-        className={`rounded-[10px] px-3.5 py-2.5 text-[13px] leading-relaxed ${
-          message.role === 'user'
-            ? 'bg-[#27272B] text-[#FAFAFA]'
-            : 'bg-[#171717] border border-white/[0.07] text-[#D4D4D8]'
-        } ${motionClass}`}
+        className={`px-1 py-0.5 text-[14px] leading-[1.52] text-[var(--text)] ${motionClass}`}
       >
-        <div className="text-[11px] font-medium text-[#71717A] mb-1">
-          {message.role === 'user' ? 'Ty' : 'VORKEI'}
-        </div>
-        {message.role === 'assistant' ? (
-          <StreamingMarkdown
-            text={message.text}
-            messageId={message.id}
+        {hasSteps && (
+          <ActivityTimeline
+            steps={message.steps!}
             isStreaming={isStreaming}
           />
-        ) : (
-          <div className="whitespace-pre-wrap break-words">{message.text}</div>
+        )}
+        <StreamingMarkdown
+          text={message.text}
+          messageId={message.id}
+          isStreaming={isStreaming}
+        />
+        {showPlanCta && (
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--amber)]">
+              <ClipboardList className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Plán bez zmeny kódu</span>
+            </span>
+            <button
+              type="button"
+              disabled={!canGenerateFromPlan}
+              onClick={() => onGenerateFromPlan?.(message.text)}
+              className="min-h-[36px] px-3 rounded-[10px] bg-[var(--accent)] hover:opacity-92 disabled:opacity-45 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap"
+            >
+              <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Vygenerovať kód</span>
+            </button>
+          </div>
         )}
       </div>
     );
@@ -79,31 +111,78 @@ const MessageBubble = memo(
     prev.message.id === next.message.id &&
     prev.message.text === next.message.text &&
     prev.message.role === next.message.role &&
+    prev.message.intent === next.message.intent &&
+    prev.message.done === next.message.done &&
+    prev.message.steps === next.message.steps &&
     prev.animateEnter === next.animateEnter &&
     prev.waitForFade === next.waitForFade &&
     prev.animateFadeIn === next.animateFadeIn &&
     prev.isStreaming === next.isStreaming &&
+    prev.canGenerateFromPlan === next.canGenerateFromPlan &&
+    prev.onGenerateFromPlan === next.onGenerateFromPlan &&
     prev.bubbleRef === next.bubbleRef,
 );
+
+/** Real elapsed timer shown strictly while SSE generation is actively running. */
+function ActiveStreamingIndicator({ phase }: { phase: 'idle' | 'text' | 'code' }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const label = phase === 'code' ? 'Generujem kód aplikácie…' : 'Pripravujem odpoveď…';
+
+  return (
+    <div className="vk-fade-slide-in flex flex-col gap-1.5 px-1 py-1.5" role="status" aria-live="polite">
+      <div className="vk-shimmer-text text-[13.5px] font-medium">{label}</div>
+      <div className="flex items-center gap-2 text-[12.5px] text-[var(--muted)] tabular-nums">
+        <svg className="w-4 h-4 shrink-0 text-[var(--accent)]" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path
+            className="vk-sparkle-main"
+            d="M8 1.5L9.4 6.6L14.5 8L9.4 9.4L8 14.5L6.6 9.4L1.5 8L6.6 6.6L8 1.5Z"
+          />
+          <circle className="vk-sparkle-dot-1" cx="3" cy="3" r="1" />
+          <circle className="vk-sparkle-dot-2" cx="13" cy="13" r="1" />
+        </svg>
+        <span className="font-mono">{elapsedSec}s</span>
+      </div>
+    </div>
+  );
+}
+
+export interface EmbeddedPreviewMeta {
+  title: string;
+  version: number;
+  time: string;
+  onTry: () => void;
+  onEdit: () => void;
+}
 
 export interface MessagesListProps {
   messages: Message[];
   isExistingHistory: boolean;
   generating?: boolean;
+  streamingPhase?: 'idle' | 'text' | 'code';
   emptyText?: string;
+  previewCard?: EmbeddedPreviewMeta | null;
+  onGenerateFromPlan?: (planText: string) => void;
 }
 
 const JUMP_TO_END_THRESHOLD_PX = 80;
 
-/**
- * Composable MessagesList powered by v0 iOS blankSize smart scrolling
- * (no inverted/column-reverse list, no forced autoscroll during streaming).
- */
 export function MessagesList({
   messages,
   isExistingHistory,
   generating = false,
-  emptyText = 'Zatiaľ žiadne správy. Odošli úpravu alebo sa vráť na domovskú obrazovku.',
+  streamingPhase = 'idle',
+  emptyText = 'Zatiaľ žiadne správy. Opíš, čo chceš vytvoriť alebo upraviť.',
+  previewCard = null,
+  onGenerateFromPlan,
 }: MessagesListProps) {
   const { listRef, distanceFromEnd, handleScroll, scrollToEnd } = useMessageList();
   const { markManySeen } = useDisableFade();
@@ -136,12 +215,10 @@ export function MessagesList({
     };
   }, [messages]);
 
-  // Plugin hook 1: safe initial scroll to end for existing history chats (opacity 0 -> 1).
   const { isSettled } = useInitialScrollToEnd({
     enabled: isExistingHistory && messages.length > 0,
   });
 
-  // Plugin hook 2: first user message entrance + didUserMessageAnimate handoff.
   const {
     shouldAnimateFirstUser,
     shouldWaitForAssistantFade,
@@ -153,7 +230,6 @@ export function MessagesList({
     firstAssistantMessageId: messageMeta.firstAssistant?.id,
   });
 
-  // Plugin hook 3: v0 blankSize measurement + top-anchor on newly sent user message.
   useMessageBlankSize({
     lastUserMessageId: messageMeta.lastUser?.id,
     lastAssistantMessageId: messageMeta.lastAssistant?.id,
@@ -163,20 +239,15 @@ export function MessagesList({
     lastAssistantRef,
   });
 
-  // Plugin hook 4: bottom padding = blankSize + composerHeight + keyboardHeight (+ small cushion).
-  const { bottomInsetPx, composerHeight } = useKeyboardAwareMessageList(16);
-
-  // Plugin hook 5: follow composer growth ONLY when distanceFromEnd < 48px.
+  const { bottomInsetPx, composerHeight } = useKeyboardAwareMessageList(18);
   useScrollWhenComposerSizeUpdates(48);
 
-  // Persist already-loaded history message IDs into DisableFadeProvider so switching away and back never replays fades.
   useEffect(() => {
     if (isExistingHistory && messages.length > 0) {
       markManySeen(messages.map(m => m.id));
     }
   }, [isExistingHistory, messages, markManySeen]);
 
-  // Also persist message IDs as soon as a live streaming turn completes.
   const prevGeneratingRef = useRef<boolean>(generating);
   useEffect(() => {
     if (prevGeneratingRef.current && !generating && messages.length > 0) {
@@ -187,23 +258,19 @@ export function MessagesList({
 
   const showJumpToEnd = messages.length > 0 && distanceFromEnd > JUMP_TO_END_THRESHOLD_PX;
 
-  const handleJumpToEnd = () => {
-    scrollToEnd(true);
-  };
-
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 pt-4 space-y-3 transition-opacity duration-150"
+        className="flex-1 overflow-y-auto vk-scroll-clean px-3.5 pt-3.5 space-y-3 transition-opacity duration-150"
         style={{
           paddingBottom: `${bottomInsetPx}px`,
           opacity: isSettled ? 1 : 0,
         }}
       >
         {messages.length === 0 ? (
-          <p className="text-[13px] text-[#71717A] leading-relaxed">{emptyText}</p>
+          <p className="text-[13.5px] text-[var(--muted)] leading-relaxed px-1">{emptyText}</p>
         ) : (
           messages.map(msg => {
             const isFirstUser = msg.id === messageMeta.firstUser?.id;
@@ -221,27 +288,71 @@ export function MessagesList({
                 waitForFade={isFirstAssistant && shouldWaitForAssistantFade}
                 animateFadeIn={isFirstAssistant && shouldAnimateFirstAssistant}
                 isStreaming={generating && isLastAssistant}
+                canGenerateFromPlan={!generating}
+                onGenerateFromPlan={onGenerateFromPlan}
                 onShown={markMessageSeen}
               />
             );
           })
         )}
 
-        {generating && (
-          <div className="rounded-[10px] border border-white/[0.06] bg-[#171717]/80 px-3.5 py-2.5 text-[12px] text-[#A1A1AA]">
-            Pripravujem návrh…
+        {/* Embedded preview card matching reference prototype when a version is ready */}
+        {!generating && previewCard && (
+          <div className="vk-card vk-fade-slide-in p-3.5 space-y-3 border-[var(--accent)]/35 shadow-[0_8px_28px_rgba(48,209,88,0.08)]">
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 text-[var(--muted)] font-medium">
+                <span className="vk-status-dot" aria-hidden="true" />
+                Živý náhľad
+              </span>
+              <span className="font-mono tabular-nums text-[var(--accent)] font-semibold">
+                v{previewCard.version} · {previewCard.time}
+              </span>
+            </div>
+            <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-terminal)] px-3 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-[var(--text)] truncate">
+                  {previewCard.title}
+                </div>
+                <div className="text-[11.5px] text-[var(--muted)]">Appka je pripravená</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={previewCard.onTry}
+                  className="min-h-[34px] px-3 rounded-[10px] bg-[var(--accent)] hover:opacity-92 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  Vyskúšať
+                </button>
+                <button
+                  type="button"
+                  onClick={previewCard.onEdit}
+                  className="min-h-[34px] px-3 rounded-[10px] bg-[var(--surface-elevated)] border border-[var(--border-strong)] text-[var(--text)] text-[12px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Pencil className="w-3 h-3" aria-hidden="true" />
+                  Upraviť
+                </button>
+              </div>
+            </div>
           </div>
         )}
+
+        {generating &&
+          (!messageMeta.hasTrailingAssistant ||
+            (!messageMeta.lastAssistant?.steps?.length &&
+              (!messageMeta.lastAssistant?.text.trim() || streamingPhase === 'code'))) && (
+            <ActiveStreamingIndicator phase={streamingPhase} />
+          )}
       </div>
 
       {showJumpToEnd && (
         <button
           type="button"
-          onClick={handleJumpToEnd}
+          onClick={() => scrollToEnd(true)}
           style={{ bottom: `${composerHeight + 12}px` }}
-          className="absolute left-1/2 -translate-x-1/2 z-10 h-8 px-3 rounded-full border border-white/[0.14] bg-[#1F1F22]/90 backdrop-blur-md text-[12px] font-medium text-[#FAFAFA] shadow-lg flex items-center gap-1.5 hover:bg-[#27272B] whitespace-nowrap transition-colors"
+          className="vk-glass absolute left-1/2 -translate-x-1/2 z-10 h-8 px-3.5 rounded-[999px] text-[12px] font-medium text-[var(--text)] shadow-xl flex items-center gap-1.5 hover:bg-white/[0.1] whitespace-nowrap transition-colors"
         >
-          <ArrowDown className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+          <ArrowDown className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
           Skočiť na koniec
         </button>
       )}

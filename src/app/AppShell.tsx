@@ -1,18 +1,44 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LoginScreen } from '../components/LoginScreen';
-import { ProjectLibrary } from '../components/ProjectLibrary';
 import { Sidebar } from '../components/Sidebar';
+import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
-import { EditorDashboard } from '../features/editor/EditorDashboard';
 import { LandingPage } from '../features/landing/LandingPage';
-import { V0PackView } from '../features/v0pack/V0PackView';
-import { Workspace } from '../features/workspace/Workspace';
 import { testConnection } from '../lib/firebase';
 import { subscribeAuthState, type AuthStatus } from '../services/auth';
-import { clearCloudSyncCacheForUser, upsertUserProfile } from '../services/persistence/cloudStore';
+import {
+  clearCloudSyncCacheForUser,
+  saveCloudHomeDraft,
+  upsertUserProfile,
+} from '../services/persistence/cloudStore';
+import { persistenceScope } from '../services/persistence/db';
 import { selectPersistenceScope } from '../services/persistence/projectStore';
 import { clearLegacySessionDraft } from '../services/persistence/recovery';
-import { useStore } from '../stores/useAppStore';
+import { useOnline } from '../services/useOnline';
+import { hasPendingCloudSync, useStore } from '../stores/useAppStore';
+
+const Workspace = lazy(() =>
+  import('../features/workspace/Workspace').then(m => ({ default: m.Workspace })),
+);
+const EditorDashboard = lazy(() =>
+  import('../features/editor/EditorDashboard').then(m => ({ default: m.EditorDashboard })),
+);
+const V0PackView = lazy(() =>
+  import('../features/v0pack/V0PackView').then(m => ({ default: m.V0PackView })),
+);
+const ProjectLibrary = lazy(() =>
+  import('../components/ProjectLibrary').then(m => ({ default: m.ProjectLibrary })),
+);
+
+function ViewFallback() {
+  return (
+    <main className="flex-1 min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
+      <p className="text-[13.5px] text-[var(--muted)] vk-shimmer-text" role="status">
+        Načítavam pohľad…
+      </p>
+    </main>
+  );
+}
 
 export function AppShell() {
   const mode = useStore(s => s.mode);
@@ -23,6 +49,9 @@ export function AppShell() {
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('overview');
+  const online = useOnline();
+  const wasOfflineRef = useRef(false);
+  const syncingRef = useRef(false);
 
   // Scrub legacy un-scoped sessionStorage key on startup without reading or showing its content.
   useEffect(() => {
@@ -86,7 +115,8 @@ export function AppShell() {
       useStore.setState({
         console: [],
         toasts: [],
-        model: 'Instant Draft',
+        model: 'Vyvážený',
+        generationMode: 'balanced',
         settingsOpen: false,
         isPublic: false,
         tab: 'preview',
@@ -105,10 +135,67 @@ export function AppShell() {
     };
   }, [accountKey, mayOpenEditor, restoreFromDb]);
 
+  // Sync queued local changes once (deduplicated) when transitioning offline -> online.
+  useEffect(() => {
+    if (!online) {
+      wasOfflineRef.current = true;
+      return;
+    }
+    if (!wasOfflineRef.current) return;
+    wasOfflineRef.current = false;
+
+    if (!mayOpenEditor || readyAccount !== accountKey || syncingRef.current) return;
+
+    const st = useStore.getState();
+    const hasUnsyncedProject =
+      (st.snapshots.length > 0 || st.messages.length > 0) &&
+      (st.saveStatus === 'dirty' ||
+        st.saveStatus === 'local' ||
+        st.saveStatus === 'error' ||
+        hasPendingCloudSync(st.projectId));
+    const hasHomeDraft =
+      st.snapshots.length === 0 &&
+      st.messages.length === 0 &&
+      st.promptDraft.trim().length > 0 &&
+      (st.saveStatus === 'dirty' || st.saveStatus === 'local');
+
+    if (!hasUnsyncedProject && !hasHomeDraft) return;
+
+    syncingRef.current = true;
+    st.toast('Pripojenie obnovené — synchronizujem zmeny…', 'ok');
+
+    const runSync = async () => {
+      try {
+        if (hasUnsyncedProject) {
+          await useStore.getState().persistNow();
+        } else {
+          const scope = persistenceScope();
+          if (scope.kind === 'account' && scope.userId) {
+            await saveCloudHomeDraft(scope.userId, {
+              projectId: st.projectId,
+              projectTitle: st.projectTitle,
+              promptDraft: st.promptDraft,
+            });
+            if (useStore.getState().projectId === st.projectId) {
+              useStore.setState({ saveStatus: 'server' });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Synchronizácia po obnovení pripojenia zlyhala:', err);
+      } finally {
+        syncingRef.current = false;
+      }
+    };
+
+    void runSync();
+  }, [online, mayOpenEditor, readyAccount, accountKey]);
+
   // Keyboard shortcuts and outside click handling
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         if (mode === 'work' && !libraryOpen) manualSnapshot();
       }
@@ -135,12 +222,12 @@ export function AppShell() {
 
   if (authState.state === 'unavailable') {
     return (
-      <main className="min-h-screen w-full bg-[#171717] text-[#FAFAFA] flex items-center justify-center px-6">
-        <div className="text-center space-y-3 max-w-sm" role="alert">
-          <div className="text-[18px] font-bold tracking-tight">
-            VORKEI<span className="text-[#4ADE80]">.</span>
+      <main className="h-[100dvh] w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
+        <div className="vk-glass rounded-[18px] px-7 py-6 text-center space-y-3 max-w-sm shadow-2xl" role="alert">
+          <div className="text-[20px] font-bold tracking-tight">
+            VORKEI<span className="text-[var(--accent)]">.</span>
           </div>
-          <p className="text-[14px] text-[#FECACA]">
+          <p className="text-[14px] text-[var(--danger)]">
             {authState.message ?? 'Služba prihlásenia je momentálne nedostupná.'}
           </p>
         </div>
@@ -153,12 +240,14 @@ export function AppShell() {
     (mayOpenEditor && readyAccount !== accountKey)
   ) {
     return (
-      <main className="min-h-screen w-full bg-[#171717] text-[#FAFAFA] flex items-center justify-center px-6">
-        <div className="text-center space-y-2" role="status">
-          <div className="text-[18px] font-bold tracking-tight">
-            VORKEI<span className="text-[#4ADE80]">.</span>
+      <main className="h-[100dvh] w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
+        <div className="text-center space-y-2.5" role="status">
+          <div className="text-[20px] font-bold tracking-tight">
+            VORKEI<span className="text-[var(--accent)]">.</span>
           </div>
-          <p className="text-[14px] text-[#A1A1AA]">Overujem účet a pripravujem cloudové úložisko…</p>
+          <p className="text-[13.5px] text-[var(--muted)] vk-shimmer-text">
+            Pripravujem pracovisko…
+          </p>
         </div>
       </main>
     );
@@ -191,7 +280,7 @@ export function AppShell() {
         };
 
   return (
-    <div className="h-screen w-full overflow-hidden bg-[#171717] text-[#FAFAFA] flex">
+    <div className="h-[100dvh] w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text)] flex">
       <Sidebar
         activeTab={sidebarTab}
         onSelect={setSidebarTab}
@@ -199,7 +288,7 @@ export function AppShell() {
         accountInfo={accountInfo}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 min-w-0 flex flex-col h-[100dvh] overflow-hidden bg-[var(--bg-canvas)]">
         <TopBar
           onOpenProjects={() => setLibraryOpen(true)}
           quota={quota}
@@ -214,33 +303,40 @@ export function AppShell() {
             onOpenProjects={() => setLibraryOpen(true)}
           />
         )}
-        {mode === 'work' && <Workspace />}
-        {mode === 'editor' && <EditorDashboard />}
-        {mode === 'v0pack' && <V0PackView />}
+        <Suspense fallback={<ViewFallback />}>
+          {mode === 'work' && <Workspace />}
+          {mode === 'editor' && <EditorDashboard />}
+          {mode === 'v0pack' && <V0PackView />}
+        </Suspense>
       </div>
 
-      {libraryOpen && <ProjectLibrary onClose={() => setLibraryOpen(false)} />}
+      {libraryOpen && (
+        <Suspense fallback={null}>
+          <ProjectLibrary onClose={() => setLibraryOpen(false)} />
+        </Suspense>
+      )}
 
       <div
         id="toasts"
         aria-live="polite"
-        className="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 pointer-events-none max-w-[360px]"
+        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-5 z-[60] flex flex-col items-end gap-2 pointer-events-none sm:max-w-[360px]"
       >
         {toasts.map(toast => (
           <div
             key={toast.id}
-            className={`rounded-[10px] border px-4 py-2.5 text-[13px] shadow-xl backdrop-blur-sm transition-all duration-150 ${
+            className={`vk-glass vk-fade-slide-in rounded-[999px] px-4 py-2 text-[12.5px] font-medium shadow-2xl border ${
               toast.kind === 'err'
-                ? 'border-[#DC2626]/40 bg-[#271717] text-[#FECACA]'
+                ? 'border-[var(--danger)]/45 text-[var(--danger)]'
                 : toast.kind === 'warn'
-                  ? 'border-[#D97706]/40 bg-[#261E14] text-[#FDE68A]'
-                  : 'border-[#16A34A]/35 bg-[#16231B] text-[#DCFCE7]'
+                  ? 'border-[var(--amber)]/45 text-[var(--amber)]'
+                  : 'border-[var(--accent)]/40 text-[var(--accent)]'
             }`}
           >
             {toast.msg}
           </div>
         ))}
       </div>
+      <SWUpdateToast />
     </div>
   );
 }

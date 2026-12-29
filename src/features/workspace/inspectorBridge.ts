@@ -103,11 +103,11 @@ export function getInspectorBridgeScript(token: string, initialEditMode = false)
 
   var overlay = document.createElement('div');
   overlay.id = '__vorkei_inspector_overlay';
-  overlay.style.cssText = 'position:fixed;display:none;pointer-events:none;z-index:2147483647;border:2px solid #4ADE80;background:rgba(74,222,128,0.12);border-radius:4px;box-sizing:border-box;';
+  overlay.style.cssText = 'position:fixed;display:none;pointer-events:none;z-index:2147483647;border:2px solid #30d158;background:rgba(48,209,88,0.14);border-radius:6px;box-sizing:border-box;';
 
   var badge = document.createElement('span');
   badge.id = '__vorkei_inspector_badge';
-  badge.style.cssText = 'position:absolute;bottom:100%;left:0;margin-bottom:4px;background:#171717;color:#4ADE80;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px;border:1px solid #4ADE80;white-space:nowrap;pointer-events:none;line-height:16px;';
+  badge.style.cssText = 'position:absolute;bottom:100%;left:0;margin-bottom:4px;background:#070708;color:#30d158;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid #30d158;white-space:nowrap;pointer-events:none;line-height:16px;';
 
   overlay.appendChild(badge);
 

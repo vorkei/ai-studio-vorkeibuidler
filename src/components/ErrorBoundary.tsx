@@ -60,34 +60,34 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div
         role="alert"
-        className={`w-full h-full flex items-center justify-center bg-[#171717] text-[#FAFAFA] ${
+        className={`w-full h-full flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text)] ${
           compact ? 'p-4' : 'p-8 min-h-[260px]'
         }`}
       >
         <div
-          className={`w-full rounded-[12px] border border-red-500/25 bg-[#1B1B1E] space-y-4 ${
+          className={`w-full rounded-[20px] vk-card border-[var(--danger)]/30 space-y-4 ${
             compact ? 'max-w-[380px] p-4' : 'max-w-[460px] p-6'
           }`}
         >
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-lg bg-red-500/10 border border-red-500/25 flex items-center justify-center shrink-0 text-red-400">
+            <div className="w-9 h-9 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 flex items-center justify-center shrink-0 text-[var(--danger)]">
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
             </div>
             <div className="space-y-1 min-w-0">
-              <h2 className="text-[14px] font-semibold text-[#FAFAFA] leading-snug">
+              <h2 className="text-[14px] font-semibold text-[var(--text)] leading-snug">
                 {label} narazil na nečakanú chybu
               </h2>
-              <p className="text-[12px] text-[#A1A1AA] leading-relaxed">
+              <p className="text-[12px] text-[var(--muted)] leading-relaxed">
                 Tvoje uložené koncepty a ostatné panely zostali nedotknuté. Obnov zobrazenie panela.
               </p>
             </div>
           </div>
 
-          <details className="rounded-lg border border-white/[0.07] bg-[#141416] px-3 py-2 text-[11px] text-[#A1A1AA]">
-            <summary className="cursor-pointer select-none font-medium text-[#D4D4D8]">
+          <details className="rounded-[12px] vk-terminal px-3 py-2 text-[11px] text-[var(--muted)]">
+            <summary className="cursor-pointer select-none font-medium text-[var(--text)]">
               Technický detail chyby
             </summary>
-            <pre className="mt-2 font-mono text-[11px] text-red-300 whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
+            <pre className="mt-2 font-mono text-[11px] text-[var(--danger)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto vk-scroll-clean">
               {error.message || 'Neznáma chyba renderovania.'}
             </pre>
           </details>
@@ -96,7 +96,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleReset}
-              className="h-8 px-3.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-[#052E16] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="min-h-[38px] px-4 rounded-[999px] bg-[var(--accent)] hover:brightness-110 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               Obnoviť panel

@@ -91,14 +91,14 @@ export function MobileBottomSheet({ open, onClose, title, children }: MobileBott
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[4px]"
       role="dialog"
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[540px] max-h-[82dvh] flex flex-col rounded-t-2xl border-t border-x border-white/[0.12] bg-[#1B1B1E]/95 backdrop-blur-md shadow-[0_-12px_40px_rgba(0,0,0,0.55)]"
+        className="w-full max-w-[540px] max-h-[82dvh] flex flex-col rounded-t-[22px] vk-glass border-b-0 shadow-[0_-16px_48px_rgba(0,0,0,0.62)]"
         style={{
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -108,7 +108,7 @@ export function MobileBottomSheet({ open, onClose, title, children }: MobileBott
       >
         {/* Drag handle zone (>= 44px touch height) */}
         <div
-          className="min-h-[44px] px-4 pt-2 pb-1 flex flex-col items-center justify-center shrink-0 select-none touch-none cursor-grab active:cursor-grabbing"
+          className="min-h-[44px] px-4 pt-2.5 pb-1 flex flex-col items-center justify-center shrink-0 select-none touch-none cursor-grab active:cursor-grabbing"
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
@@ -116,19 +116,19 @@ export function MobileBottomSheet({ open, onClose, title, children }: MobileBott
         >
           <span className="w-10 h-1 rounded-full bg-white/[0.22] mb-2" aria-hidden="true" />
           <div className="w-full flex items-center justify-between gap-2">
-            <h2 className="text-[14px] font-semibold text-[#FAFAFA] truncate">{title}</h2>
+            <h2 className="text-[14px] font-semibold text-[var(--text)] truncate">{title}</h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Zavrieť panel"
-              className="min-w-[44px] min-h-[44px] w-11 h-11 -mr-2 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.08] transition-colors shrink-0"
+              className="vk-circle-btn -mr-1.5 shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 pt-2 pb-2 space-y-4">{children}</div>
+        <div className="flex-1 overflow-y-auto vk-scroll-clean px-4 pt-2 pb-2 space-y-4">{children}</div>
       </div>
     </div>
   );

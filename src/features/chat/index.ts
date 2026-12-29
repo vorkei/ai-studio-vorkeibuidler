@@ -30,6 +30,12 @@ export {
   type ComposerSwipeGestureOptions,
 } from './useComposerSwipeGestures';
 
+export {
+  ActivityTimeline,
+  buildTimelineSummary,
+  formatStepCountSk,
+  type ActivityTimelineProps,
+} from './ActivityTimeline';
 export { MessagesList, type MessagesListProps } from './MessagesList';
 export { ChatComposer, type ChatComposerProps, type ComposerPrefill } from './ChatComposer';
 export {

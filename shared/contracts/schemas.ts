@@ -40,6 +40,8 @@ export const AttachmentSchema = z
       message: 'Náhľadový odkaz prílohy má nepodporovaný formát.',
     }).optional(),
     textContent: z.string().max(MAX_TEXT_BYTES, 'Textová príloha presahuje limit 200 KB.').optional(),
+    /** Optional base64 image payload sent to /api/generate (never persisted in Firestore). */
+    dataBase64: z.string().max(8 * 1024 * 1024, 'Kódovaný obrázok presahuje maximálnu veľkosť.').optional(),
   })
   .superRefine((att, ctx) => {
     if (att.kind === 'image') {
@@ -150,3 +152,215 @@ export function createApiResponseSchema<T extends z.ZodTypeAny>(dataSchema: T) {
 export type ApiResponse<T> =
   | { ok: true; data: T }
   | ApiErrorResponse;
+
+export const GenerationModeSchema = z.enum(['fast', 'balanced', 'deep']);
+export type GenerationMode = z.infer<typeof GenerationModeSchema>;
+
+export const SubmitIntentSchema = z.enum(['plan', 'code', 'auto']);
+export type SubmitIntent = z.infer<typeof SubmitIntentSchema>;
+
+export const MAX_CURRENT_HTML_BYTES = 500_000;
+
+export const GenerateHistoryTurnSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().max(MAX_MESSAGE_CONTENT_LENGTH),
+});
+export type GenerateHistoryTurn = z.infer<typeof GenerateHistoryTurnSchema>;
+
+export const GenerateRequestSchema = z.object({
+  projectId: z.string().trim().min(1, 'Chýba identifikátor projektu.').max(128),
+  projectTitle: z.string().trim().max(160).optional(),
+  prompt: z
+    .string()
+    .trim()
+    .min(1, 'Zadanie nesmie byť prázdne.')
+    .max(MAX_MESSAGE_CONTENT_LENGTH, `Zadanie môže mať najviac ${MAX_MESSAGE_CONTENT_LENGTH} znakov.`),
+  mode: GenerationModeSchema.default('balanced'),
+  intent: SubmitIntentSchema.default('auto'),
+  currentHtml: z.string().max(MAX_CURRENT_HTML_BYTES, 'Aktuálne HTML presahuje limit 500 KB.').nullable().optional(),
+  history: z.array(GenerateHistoryTurnSchema).max(20).optional(),
+  attachments: z
+    .array(AttachmentSchema)
+    .max(MAX_ATTACHMENTS_PER_MESSAGE, `Správa môže obsahovať najviac ${MAX_ATTACHMENTS_PER_MESSAGE} príloh.`)
+    .default([]),
+});
+export type GenerateRequestContract = z.infer<typeof GenerateRequestSchema>;
+
+export const MAX_ACTIVITY_STEPS_PER_MESSAGE = 30;
+export const MAX_ACTIVITY_DETAIL_LENGTH = 1500;
+
+export const ActivityStepKindSchema = z.enum([
+  'thought',
+  'context',
+  'phase',
+  'artifact',
+  'status',
+]);
+export type ActivityStepKind = z.infer<typeof ActivityStepKindSchema>;
+
+export const ActivityStepStatusSchema = z.enum(['running', 'done', 'error']);
+export type ActivityStepStatus = z.infer<typeof ActivityStepStatusSchema>;
+
+export const ActivityStepSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  kind: ActivityStepKindSchema,
+  title: z.string().trim().min(1).max(120),
+  detail: z.string().max(MAX_ACTIVITY_DETAIL_LENGTH).optional(),
+  status: ActivityStepStatusSchema,
+  startedAt: z.number().finite().nonnegative(),
+  endedAt: z.number().finite().nonnegative().optional(),
+});
+export type ActivityStep = z.infer<typeof ActivityStepSchema>;
+
+export const GenerateStreamEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('phase'),
+    phase: z.enum(['text', 'code']),
+  }),
+  z.object({
+    type: z.literal('thought'),
+    stepId: z.string().trim().min(1).max(80),
+    delta: z.string(),
+    done: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('text'),
+    delta: z.string(),
+  }),
+  z.object({
+    type: z.literal('html'),
+    html: z.string(),
+    suggestedTitle: z.string().max(160).optional(),
+  }),
+  z.object({
+    type: z.literal('done'),
+    hasHtml: z.boolean(),
+    summary: z.string(),
+  }),
+  z.object({
+    type: z.literal('error'),
+    error: ApiErrorResponseSchema,
+  }),
+]);
+export type GenerateStreamEvent = z.infer<typeof GenerateStreamEventSchema>;
+
+export const MAX_GITHUB_FILES = 50;
+export const MAX_GITHUB_FILE_BYTES = 1_000_000;
+
+function isSafeRepoPath(filePath: string): boolean {
+  if (!filePath || filePath.startsWith('/') || filePath.includes('\\') || filePath.includes('\0')) {
+    return false;
+  }
+  const segments = filePath.split('/');
+  return segments.every(seg => seg.length > 0 && seg !== '.' && seg !== '..');
+}
+
+function isSafeBranchName(branch: string): boolean {
+  if (!branch || branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.lock')) {
+    return false;
+  }
+  if (branch.includes('..') || branch.includes('@{') || /[\s~^:?*\[\\]/.test(branch)) {
+    return false;
+  }
+  return true;
+}
+
+export const GitHubUserSchema = z.object({
+  login: z.string().min(1),
+  name: z.string().nullable().optional(),
+  avatarUrl: z.string().url().optional(),
+});
+export type GitHubUser = z.infer<typeof GitHubUserSchema>;
+
+export const GitHubStatusSchema = z.object({
+  configured: z.boolean(),
+  connected: z.boolean(),
+  callbackUrl: z.string().min(1),
+  user: GitHubUserSchema.optional(),
+});
+export type GitHubStatus = z.infer<typeof GitHubStatusSchema>;
+
+export const GitHubRepoSchema = z.object({
+  id: z.number().int(),
+  name: z.string().min(1),
+  fullName: z.string().min(1),
+  owner: z.string().min(1),
+  defaultBranch: z.string().min(1),
+  isPrivate: z.boolean(),
+  htmlUrl: z.string().url(),
+  updatedAt: z.string(),
+});
+export type GitHubRepo = z.infer<typeof GitHubRepoSchema>;
+
+export const GitHubFileSchema = z.object({
+  path: z
+    .string()
+    .trim()
+    .min(1, 'Cesta súboru nesmie byť prázdna.')
+    .max(240, 'Cesta súboru je príliš dlhá.')
+    .refine(isSafeRepoPath, {
+      message: 'Cesta súboru obsahuje neplatné znaky alebo relatívny skok (..).',
+    }),
+  content: z
+    .string()
+    .max(MAX_GITHUB_FILE_BYTES, 'Súbor presahuje maximálnu povolenú veľkosť 1 MB.'),
+});
+export type GitHubFileContract = z.infer<typeof GitHubFileSchema>;
+
+export const GitHubPushRequestSchema = z
+  .object({
+    mode: z.enum(['existing', 'new']),
+    owner: z
+      .string()
+      .trim()
+      .max(100)
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?$/, 'Neplatný vlastník repozitára.')
+      .optional(),
+    repo: z
+      .string()
+      .trim()
+      .min(1, 'Názov repozitára nesmie byť prázdny.')
+      .max(100, 'Názov repozitára môže mať najviac 100 znakov.')
+      .regex(/^[A-Za-z0-9._-]+$/, 'Názov repozitára môže obsahovať iba písmená, čísla, bodku, pomlčku a podčiarkovník.'),
+    isPrivate: z.boolean().default(true),
+    description: z.string().trim().max(250).optional(),
+    branch: z
+      .string()
+      .trim()
+      .min(1, 'Názov vetvy nesmie byť prázdny.')
+      .max(100, 'Názov vetvy je príliš dlhý.')
+      .refine(isSafeBranchName, {
+        message: 'Názov vetvy obsahuje nepovolené znaky.',
+      })
+      .default('main'),
+    commitMessage: z
+      .string()
+      .trim()
+      .min(1, 'Commit správa nesmie byť prázdna.')
+      .max(200, 'Commit správa môže mať najviac 200 znakov.'),
+    files: z
+      .array(GitHubFileSchema)
+      .min(1, 'Export musí obsahovať aspoň jeden súbor.')
+      .max(MAX_GITHUB_FILES, `Export môže obsahovať najviac ${MAX_GITHUB_FILES} súborov.`),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'existing' && (!data.owner || !data.owner.trim())) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['owner'],
+        message: 'Pri existujúcom repozitári chýba vlastník (owner).',
+      });
+    }
+  });
+export type GitHubPushRequest = z.infer<typeof GitHubPushRequestSchema>;
+
+export const GitHubPushResultSchema = z.object({
+  repoFullName: z.string().min(1),
+  repoUrl: z.string().url(),
+  branch: z.string().min(1),
+  commitSha: z.string().min(1),
+  commitUrl: z.string().url(),
+  createdRepo: z.boolean(),
+  fileCount: z.number().int().positive(),
+});
+export type GitHubPushResult = z.infer<typeof GitHubPushResultSchema>;

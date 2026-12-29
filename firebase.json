@@ -1,0 +1,7 @@
+{
+  "firestore": {
+    "database": "ai-studio-vorkeiizolciahom-f3edb04f-c664-4603-adb3-52ee78be43e6",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

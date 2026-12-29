@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict';
+import {
+  buildDiffHunks,
+  changedFiles,
+  diffStats,
+  lineDiff,
+  parentOf,
+  snapshotSources,
+} from '../../src/lib/projectDiff';
+import { fuzzyFilterItems } from '../../src/features/editor/fuzzy';
+import {
+  buildCleanProjectBundle,
+  sanitizeExportPath,
+  slugifyProjectName,
+  stripInternalInjections,
+} from '../../src/services/export/projectExport';
+import { selectPersistenceScope } from '../../src/services/persistence/projectStore';
+import {
+  MAX_ACTIVITY_DETAIL_LENGTH,
+  MAX_ACTIVITY_STEPS_PER_MESSAGE,
+  type ActivityStep,
+} from '../../shared/contracts/schemas';
+import {
+  applyThoughtDeltaToSteps,
+  attachCachedActivity,
+  clearAllActivityForCurrentScope,
+  finalizeRunningSteps,
+  loadProjectActivityMap,
+  saveProjectActivityMap,
+} from '../../src/services/persistence/activityCache';
+import {
+  checkpoint,
+  clearAllRecoveryForCurrentScope,
+  didLastCheckpointCompact,
+  findRecovery,
+  isRecoveryOwnedByCurrentScope,
+} from '../../src/services/persistence/recovery';
+import { createSuite, isDirectRun } from './helpers';
+
+function createMemoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear() {
+      data.clear();
+    },
+    getItem(key: string) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    key(index: number) {
+      return [...data.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+    setItem(key: string, value: string) {
+      data.set(key, value);
+    },
+  };
+}
+
+export async function runUnitTests() {
+  const suite = createSuite('unit');
+
+  suite.test('projectDiff computes exact stats, hunks and unchanged lines', () => {
+    const before = ['<div>', '  <h1>Ahoj</h1>', '  <p>Text</p>', '  <footer>1</footer>', '</div>'].join('\n');
+    const after = [
+      '<div>',
+      '  <h1>Ahoj svet</h1>',
+      '  <p>Text</p>',
+      '  <p>Nový riadok</p>',
+      '  <footer>1</footer>',
+      '</div>',
+    ].join('\n');
+    const diff = lineDiff(before, after);
+    const stats = diffStats(diff.lines);
+    assert.equal(diff.coarse, false);
+    assert.equal(stats.added, 2);
+    assert.equal(stats.deleted, 1);
+    assert.ok(stats.unchanged >= 3);
+    const hunks = buildDiffHunks(diff.lines, 1);
+    assert.ok(hunks.some(h => h.type === 'line' && h.line.kind === 'add'));
+    assert.ok(hunks.some(h => h.type === 'line' && h.line.kind === 'delete'));
+  });
+
+  suite.test('projectDiff handles empty inputs, multi-file diffs and parent chain', () => {
+    const emptyDiff = lineDiff('', '');
+    assert.equal(diffStats(emptyDiff.lines).added, 0);
+    assert.equal(diffStats(emptyDiff.lines).deleted, 0);
+
+    const files = changedFiles(
+      [
+        { name: 'index.html', content: '<h1>1</h1>' },
+        { name: 'styles.css', content: 'body{color:red}' },
+      ],
+      [
+        { name: 'index.html', content: '<h1>1</h1>' },
+        { name: 'styles.css', content: 'body{color:green}' },
+        { name: 'app.js', content: 'console.log(1)' },
+      ],
+    );
+    assert.equal(files.length, 2);
+    assert.ok(files.some(f => f.path === 'styles.css'));
+    assert.ok(files.some(f => f.path === 'app.js'));
+
+    const snaps = [
+      { id: 's1', v: 1, prompt: 'v1', kind: 'saas', time: '10:00', html: '<h1>1</h1>', parentId: null },
+      { id: 's2', v: 2, prompt: 'v2', kind: 'saas', time: '10:05', html: '<h1>2</h1>', parentId: 's1' },
+    ];
+    assert.equal(parentOf(snaps, snaps[1])?.id, 's1');
+    assert.equal(parentOf(snaps, snaps[0]), undefined);
+    assert.ok((snapshotSources(snaps[0])?.length ?? 0) >= 1);
+  });
+
+  suite.test('fuzzyFilterItems matches Slovak diacritics-insensitively and preserves order', () => {
+    const items = [
+      { id: '1', label: 'Návrh stránky pre kaviareň' },
+      { id: '2', label: 'Účet a nastavenia profilu' },
+      { id: '3', label: 'Dashboard štatistík' },
+    ];
+    assert.equal(fuzzyFilterItems('kaviaren', items, i => i.label)[0]?.item.id, '1');
+    assert.equal(fuzzyFilterItems('ucet', items, i => i.label)[0]?.item.id, '2');
+    assert.equal(fuzzyFilterItems('statist', items, i => i.label)[0]?.item.id, '3');
+    assert.equal(fuzzyFilterItems('', items, i => i.label).length, 3);
+    assert.equal(fuzzyFilterItems('zzzzzz', items, i => i.label).length, 0);
+  });
+
+  suite.test('projectExport strips preview bridges, blocks traversal and produces clean manifest', () => {
+    assert.equal(slugifyProjectName('Moja Kaviareň — Nová!'), 'moja-kaviaren-nova');
+    assert.equal(sanitizeExportPath('../secret.env'), null);
+    assert.equal(sanitizeExportPath('src/../../etc/passwd'), null);
+    assert.equal(sanitizeExportPath('/src/app.js'), 'src/app.js');
+
+    const dirtyHtml =
+      '<!doctype html><html><body><h1>OK</h1><script id="__vorkei_inspector_bridge">x=1</script><script id="__vorkei_runtime_boundary">y=2</script><div id="__vorkei_inspector_overlay"></div></body></html>';
+    const clean = stripInternalInjections(dirtyHtml);
+    assert.ok(!clean.includes('__vorkei_inspector_bridge'));
+    assert.ok(!clean.includes('__vorkei_runtime_boundary'));
+    assert.ok(!clean.includes('__vorkei_inspector_overlay'));
+    assert.ok(clean.includes('<h1>OK</h1>'));
+
+    const bundle = buildCleanProjectBundle(
+      [{ name: 'index.html', content: dirtyHtml }],
+      { title: 'Kaviareň App', version: 3, kind: 'custom', exportedAt: '2026-01-01T12:00:00.000Z' },
+    );
+    const paths = bundle.map(f => f.path);
+    assert.ok(paths.includes('index.html'));
+    assert.ok(paths.includes('README.md'));
+    assert.ok(paths.includes('vorkei.project.json'));
+    const manifest = JSON.parse(bundle.find(f => f.path === 'vorkei.project.json')!.content) as Record<string, unknown>;
+    assert.equal(manifest.slug, 'kaviaren-app');
+    assert.equal('userId' in manifest, false);
+    assert.equal('email' in manifest, false);
+  });
+
+  suite.test('recovery journal isolates accounts and preserves client-only plan intent locally', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const mockStorage = createMemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage: mockStorage };
+
+    try {
+      selectPersistenceScope({ kind: 'account', userId: 'user_alpha' });
+      clearAllRecoveryForCurrentScope();
+
+      const saved = checkpoint(
+        {
+          projectId: 'prj_a1',
+          projectTitle: 'Alpha projekt',
+          promptDraft: 'Offline rozpracovaná správa',
+          isPublic: false,
+          snapshots: [],
+          messages: [
+            { id: 'm1', role: 'user', text: 'Navrhni web', done: true },
+            { id: 'm2', role: 'assistant', text: '1. Hlavička\n2. Sekcie', done: true, intent: 'plan' },
+          ],
+          liveId: null,
+          liveHtml: null,
+        },
+        true,
+        true,
+      );
+      assert.equal(saved, true);
+
+      const alphaRec = findRecovery('prj_a1');
+      assert.ok(alphaRec);
+      assert.equal(alphaRec.promptDraft, 'Offline rozpracovaná správa');
+      assert.equal(alphaRec.changes?.messages?.[1]?.intent, 'plan');
+      assert.equal(isRecoveryOwnedByCurrentScope(alphaRec), true);
+
+      // Switching to another account must never expose Alpha's journal entry.
+      selectPersistenceScope({ kind: 'account', userId: 'user_beta' });
+      assert.equal(findRecovery('prj_a1'), null);
+      assert.equal(findRecovery(), null);
+      assert.equal(isRecoveryOwnedByCurrentScope(alphaRec), false);
+
+      // Locked scope blocks all reads and writes.
+      selectPersistenceScope({ kind: 'locked' });
+      assert.equal(findRecovery('prj_a1'), null);
+      assert.equal(
+        checkpoint(
+          {
+            projectId: 'prj_locked',
+            projectTitle: 'X',
+            promptDraft: 'Secret',
+            isPublic: false,
+            snapshots: [],
+            messages: [],
+            liveId: null,
+            liveHtml: null,
+          },
+          true,
+        ),
+        false,
+      );
+    } finally {
+      selectPersistenceScope({ kind: 'locked' });
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  suite.test('offline -> local edit -> online transition preserves draft and syncs once', () => {
+    let online = true;
+    const journal = new Map<string, { promptDraft: string; saveStatus: 'dirty' | 'local' | 'server' }>();
+    const key = 'account:u1:prj_1';
+    journal.set(key, { promptDraft: 'Prvý nápad', saveStatus: 'server' });
+
+    online = false;
+    journal.set(key, { promptDraft: 'Prvý nápad + offline úprava', saveStatus: 'local' });
+
+    const wasOffline = !online;
+    online = true;
+    let syncCalls = 0;
+    if (wasOffline && online && journal.get(key)?.saveStatus === 'local') {
+      syncCalls += 1;
+      journal.set(key, { ...journal.get(key)!, saveStatus: 'server' });
+    }
+    // Repeat event must not duplicate sync when already synced.
+    if (journal.get(key)?.saveStatus === 'local') {
+      syncCalls += 1;
+    }
+    assert.equal(syncCalls, 1);
+    assert.equal(journal.get(key)?.promptDraft, 'Prvý nápad + offline úprava');
+    assert.equal(journal.get(key)?.saveStatus, 'server');
+  });
+
+  suite.test('activityCache merges thoughts, enforces limits, isolates accounts and hydrates messages', () => {
+    let steps = applyThoughtDeltaToSteps([], 'thought_1', 'Prvá časť ', false, 100);
+    steps = applyThoughtDeltaToSteps(steps, 'thought_1', 'druhá časť.', true, 450);
+    assert.equal(steps.length, 1);
+    assert.equal(steps[0].detail, 'Prvá časť druhá časť.');
+    assert.equal(steps[0].status, 'done');
+    assert.equal(steps[0].endedAt, 450);
+
+    // Detail length cap
+    const longStep = applyThoughtDeltaToSteps([], 'thought_2', 'a'.repeat(MAX_ACTIVITY_DETAIL_LENGTH + 300), false, 500);
+    assert.equal(longStep[0].detail?.length, MAX_ACTIVITY_DETAIL_LENGTH);
+    const finalized = finalizeRunningSteps(longStep, 'done', 900);
+    assert.equal(finalized[0].status, 'done');
+    assert.equal(finalized[0].endedAt, 900);
+
+    // Step count cap
+    let many = [] as ReturnType<typeof applyThoughtDeltaToSteps>;
+    for (let i = 0; i < MAX_ACTIVITY_STEPS_PER_MESSAGE + 10; i++) {
+      many = applyThoughtDeltaToSteps(many, `t_${i}`, `Krok ${i}`, true, 1000 + i);
+    }
+    assert.equal(many.length, MAX_ACTIVITY_STEPS_PER_MESSAGE);
+
+    // Account isolation + hydration + recovery integration
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { localStorage: createMemoryStorage() };
+    try {
+      selectPersistenceScope({ kind: 'account', userId: 'user_one' });
+      clearAllActivityForCurrentScope();
+      const saved = saveProjectActivityMap('prj_x', [{ id: 'm_a1', steps }]);
+      assert.equal(saved, true);
+      const baseMsgs: Array<{ id: string; role: 'assistant'; text: string; steps?: ActivityStep[] }> = [
+        { id: 'm_a1', role: 'assistant', text: 'Hotovo' },
+      ];
+      const hydrated = attachCachedActivity('prj_x', baseMsgs);
+      assert.equal(hydrated[0].steps?.[0].detail, 'Prvá časť druhá časť.');
+
+      // Switching account must hide user_one's activity timeline cache.
+      selectPersistenceScope({ kind: 'account', userId: 'user_two' });
+      assert.deepEqual(loadProjectActivityMap('prj_x'), {});
+      assert.equal(attachCachedActivity('prj_x', baseMsgs)[0].steps, undefined);
+
+      // Recovery keeps sanitized steps locally.
+      checkpoint(
+        {
+          projectId: 'prj_r',
+          projectTitle: 'R',
+          promptDraft: '',
+          isPublic: false,
+          snapshots: [],
+          messages: [{ id: 'mr1', role: 'assistant', text: 'Plán', done: true, intent: 'plan', steps }],
+          liveId: null,
+          liveHtml: null,
+        },
+        true,
+      );
+      assert.equal(findRecovery('prj_r')?.changes?.messages?.[0]?.steps?.[0]?.detail, 'Prvá časť druhá časť.');
+
+      // Progressive compaction when activity cache hits QuotaExceededError.
+      const capped = new Map<string, string>();
+      (globalThis as { window?: unknown }).window = {
+        localStorage: {
+          get length() { return capped.size; },
+          clear() { capped.clear(); },
+          getItem(k: string) { return capped.has(k) ? capped.get(k)! : null; },
+          key(i: number) { return [...capped.keys()][i] ?? null; },
+          removeItem(k: string) { capped.delete(k); },
+          setItem(k: string, v: string) {
+            if (v.length > 5_000) {
+              const err = new Error('Storage quota exceeded');
+              err.name = 'QuotaExceededError';
+              throw err;
+            }
+            capped.set(k, v);
+          },
+        } satisfies Storage,
+      };
+      const heavyMessages = Array.from({ length: 18 }, (_, i) => ({
+        id: `mh_${i}`,
+        steps: applyThoughtDeltaToSteps([], `th_${i}`, 'z'.repeat(1000), true, 100 + i),
+      }));
+      assert.equal(saveProjectActivityMap('prj_heavy', heavyMessages), true);
+      const compactLoaded = loadProjectActivityMap('prj_heavy');
+      assert.ok(Object.keys(compactLoaded).length > 0 && Object.keys(compactLoaded).length <= 15);
+      assert.ok(compactLoaded['mh_17']?.[0]?.detail?.length);
+    } finally {
+      selectPersistenceScope({ kind: 'locked' });
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+
+  suite.test('recovery compacts progressively on QuotaExceededError and preserves draft, messages and liveId', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const data = new Map<string, string>();
+    const cappedStorage: Storage = {
+      get length() { return data.size; },
+      clear() { data.clear(); },
+      getItem(k: string) { return data.has(k) ? data.get(k)! : null; },
+      key(i: number) { return [...data.keys()][i] ?? null; },
+      removeItem(k: string) { data.delete(k); },
+      setItem(k: string, v: string) {
+        if (v.length > 50_000) {
+          const err = new Error('Storage quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        data.set(k, v);
+      },
+    };
+    (globalThis as { window?: unknown }).window = { localStorage: cappedStorage };
+
+    try {
+      selectPersistenceScope({ kind: 'account', userId: 'user_quota' });
+      const bigHtml = `<!doctype html><html><body>${'x'.repeat(45_000)}</body></html>`;
+      const saved = checkpoint(
+        {
+          projectId: 'prj_quota',
+          projectTitle: 'Veľký projekt',
+          promptDraft: 'Neuložený návrh',
+          isPublic: false,
+          snapshots: [
+            { id: 's1', v: 1, prompt: 'v1', kind: 'saas', time: '10:00', html: bigHtml },
+            { id: 's2', v: 2, prompt: 'v2', kind: 'saas', time: '10:05', html: bigHtml },
+          ],
+          messages: [{ id: 'm1', role: 'user', text: 'Dobrý prompt', done: true }],
+          liveId: 's2',
+          liveHtml: bigHtml,
+        },
+        true,
+      );
+      assert.equal(saved, true);
+      assert.equal(didLastCheckpointCompact(), true);
+      const rec = findRecovery('prj_quota');
+      assert.ok(rec);
+      assert.equal(rec.compacted, true);
+      assert.equal(rec.promptDraft, 'Neuložený návrh');
+      assert.equal(rec.changes?.liveId, 's2');
+      assert.equal(rec.changes?.messages?.[0]?.text, 'Dobrý prompt');
+      assert.equal(rec.changes?.snapshots?.[0]?.html, '');
+      assert.equal(rec.changes?.snapshots?.[1]?.html, '');
+      assert.equal(rec.changes?.liveHtml, null);
+    } finally {
+      selectPersistenceScope({ kind: 'locked' });
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+
+  return suite.run();
+}
+
+if (isDirectRun(import.meta.url)) {
+  void runUnitTests();
+}

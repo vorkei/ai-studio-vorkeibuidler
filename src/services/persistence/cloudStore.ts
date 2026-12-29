@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -9,9 +10,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../../lib/firebase';
 import type { AuthUser } from '../auth';
@@ -23,10 +28,14 @@ export const FIRESTORE_LIMITS = {
   PROMPT_MAX: 4000,
   DRAFT_MAX: 10000,
   HTML_MAX: 500000,
-  PROJECTS_PAGE: 30,
-  MESSAGES_PAGE: 100,
-  SNAPSHOTS_PAGE: 50,
+  PROJECTS_PAGE: 15,
+  MESSAGES_PAGE: 40,
+  SNAPSHOTS_PAGE: 20,
+  DELETE_CHUNK_DOCS: 150,
+  BATCH_MAX_OPS: 400,
 } as const;
+
+export type FirestoreCursor = QueryDocumentSnapshot<DocumentData>;
 
 export interface CloudMessageRecord {
   id: string;
@@ -42,6 +51,24 @@ export interface CloudHomeDraft {
   promptDraft: string;
   savedAt: number;
   schemaVersion: number;
+}
+
+export interface CloudProjectsPage {
+  projects: StoredProject[];
+  lastDoc: FirestoreCursor | null;
+  hasMore: boolean;
+}
+
+export interface CloudMessagesPage {
+  messages: CloudMessageRecord[];
+  lastDoc: FirestoreCursor | null;
+  hasMore: boolean;
+}
+
+export interface CloudSnapshotsPage {
+  snapshots: StoredSnapshot[];
+  lastDoc: FirestoreCursor | null;
+  hasMore: boolean;
 }
 
 function toMillis(value: unknown): number {
@@ -62,50 +89,278 @@ function isSafeDocId(id: string): boolean {
   return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 }
 
+function isNotFoundError(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error && error.code === 'not-found') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('No document to update') || message.includes('NOT_FOUND');
+}
+
+function mapSnapshotDoc(
+  uid: string,
+  projectId: string,
+  item: QueryDocumentSnapshot<DocumentData>,
+): StoredSnapshot {
+  const s = item.data();
+  const id = String(s.id ?? item.id);
+  rememberSyncedKey(syncedKey(uid, projectId, 'snap', id));
+  // Legacy docs may still carry inline html; newer docs store it separately in snapshotBodies.
+  const hasInlineHtml = typeof s.html === 'string';
+  if (hasInlineHtml) {
+    rememberSyncedKey(syncedKey(uid, projectId, 'body', id));
+  }
+  return {
+    id,
+    projectId,
+    v: Number(s.v ?? 1),
+    prompt: String(s.prompt ?? ''),
+    kind: String(s.kind ?? 'saas'),
+    time: String(s.time ?? ''),
+    html: hasInlineHtml ? String(s.html) : '',
+    pinned: Boolean(s.pinned),
+    parentId: typeof s.parentId === 'string' ? s.parentId : null,
+  };
+}
+
+function mapMessageDoc(
+  uid: string,
+  projectId: string,
+  item: QueryDocumentSnapshot<DocumentData>,
+): CloudMessageRecord {
+  const m = item.data();
+  const id = String(m.id ?? item.id);
+  rememberSyncedKey(syncedKey(uid, projectId, 'msg', id));
+  return {
+    id,
+    role: m.role === 'assistant' ? 'assistant' : 'user',
+    text: String(m.content ?? ''),
+    done: true,
+  };
+}
+
+function mapProjectDoc(item: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData }): StoredProject {
+  const data = item.data();
+  return {
+    id: String(data.id ?? item.id),
+    title: String(data.title ?? 'Nový projekt'),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+    liveSnapshotId: typeof data.liveSnapshotId === 'string' ? data.liveSnapshotId : null,
+    publishedUrl: null,
+    isPublic: Boolean(data.isPublic),
+  };
+}
+
+// --- Bounded in-memory write/read deduplication caches (scoped per uid) ---
+const CACHE_LIMITS = {
+  SYNCED_DOC_KEYS_MAX: 2000,
+  SYNCED_PROJECTS_MAX: 200,
+  SNAPSHOT_BODY_CACHE_MAX: 10,
+  RECENT_PROJECTS_TTL_MS: 5000,
+} as const;
+
 const syncedDocKeys = new Set<string>();
-function syncedKey(uid: string, projectId: string, kind: 'msg' | 'snap', id: string): string {
+const syncedProjectIds = new Set<string>();
+const syncedProjectMeta = new Map<string, string>();
+const snapshotBodyCache = new Map<string, string>();
+const recentProjectsCache = new Map<
+  string,
+  { fetchedAt: number; pageSize: number; page: CloudProjectsPage }
+>();
+const syncedProfileFingerprints = new Map<string, string>();
+const draftStateCache = new Map<string, { exists: boolean; signature: string }>();
+
+const PROFILE_CACHE_PREFIX = 'vorkei_profile_fp::';
+
+function rememberSyncedKey(key: string): void {
+  if (syncedDocKeys.has(key)) return;
+  if (syncedDocKeys.size >= CACHE_LIMITS.SYNCED_DOC_KEYS_MAX) {
+    const oldest = syncedDocKeys.values().next().value;
+    if (oldest) syncedDocKeys.delete(oldest);
+  }
+  syncedDocKeys.add(key);
+}
+
+function rememberSyncedProject(
+  uid: string,
+  projectId: string,
+  metaSignature?: string,
+): void {
+  const key = projectCacheKey(uid, projectId);
+  if (!syncedProjectIds.has(key) && syncedProjectIds.size >= CACHE_LIMITS.SYNCED_PROJECTS_MAX) {
+    const oldest = syncedProjectIds.values().next().value;
+    if (oldest) {
+      syncedProjectIds.delete(oldest);
+      syncedProjectMeta.delete(oldest);
+    }
+  }
+  syncedProjectIds.add(key);
+  if (metaSignature !== undefined) {
+    syncedProjectMeta.set(key, metaSignature);
+  }
+}
+
+function projectMetaSignature(
+  title: string,
+  isPublic: boolean,
+  liveSnapshotId: string | null,
+): string {
+  return `${title}|${isPublic ? '1' : '0'}|${liveSnapshotId ?? ''}`;
+}
+
+function readCachedSnapshotBody(key: string): string | null {
+  const hit = snapshotBodyCache.get(key);
+  if (hit === undefined) return null;
+  // Refresh LRU order.
+  snapshotBodyCache.delete(key);
+  snapshotBodyCache.set(key, hit);
+  return hit;
+}
+
+function writeCachedSnapshotBody(key: string, html: string): void {
+  if (snapshotBodyCache.has(key)) {
+    snapshotBodyCache.delete(key);
+  } else if (snapshotBodyCache.size >= CACHE_LIMITS.SNAPSHOT_BODY_CACHE_MAX) {
+    const oldest = snapshotBodyCache.keys().next().value;
+    if (oldest) snapshotBodyCache.delete(oldest);
+  }
+  snapshotBodyCache.set(key, html);
+}
+
+function invalidateRecentProjects(uid: string): void {
+  recentProjectsCache.delete(uid);
+}
+
+function syncedKey(
+  uid: string,
+  projectId: string,
+  kind: 'msg' | 'snap' | 'body',
+  id: string,
+): string {
   return `${uid}:${projectId}:${kind}:${id}`;
+}
+
+function projectCacheKey(uid: string, projectId: string): string {
+  return `${uid}:${projectId}`;
+}
+
+function readStoredProfileFingerprint(uid: string): string | null {
+  const mem = syncedProfileFingerprints.get(uid);
+  if (mem) return mem;
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.sessionStorage.getItem(PROFILE_CACHE_PREFIX + uid);
+    if (val) syncedProfileFingerprints.set(uid, val);
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredProfileFingerprint(uid: string, fingerprint: string): void {
+  syncedProfileFingerprints.set(uid, fingerprint);
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(PROFILE_CACHE_PREFIX + uid, fingerprint);
+  } catch {
+    /* ignore storage restrictions */
+  }
+}
+
+function clearProjectSyncCache(uid: string, projectId: string): void {
+  const pKey = projectCacheKey(uid, projectId);
+  syncedProjectIds.delete(pKey);
+  syncedProjectMeta.delete(pKey);
+  invalidateRecentProjects(uid);
+  const prefix = `${uid}:${projectId}:`;
+  for (const key of syncedDocKeys) {
+    if (key.startsWith(prefix)) syncedDocKeys.delete(key);
+  }
+  for (const key of snapshotBodyCache.keys()) {
+    if (key.startsWith(prefix)) snapshotBodyCache.delete(key);
+  }
 }
 
 export function clearCloudSyncCacheForUser(uid?: string): void {
   if (!uid) {
     syncedDocKeys.clear();
+    syncedProjectIds.clear();
+    syncedProjectMeta.clear();
+    snapshotBodyCache.clear();
+    recentProjectsCache.clear();
+    syncedProfileFingerprints.clear();
+    draftStateCache.clear();
     return;
   }
   const prefix = `${uid}:`;
   for (const key of syncedDocKeys) {
     if (key.startsWith(prefix)) syncedDocKeys.delete(key);
   }
+  for (const key of syncedProjectIds) {
+    if (key.startsWith(prefix)) syncedProjectIds.delete(key);
+  }
+  for (const key of syncedProjectMeta.keys()) {
+    if (key.startsWith(prefix)) syncedProjectMeta.delete(key);
+  }
+  for (const key of snapshotBodyCache.keys()) {
+    if (key.startsWith(prefix)) snapshotBodyCache.delete(key);
+  }
+  recentProjectsCache.delete(uid);
+  syncedProfileFingerprints.delete(uid);
+  draftStateCache.delete(uid);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(PROFILE_CACHE_PREFIX + uid);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
-/** Upserts isolated private PII profile for the signed-in Google user. */
+/** Upserts isolated private PII profile, skipping reads/writes when unchanged this session. */
 export async function upsertUserProfile(user: AuthUser): Promise<void> {
   if (!isSafeDocId(user.id)) return;
+  const displayName = clampString(user.name.trim() || 'Používateľ', 120);
+  const email = clampString(user.email.trim(), 254);
+  if (!email || email.length < 3) return;
+  const photoURL =
+    user.photoURL && user.photoURL.startsWith('https://')
+      ? clampString(user.photoURL, 512)
+      : undefined;
+
+  const fingerprint = `${user.id}|${email}|${displayName}|${photoURL ?? ''}`;
+  if (readStoredProfileFingerprint(user.id) === fingerprint) return;
+
   const path = `users/${user.id}/private/profile`;
   const ref = doc(db, 'users', user.id, 'private', 'profile');
   try {
     const existing = await getDoc(ref);
-    const displayName = clampString(user.name.trim() || 'Používateľ', 120);
-    const email = clampString(user.email.trim(), 254);
-    if (!email || email.length < 3) return;
-
     if (!existing.exists()) {
       await setDoc(ref, {
         uid: user.id,
         email,
         displayName,
-        ...(user.photoURL ? { photoURL: clampString(user.photoURL, 512) } : {}),
+        ...(photoURL ? { photoURL } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
-        email,
-        displayName,
-        ...(user.photoURL ? { photoURL: clampString(user.photoURL, 512) } : {}),
-        updatedAt: serverTimestamp(),
-      });
+      const current = existing.data();
+      const unchanged =
+        current.email === email &&
+        current.displayName === displayName &&
+        (current.photoURL ?? undefined) === photoURL;
+      if (!unchanged) {
+        await updateDoc(ref, {
+          email,
+          displayName,
+          ...(photoURL ? { photoURL } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
+    writeStoredProfileFingerprint(user.id, fingerprint);
   } catch (error) {
     if (isQuotaExceededError(error)) {
       console.warn('Firestore quota exceeded while updating profile.');
@@ -115,74 +370,222 @@ export async function upsertUserProfile(user: AuthUser): Promise<void> {
   }
 }
 
-/** Lists bounded recent projects owned strictly by uid. */
-export async function loadCloudProjects(uid: string): Promise<StoredProject[]> {
-  if (!isSafeDocId(uid)) return [];
+/**
+ * Lists projects owned strictly by uid with deterministic cursor pagination.
+ * Pass `pageSize: 3` on LandingPage or `pageSize: 1` on startup to avoid over-reading.
+ */
+export async function loadCloudProjects(
+  uid: string,
+  options?: { pageSize?: number; cursor?: FirestoreCursor | null },
+): Promise<CloudProjectsPage> {
+  if (!isSafeDocId(uid)) return { projects: [], lastDoc: null, hasMore: false };
+  const pageSize = Math.max(1, Math.min(50, options?.pageSize ?? FIRESTORE_LIMITS.PROJECTS_PAGE));
+  if (!options?.cursor) {
+    const cached = recentProjectsCache.get(uid);
+    if (
+      cached &&
+      Date.now() - cached.fetchedAt < CACHE_LIMITS.RECENT_PROJECTS_TTL_MS &&
+      (cached.pageSize >= pageSize || !cached.page.hasMore)
+    ) {
+      const slicedProjects = cached.page.projects.slice(0, pageSize);
+      return {
+        projects: slicedProjects,
+        lastDoc: cached.pageSize === pageSize ? cached.page.lastDoc : null,
+        hasMore: cached.page.projects.length > pageSize || cached.page.hasMore,
+      };
+    }
+  }
   const path = `users/${uid}/projects`;
   try {
-    const q = query(
-      collection(db, 'users', uid, 'projects'),
+    const constraints = [
+      where('ownerId', '==', uid),
       orderBy('updatedAt', 'desc'),
-      limit(FIRESTORE_LIMITS.PROJECTS_PAGE),
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map(item => {
-      const data = item.data();
-      return {
-        id: String(data.id ?? item.id),
-        title: String(data.title ?? 'Nový projekt'),
-        createdAt: toMillis(data.createdAt),
-        updatedAt: toMillis(data.updatedAt),
-        liveSnapshotId:
-          typeof data.liveSnapshotId === 'string' ? data.liveSnapshotId : null,
-        publishedUrl: null,
-        isPublic: Boolean(data.isPublic),
-      };
+      orderBy(documentId(), 'desc'),
+      ...(options?.cursor ? [startAfter(options.cursor)] : []),
+      limit(pageSize + 1),
+    ];
+    const snap = await getDocs(query(collection(db, 'users', uid, 'projects'), ...constraints));
+    const hasMore = snap.docs.length > pageSize;
+    const slice = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+    const projects = slice.map(item => {
+      const project = mapProjectDoc(item);
+      rememberSyncedProject(
+        uid,
+        project.id,
+        projectMetaSignature(project.title, project.isPublic, project.liveSnapshotId),
+      );
+      return project;
     });
+    const page: CloudProjectsPage = {
+      projects,
+      lastDoc: slice.length > 0 ? slice[slice.length - 1] : null,
+      hasMore,
+    };
+    if (!options?.cursor) {
+      recentProjectsCache.set(uid, { fetchedAt: Date.now(), pageSize, page });
+    }
+    return page;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-/** Loads a single project together with bounded messages & snapshots subcollections. */
+/** Loads the immutable HTML body of a single snapshot from `snapshotBodies/{snapshotId}` with LRU cache. */
+export async function loadCloudSnapshotBody(
+  uid: string,
+  projectId: string,
+  snapshotId: string,
+): Promise<string | null> {
+  if (!isSafeDocId(uid) || !isSafeDocId(projectId) || !isSafeDocId(snapshotId)) return null;
+  const bodyKey = syncedKey(uid, projectId, 'body', snapshotId);
+  const cached = readCachedSnapshotBody(bodyKey);
+  if (cached !== null) return cached;
+  const path = `users/${uid}/projects/${projectId}/snapshotBodies/${snapshotId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'projects', projectId, 'snapshotBodies', snapshotId));
+    if (!snap.exists()) return null;
+    const html = snap.data().html;
+    if (typeof html !== 'string') return null;
+    rememberSyncedKey(bodyKey);
+    writeCachedSnapshotBody(bodyKey, html);
+    return html;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/** Loads an older page of messages (returned oldest-first for direct prepend). */
+export async function loadOlderCloudMessages(
+  uid: string,
+  projectId: string,
+  cursor: FirestoreCursor,
+  pageSize: number = FIRESTORE_LIMITS.MESSAGES_PAGE,
+): Promise<CloudMessagesPage> {
+  if (!isSafeDocId(uid) || !isSafeDocId(projectId)) {
+    return { messages: [], lastDoc: null, hasMore: false };
+  }
+  const bounded = Math.max(1, Math.min(100, pageSize));
+  const path = `users/${uid}/projects/${projectId}/messages`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'projects', projectId, 'messages'),
+        where('ownerId', '==', uid),
+        orderBy('createdAt', 'desc'),
+        orderBy(documentId(), 'desc'),
+        startAfter(cursor),
+        limit(bounded + 1),
+      ),
+    );
+    const hasMore = snap.docs.length > bounded;
+    const slice = hasMore ? snap.docs.slice(0, bounded) : snap.docs;
+    return {
+      messages: slice.map(item => mapMessageDoc(uid, projectId, item)).reverse(),
+      lastDoc: slice.length > 0 ? slice[slice.length - 1] : null,
+      hasMore,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Loads an older page of snapshot metadata (returned ascending by version for direct prepend). */
+export async function loadOlderCloudSnapshots(
+  uid: string,
+  projectId: string,
+  cursor: FirestoreCursor,
+  pageSize: number = FIRESTORE_LIMITS.SNAPSHOTS_PAGE,
+): Promise<CloudSnapshotsPage> {
+  if (!isSafeDocId(uid) || !isSafeDocId(projectId)) {
+    return { snapshots: [], lastDoc: null, hasMore: false };
+  }
+  const bounded = Math.max(1, Math.min(50, pageSize));
+  const path = `users/${uid}/projects/${projectId}/snapshots`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'projects', projectId, 'snapshots'),
+        where('ownerId', '==', uid),
+        orderBy('v', 'desc'),
+        orderBy(documentId(), 'desc'),
+        startAfter(cursor),
+        limit(bounded + 1),
+      ),
+    );
+    const hasMore = snap.docs.length > bounded;
+    const slice = hasMore ? snap.docs.slice(0, bounded) : snap.docs;
+    return {
+      snapshots: slice.map(item => mapSnapshotDoc(uid, projectId, item)).reverse(),
+      lastDoc: slice.length > 0 ? slice[slice.length - 1] : null,
+      hasMore,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Loads a project with the latest bounded page of messages & snapshot metadata.
+ * Only fetches the HTML body for the active live snapshot (lazy-load older versions on demand).
+ */
 export async function loadCloudProjectBundle(
   uid: string,
   projectId: string,
 ): Promise<{
   project: StoredProject | null;
   messages: CloudMessageRecord[];
+  messagesCursor: FirestoreCursor | null;
+  hasMoreMessages: boolean;
   snapshots: StoredSnapshot[];
+  snapshotsCursor: FirestoreCursor | null;
+  hasMoreSnapshots: boolean;
 }> {
   if (!isSafeDocId(uid) || !isSafeDocId(projectId)) {
-    return { project: null, messages: [], snapshots: [] };
+    return {
+      project: null,
+      messages: [],
+      messagesCursor: null,
+      hasMoreMessages: false,
+      snapshots: [],
+      snapshotsCursor: null,
+      hasMoreSnapshots: false,
+    };
   }
   const projectPath = `users/${uid}/projects/${projectId}`;
   try {
     const projectSnap = await getDoc(doc(db, 'users', uid, 'projects', projectId));
     if (!projectSnap.exists()) {
-      return { project: null, messages: [], snapshots: [] };
+      return {
+        project: null,
+        messages: [],
+        messagesCursor: null,
+        hasMoreMessages: false,
+        snapshots: [],
+        snapshotsCursor: null,
+        hasMoreSnapshots: false,
+      };
     }
-    const pData = projectSnap.data();
-    const project: StoredProject = {
-      id: String(pData.id ?? projectId),
-      title: String(pData.title ?? 'Nový projekt'),
-      createdAt: toMillis(pData.createdAt),
-      updatedAt: toMillis(pData.updatedAt),
-      liveSnapshotId:
-        typeof pData.liveSnapshotId === 'string' ? pData.liveSnapshotId : null,
-      publishedUrl: null,
-      isPublic: Boolean(pData.isPublic),
-    };
+
+    const project = mapProjectDoc({ id: projectSnap.id, data: () => projectSnap.data() });
+    rememberSyncedProject(
+      uid,
+      project.id,
+      projectMetaSignature(project.title, project.isPublic, project.liveSnapshotId),
+    );
 
     const messagesQ = query(
       collection(db, 'users', uid, 'projects', projectId, 'messages'),
-      orderBy('createdAt', 'asc'),
-      limit(FIRESTORE_LIMITS.MESSAGES_PAGE),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(FIRESTORE_LIMITS.MESSAGES_PAGE + 1),
     );
     const snapshotsQ = query(
       collection(db, 'users', uid, 'projects', projectId, 'snapshots'),
-      orderBy('v', 'asc'),
-      limit(FIRESTORE_LIMITS.SNAPSHOTS_PAGE),
+      where('ownerId', '==', uid),
+      orderBy('v', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(FIRESTORE_LIMITS.SNAPSHOTS_PAGE + 1),
     );
 
     const [messagesSnap, snapshotsSnap] = await Promise.all([
@@ -190,42 +593,68 @@ export async function loadCloudProjectBundle(
       getDocs(snapshotsQ),
     ]);
 
-    const messages: CloudMessageRecord[] = messagesSnap.docs.map(item => {
-      const m = item.data();
-      const id = String(m.id ?? item.id);
-      syncedDocKeys.add(syncedKey(uid, projectId, 'msg', id));
-      return {
-        id,
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        text: String(m.content ?? ''),
-        done: true,
-      };
-    });
+    const hasMoreMessages = messagesSnap.docs.length > FIRESTORE_LIMITS.MESSAGES_PAGE;
+    const msgSlice = hasMoreMessages
+      ? messagesSnap.docs.slice(0, FIRESTORE_LIMITS.MESSAGES_PAGE)
+      : messagesSnap.docs;
+    const messages = msgSlice.map(item => mapMessageDoc(uid, projectId, item)).reverse();
 
-    const snapshots: StoredSnapshot[] = snapshotsSnap.docs.map(item => {
-      const s = item.data();
-      const id = String(s.id ?? item.id);
-      syncedDocKeys.add(syncedKey(uid, projectId, 'snap', id));
-      return {
-        id,
-        projectId,
-        v: Number(s.v ?? 1),
-        prompt: String(s.prompt ?? ''),
-        kind: String(s.kind ?? 'saas'),
-        time: String(s.time ?? ''),
-        html: String(s.html ?? ''),
-        pinned: Boolean(s.pinned),
-        parentId: typeof s.parentId === 'string' ? s.parentId : null,
-      };
-    });
+    const hasMoreSnapshots = snapshotsSnap.docs.length > FIRESTORE_LIMITS.SNAPSHOTS_PAGE;
+    const snapSlice = hasMoreSnapshots
+      ? snapshotsSnap.docs.slice(0, FIRESTORE_LIMITS.SNAPSHOTS_PAGE)
+      : snapshotsSnap.docs;
+    const snapshots = snapSlice.map(item => mapSnapshotDoc(uid, projectId, item)).reverse();
 
-    return { project, messages, snapshots };
+    // Fetch HTML body ONLY for the active live snapshot (unless already inline on a legacy doc).
+    const activeTargetId =
+      project.liveSnapshotId ?? (snapshots.length > 0 ? snapshots[snapshots.length - 1].id : null);
+    if (activeTargetId) {
+      const targetSnap = snapshots.find(s => s.id === activeTargetId);
+      if (targetSnap && !targetSnap.html) {
+        const bodyHtml = await loadCloudSnapshotBody(uid, projectId, activeTargetId);
+        if (bodyHtml !== null) {
+          targetSnap.html = bodyHtml;
+        }
+      }
+    }
+
+    return {
+      project,
+      messages,
+      messagesCursor: msgSlice.length > 0 ? msgSlice[msgSlice.length - 1] : null,
+      hasMoreMessages,
+      snapshots,
+      snapshotsCursor: snapSlice.length > 0 ? snapSlice[snapSlice.length - 1] : null,
+      hasMoreSnapshots,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, projectPath);
   }
 }
 
-/** Saves project metadata plus any new/updated messages and snapshots in a batch. */
+interface PendingBatchOp {
+  apply: (batch: ReturnType<typeof writeBatch>) => void;
+  cacheKey?: string;
+}
+
+async function commitChunkedOps(ops: PendingBatchOp[]): Promise<void> {
+  for (let i = 0; i < ops.length; i += FIRESTORE_LIMITS.BATCH_MAX_OPS) {
+    const chunk = ops.slice(i, i + FIRESTORE_LIMITS.BATCH_MAX_OPS);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      op.apply(batch);
+    }
+    await batch.commit();
+    for (const op of chunk) {
+      if (op.cacheKey) rememberSyncedKey(op.cacheKey);
+    }
+  }
+}
+
+/**
+ * Saves project metadata plus any unsynced messages and split snapshot metadata/body docs
+ * in atomic chunked writeBatches. Avoids re-reading existing project docs after first sync.
+ */
 export async function saveCloudProjectBundle(
   uid: string,
   payload: {
@@ -235,93 +664,165 @@ export async function saveCloudProjectBundle(
     liveSnapshotId: string | null;
     messages: CloudMessageRecord[];
     snapshots: StoredSnapshot[];
+    clearHomeDraft?: boolean;
   },
-): Promise<{ ok: true } | { ok: false; quotaExceeded?: boolean; message: string }> {
+): Promise<{ ok: true; truncatedMessages?: number } | { ok: false; quotaExceeded?: boolean; message: string }> {
   if (!isSafeDocId(uid) || !isSafeDocId(payload.projectId)) {
     return { ok: false, message: 'Neplatný identifikátor projektu alebo účtu.' };
   }
 
   const projectRef = doc(db, 'users', uid, 'projects', payload.projectId);
   const projectPath = `users/${uid}/projects/${payload.projectId}`;
+  const pCacheKey = projectCacheKey(uid, payload.projectId);
 
   try {
-    const existingProject = await getDoc(projectRef);
-    const title = clampString(payload.title.trim() || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX);
-    const batch = writeBatch(db);
+    let projectExists = syncedProjectIds.has(pCacheKey);
+    if (!projectExists) {
+      const existingProject = await getDoc(projectRef);
+      if (existingProject.exists()) {
+        projectExists = true;
+        const d = existingProject.data();
+        const existingSig = projectMetaSignature(
+          String(d.title ?? 'Nový projekt'),
+          Boolean(d.isPublic),
+          typeof d.liveSnapshotId === 'string' ? d.liveSnapshotId : null,
+        );
+        rememberSyncedProject(uid, payload.projectId, existingSig);
+      }
+    }
 
-    if (!existingProject.exists()) {
-      batch.set(projectRef, {
-        id: payload.projectId,
-        ownerId: uid,
-        title,
-        isPublic: Boolean(payload.isPublic),
-        ...(payload.liveSnapshotId && isSafeDocId(payload.liveSnapshotId)
-          ? { liveSnapshotId: payload.liveSnapshotId }
-          : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.update(projectRef, {
-        title,
-        isPublic: Boolean(payload.isPublic),
-        ...(payload.liveSnapshotId && isSafeDocId(payload.liveSnapshotId)
-          ? { liveSnapshotId: payload.liveSnapshotId }
-          : {}),
-        updatedAt: serverTimestamp(),
+    const title = clampString(payload.title.trim() || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX);
+    const liveSnapId =
+      payload.liveSnapshotId && isSafeDocId(payload.liveSnapshotId) ? payload.liveSnapshotId : null;
+    const nextMetaSig = projectMetaSignature(title, Boolean(payload.isPublic), liveSnapId);
+    const metadataChanged = !projectExists || syncedProjectMeta.get(pCacheKey) !== nextMetaSig;
+    const ops: PendingBatchOp[] = [];
+
+    if (!projectExists) {
+      ops.push({
+        apply: batch =>
+          batch.set(projectRef, {
+            id: payload.projectId,
+            ownerId: uid,
+            title,
+            isPublic: Boolean(payload.isPublic),
+            ...(liveSnapId ? { liveSnapshotId: liveSnapId } : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
       });
     }
 
-    // Only write newly created messages/snapshots (respects immutable createdAt & saves quota).
-    const newlyWritten: string[] = [];
-    const recentMessages = payload.messages.slice(-20);
-    for (const msg of recentMessages) {
+    // Filter unsynced messages BEFORE batching (no silent slicing loss).
+    let truncatedMessages = 0;
+    for (const msg of payload.messages) {
       if (!isSafeDocId(msg.id)) continue;
       const key = syncedKey(uid, payload.projectId, 'msg', msg.id);
       if (syncedDocKeys.has(key)) continue;
-      const content = clampString(msg.text.trim(), FIRESTORE_LIMITS.PROMPT_MAX);
+      const trimmed = msg.text.trim();
+      if (trimmed.length > FIRESTORE_LIMITS.PROMPT_MAX) {
+        truncatedMessages += 1;
+      }
+      const content = clampString(trimmed, FIRESTORE_LIMITS.PROMPT_MAX);
       if (!content) continue;
       const msgRef = doc(db, 'users', uid, 'projects', payload.projectId, 'messages', msg.id);
-      batch.set(msgRef, {
-        id: msg.id,
-        projectId: payload.projectId,
-        ownerId: uid,
-        role: msg.role,
-        content,
-        createdAt: serverTimestamp(),
+      ops.push({
+        cacheKey: key,
+        apply: batch =>
+          batch.set(msgRef, {
+            id: msg.id,
+            projectId: payload.projectId,
+            ownerId: uid,
+            role: msg.role,
+            content,
+            createdAt: serverTimestamp(),
+          }),
       });
-      newlyWritten.push(key);
     }
 
-    const recentSnapshots = payload.snapshots.slice(-10);
-    for (const snap of recentSnapshots) {
+    // Filter unsynced snapshots and write compact metadata + separate immutable HTML body.
+    const writtenBodies: Array<{ key: string; html: string }> = [];
+    for (const snap of payload.snapshots) {
       if (!isSafeDocId(snap.id)) continue;
-      const key = syncedKey(uid, payload.projectId, 'snap', snap.id);
-      if (syncedDocKeys.has(key)) continue;
-      const html = clampString(snap.html ?? '', FIRESTORE_LIMITS.HTML_MAX);
-      const prompt = clampString(snap.prompt.trim() || 'Návrh projektu', FIRESTORE_LIMITS.PROMPT_MAX);
-      const kind = clampString(snap.kind.trim() || 'saas', 64);
-      const time = clampString(snap.time.trim() || '00:00', 32);
-      const snapRef = doc(db, 'users', uid, 'projects', payload.projectId, 'snapshots', snap.id);
-      batch.set(snapRef, {
-        id: snap.id,
-        projectId: payload.projectId,
-        ownerId: uid,
-        v: Math.max(1, Math.min(10000, Math.round(snap.v))),
-        prompt,
-        kind,
-        time,
-        html,
-        pinned: Boolean(snap.pinned),
-        ...(snap.parentId && isSafeDocId(snap.parentId) ? { parentId: snap.parentId } : {}),
-        createdAt: serverTimestamp(),
-      });
-      newlyWritten.push(key);
+      const metaKey = syncedKey(uid, payload.projectId, 'snap', snap.id);
+      const bodyKey = syncedKey(uid, payload.projectId, 'body', snap.id);
+
+      if (!syncedDocKeys.has(metaKey)) {
+        const prompt = clampString(snap.prompt.trim() || 'Návrh projektu', FIRESTORE_LIMITS.PROMPT_MAX);
+        const kind = clampString(snap.kind.trim() || 'saas', 64);
+        const time = clampString(snap.time.trim() || '00:00', 32);
+        const snapRef = doc(db, 'users', uid, 'projects', payload.projectId, 'snapshots', snap.id);
+        ops.push({
+          cacheKey: metaKey,
+          apply: batch =>
+            batch.set(snapRef, {
+              id: snap.id,
+              projectId: payload.projectId,
+              ownerId: uid,
+              v: Math.max(1, Math.min(10000, Math.round(snap.v))),
+              prompt,
+              kind,
+              time,
+              pinned: Boolean(snap.pinned),
+              ...(snap.parentId && isSafeDocId(snap.parentId) ? { parentId: snap.parentId } : {}),
+              createdAt: serverTimestamp(),
+            }),
+        });
+      }
+
+      if (!syncedDocKeys.has(bodyKey) && snap.html) {
+        const html = clampString(snap.html, FIRESTORE_LIMITS.HTML_MAX);
+        const bodyRef = doc(db, 'users', uid, 'projects', payload.projectId, 'snapshotBodies', snap.id);
+        writtenBodies.push({ key: bodyKey, html });
+        ops.push({
+          cacheKey: bodyKey,
+          apply: batch =>
+            batch.set(bodyRef, {
+              id: snap.id,
+              projectId: payload.projectId,
+              ownerId: uid,
+              html,
+              createdAt: serverTimestamp(),
+            }),
+        });
+      }
     }
 
-    await batch.commit();
-    newlyWritten.forEach(k => syncedDocKeys.add(k));
-    return { ok: true };
+    // Only update project metadata when it actually changed or new child writes occurred (avoids no-op writes).
+    if (projectExists && (metadataChanged || ops.length > 0)) {
+      ops.unshift({
+        apply: batch =>
+          batch.update(projectRef, {
+            title,
+            isPublic: Boolean(payload.isPublic),
+            ...(liveSnapId ? { liveSnapshotId: liveSnapId } : {}),
+            updatedAt: serverTimestamp(),
+          }),
+      });
+    }
+
+    // Optionally remove the consumed Home draft inside the same atomic batch.
+    if (payload.clearHomeDraft && draftStateCache.get(uid)?.exists !== false) {
+      const draftRef = doc(db, 'users', uid, 'drafts', 'current');
+      ops.push({
+        apply: batch => batch.delete(draftRef),
+      });
+    }
+
+    if (ops.length === 0) {
+      return { ok: true };
+    }
+
+    await commitChunkedOps(ops);
+    rememberSyncedProject(uid, payload.projectId, nextMetaSig);
+    invalidateRecentProjects(uid);
+    for (const item of writtenBodies) {
+      writeCachedSnapshotBody(item.key, item.html);
+    }
+    if (payload.clearHomeDraft) {
+      draftStateCache.set(uid, { exists: false, signature: '' });
+    }
+    return truncatedMessages > 0 ? { ok: true, truncatedMessages } : { ok: true };
   } catch (error) {
     if (isQuotaExceededError(error)) {
       return {
@@ -330,11 +831,15 @@ export async function saveCloudProjectBundle(
         message: 'Denná kvóta databázy bola prekročená. Skúste to znova po resete (polnoc Pacific).',
       };
     }
+    if (isNotFoundError(error)) {
+      syncedProjectIds.delete(pCacheKey);
+      syncedProjectMeta.delete(pCacheKey);
+    }
     handleFirestoreError(error, OperationType.WRITE, projectPath);
   }
 }
 
-/** Updates only the pinned flag of an existing cloud snapshot. */
+/** Updates only the tiny `pinned` flag on snapshot metadata (no HTML payload rewrite). */
 export async function updateCloudSnapshotPin(
   uid: string,
   projectId: string,
@@ -353,7 +858,48 @@ export async function updateCloudSnapshotPin(
   }
 }
 
-/** Saves the Home draft to Firestore (callers must debounce >= 1s). */
+/** Updates only the compact `prompt` note on snapshot metadata (never touches immutable body). */
+export async function updateCloudSnapshotPrompt(
+  uid: string,
+  projectId: string,
+  snapshotId: string,
+  prompt: string,
+): Promise<void> {
+  if (!isSafeDocId(uid) || !isSafeDocId(projectId) || !isSafeDocId(snapshotId)) return;
+  const path = `users/${uid}/projects/${projectId}/snapshots/${snapshotId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId), {
+      prompt: clampString(prompt.trim() || 'Bez popisu', FIRESTORE_LIMITS.PROMPT_MAX),
+    });
+  } catch (error) {
+    if (isQuotaExceededError(error)) return;
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/** Atomically deletes a snapshot metadata doc and its split immutable body doc (zero extra reads). */
+export async function deleteCloudSnapshot(
+  uid: string,
+  projectId: string,
+  snapshotId: string,
+): Promise<void> {
+  if (!isSafeDocId(uid) || !isSafeDocId(projectId) || !isSafeDocId(snapshotId)) return;
+  const path = `users/${uid}/projects/${projectId}/snapshots/${snapshotId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId));
+    batch.delete(doc(db, 'users', uid, 'projects', projectId, 'snapshotBodies', snapshotId));
+    await batch.commit();
+    syncedDocKeys.delete(syncedKey(uid, projectId, 'snap', snapshotId));
+    const bodyKey = syncedKey(uid, projectId, 'body', snapshotId);
+    syncedDocKeys.delete(bodyKey);
+    snapshotBodyCache.delete(bodyKey);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/** Saves or deletes the Home draft in Firestore, skipping redundant reads and no-op writes. */
 export async function saveCloudHomeDraft(
   uid: string,
   draft: { projectId: string; projectTitle: string; promptDraft: string },
@@ -361,24 +907,49 @@ export async function saveCloudHomeDraft(
   if (!isSafeDocId(uid) || !isSafeDocId(draft.projectId)) return;
   const path = `users/${uid}/drafts/current`;
   const ref = doc(db, 'users', uid, 'drafts', 'current');
+  const cached = draftStateCache.get(uid);
+  const trimmed = draft.promptDraft.trim();
+
   try {
-    if (!draft.promptDraft.trim()) {
+    if (!trimmed) {
+      if (cached && !cached.exists) return;
       await deleteDoc(ref);
+      draftStateCache.set(uid, { exists: false, signature: '' });
       return;
     }
-    const existing = await getDoc(ref);
+
+    const projectTitle = clampString(draft.projectTitle || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX);
+    const promptDraft = clampString(draft.promptDraft, FIRESTORE_LIMITS.DRAFT_MAX);
+    const signature = `${draft.projectId}|${projectTitle}|${promptDraft}`;
+
+    if (cached?.exists && cached.signature === signature) return;
+
     const payload = {
       projectId: draft.projectId,
-      projectTitle: clampString(draft.projectTitle || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX),
-      promptDraft: clampString(draft.promptDraft, FIRESTORE_LIMITS.DRAFT_MAX),
+      projectTitle,
+      promptDraft,
       schemaVersion: 1,
       savedAt: serverTimestamp(),
     };
-    if (!existing.exists()) {
+
+    if (cached?.exists) {
+      try {
+        await updateDoc(ref, payload);
+      } catch (err) {
+        if (!isNotFoundError(err)) throw err;
+        await setDoc(ref, { ownerScope: uid, ...payload });
+      }
+    } else if (cached && !cached.exists) {
       await setDoc(ref, { ownerScope: uid, ...payload });
     } else {
-      await updateDoc(ref, payload);
+      const existing = await getDoc(ref);
+      if (!existing.exists()) {
+        await setDoc(ref, { ownerScope: uid, ...payload });
+      } else {
+        await updateDoc(ref, payload);
+      }
     }
+    draftStateCache.set(uid, { exists: true, signature });
   } catch (error) {
     if (isQuotaExceededError(error)) return;
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -391,7 +962,10 @@ export async function loadCloudHomeDraft(uid: string): Promise<CloudHomeDraft | 
   const path = `users/${uid}/drafts/current`;
   try {
     const snap = await getDoc(doc(db, 'users', uid, 'drafts', 'current'));
-    if (!snap.exists()) return null;
+    if (!snap.exists()) {
+      draftStateCache.set(uid, { exists: false, signature: '' });
+      return null;
+    }
     const raw = snap.data();
     const savedAtMs = toMillis(raw.savedAt);
     const check = validateAndAuthorizeDraft(
@@ -405,7 +979,14 @@ export async function loadCloudHomeDraft(uid: string): Promise<CloudHomeDraft | 
       },
       uid,
     );
-    if (!check.ok) return null;
+    if (!check.ok) {
+      draftStateCache.set(uid, { exists: true, signature: '' });
+      return null;
+    }
+    draftStateCache.set(uid, {
+      exists: true,
+      signature: `${check.data.projectId}|${check.data.projectTitle}|${check.data.promptDraft}`,
+    });
     return {
       ownerScope: check.data.ownerScope,
       projectId: check.data.projectId,
@@ -419,24 +1000,36 @@ export async function loadCloudHomeDraft(uid: string): Promise<CloudHomeDraft | 
   }
 }
 
-/** Deletes a project and its bounded subcollections from Firestore. */
+async function deleteSubcollectionInBatches(
+  uid: string,
+  projectId: string,
+  subcollectionName: 'messages' | 'snapshots' | 'snapshotBodies',
+): Promise<void> {
+  const colRef = collection(db, 'users', uid, 'projects', projectId, subcollectionName);
+  while (true) {
+    const snap = await getDocs(
+      query(colRef, where('ownerId', '==', uid), limit(FIRESTORE_LIMITS.DELETE_CHUNK_DOCS)),
+    );
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach(item => batch.delete(item.ref));
+    await batch.commit();
+    if (snap.docs.length < FIRESTORE_LIMITS.DELETE_CHUNK_DOCS) break;
+  }
+}
+
+/** Deletes a project and all documents across its subcollections in bounded batches (zero orphans). */
 export async function deleteCloudProject(uid: string, projectId: string): Promise<void> {
   if (!isSafeDocId(uid) || !isSafeDocId(projectId)) return;
   const path = `users/${uid}/projects/${projectId}`;
   try {
-    const [messagesSnap, snapshotsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'users', uid, 'projects', projectId, 'messages'), limit(100))),
-      getDocs(query(collection(db, 'users', uid, 'projects', projectId, 'snapshots'), limit(50))),
+    await Promise.all([
+      deleteSubcollectionInBatches(uid, projectId, 'messages'),
+      deleteSubcollectionInBatches(uid, projectId, 'snapshots'),
+      deleteSubcollectionInBatches(uid, projectId, 'snapshotBodies'),
     ]);
-    const batch = writeBatch(db);
-    messagesSnap.docs.forEach(item => batch.delete(item.ref));
-    snapshotsSnap.docs.forEach(item => batch.delete(item.ref));
-    batch.delete(doc(db, 'users', uid, 'projects', projectId));
-    await batch.commit();
-    const prefix = `${uid}:${projectId}:`;
-    for (const key of syncedDocKeys) {
-      if (key.startsWith(prefix)) syncedDocKeys.delete(key);
-    }
+    await deleteDoc(doc(db, 'users', uid, 'projects', projectId));
+    clearProjectSyncCache(uid, projectId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

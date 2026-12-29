@@ -44,6 +44,10 @@
           "textContent": {
             "type": "string",
             "maxLength": 204800
+          },
+          "dataBase64": {
+            "type": "string",
+            "maxLength": 8388608
           }
         },
         "required": [
@@ -124,6 +128,10 @@
                 "textContent": {
                   "type": "string",
                   "maxLength": 204800
+                },
+                "dataBase64": {
+                  "type": "string",
+                  "maxLength": 8388608
                 }
               },
               "required": [
@@ -324,6 +332,10 @@
                         "textContent": {
                           "type": "string",
                           "maxLength": 204800
+                        },
+                        "dataBase64": {
+                          "type": "string",
+                          "maxLength": 8388608
                         }
                       },
                       "required": [
@@ -502,6 +514,641 @@
             "additionalProperties": false
           }
         ]
+      },
+      "GenerationMode": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string",
+        "enum": [
+          "fast",
+          "balanced",
+          "deep"
+        ]
+      },
+      "GenerateRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "projectTitle": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "mode": {
+            "default": "balanced",
+            "type": "string",
+            "enum": [
+              "fast",
+              "balanced",
+              "deep"
+            ]
+          },
+          "intent": {
+            "default": "auto",
+            "type": "string",
+            "enum": [
+              "plan",
+              "code",
+              "auto"
+            ]
+          },
+          "currentHtml": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant"
+                  ]
+                },
+                "content": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "role",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "attachments": {
+            "default": [],
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "image"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 180
+                },
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "previewUrl": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "textContent": {
+                  "type": "string",
+                  "maxLength": 204800
+                },
+                "dataBase64": {
+                  "type": "string",
+                  "maxLength": 8388608
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "mimeType",
+                "sizeBytes"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "prompt",
+          "mode",
+          "intent",
+          "attachments"
+        ],
+        "additionalProperties": false
+      },
+      "GenerateStreamEvent": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "code"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "phase"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "thought"
+              },
+              "stepId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "delta": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "stepId",
+              "delta"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "text"
+              },
+              "delta": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "delta"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "html"
+              },
+              "html": {
+                "type": "string"
+              },
+              "suggestedTitle": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "required": [
+              "type",
+              "html"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "done"
+              },
+              "hasHtml": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "hasHtml",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "error"
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "ok": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "VALIDATION_ERROR",
+                      "OWNER_SCOPE_MISMATCH",
+                      "PAYLOAD_TOO_LARGE",
+                      "UNAUTHORIZED",
+                      "RATE_LIMITED",
+                      "NETWORK_ERROR",
+                      "INTERNAL_ERROR"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "fieldErrors": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "ok",
+                  "code",
+                  "message",
+                  "retryable"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "error"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GitHubStatus": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "callbackUrl": {
+            "type": "string",
+            "minLength": 1
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "login": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "avatarUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "required": [
+              "login"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "configured",
+          "connected",
+          "callbackUrl"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubRepo": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "defaultBranch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "isPrivate": {
+            "type": "boolean"
+          },
+          "htmlUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fullName",
+          "owner",
+          "defaultBranch",
+          "isPrivate",
+          "htmlUrl",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubPushRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "existing",
+              "new"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?$"
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "isPrivate": {
+            "default": true,
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 250
+          },
+          "branch": {
+            "default": "main",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "commitMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "files": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "content": {
+                  "type": "string",
+                  "maxLength": 1000000
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "repo",
+          "isPrivate",
+          "branch",
+          "commitMessage",
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubPushResult": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "repoFullName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "repoUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commitSha": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commitUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "createdRepo": {
+            "type": "boolean"
+          },
+          "fileCount": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "repoFullName",
+          "repoUrl",
+          "branch",
+          "commitSha",
+          "commitUrl",
+          "createdRepo",
+          "fileCount"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubPushResponseEnvelope": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "repoFullName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repoUrl": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "branch": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commitSha": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commitUrl": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "createdRepo": {
+                    "type": "boolean"
+                  },
+                  "fileCount": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "repoFullName",
+                  "repoUrl",
+                  "branch",
+                  "commitSha",
+                  "commitUrl",
+                  "createdRepo",
+                  "fileCount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ok",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "OWNER_SCOPE_MISMATCH",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNAUTHORIZED",
+                  "RATE_LIMITED",
+                  "NETWORK_ERROR",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "fieldErrors": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        ]
       }
     }
   },
@@ -556,6 +1203,117 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/generate": {
+      "post": {
+        "summary": "Server-side generovanie a iteratívna úprava HTML cez SSE stream",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events stream objektov GenerateStreamEvent",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateStreamEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validačná chyba v diskriminovanej obálke",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/status": {
+      "get": {
+        "summary": "Stav konfigurácie a pripojenia GitHub OAuth 2.0 session",
+        "responses": {
+          "200": {
+            "description": "Stav GitHub integrácie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/repos": {
+      "get": {
+        "summary": "Zoznam repozitárov pripojeného GitHub účtu",
+        "responses": {
+          "200": {
+            "description": "Pole repozitárov používateľa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubRepo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/push": {
+      "post": {
+        "summary": "Vytvorenie repozitára (voliteľne) a commit VFS súborov na GitHub",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubPushRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Výsledok push operácie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubPushResponseEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/disconnect": {
+      "post": {
+        "summary": "Odpojenie GitHub session a vymazanie HttpOnly cookie",
+        "responses": {
+          "200": {
+            "description": "Odpojenie prebehlo úspešne"
           }
         }
       }

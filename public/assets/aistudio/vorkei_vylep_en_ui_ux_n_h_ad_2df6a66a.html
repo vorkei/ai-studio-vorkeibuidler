@@ -1,0 +1,1545 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VORKEI – Vylepšený UI/UX náhľad</title>
+  <style>
+    :root {
+      --outer-bg: #111113;
+      --phone-bg: #070708;
+      --surface: #17171a;
+      --surface-elevated: #202024;
+      --surface-glass: rgba(28, 28, 32, 0.84);
+      --terminal-bg: #101013;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f5f5f7;
+      --muted: #8e8e93;
+      --dim: #52525b;
+      --accent: #30d158;
+      --accent-soft: rgba(48, 209, 88, 0.14);
+      --danger: #ff453a;
+      --danger-soft: rgba(255, 69, 58, 0.14);
+      --amber: #ff9f0a;
+      --amber-soft: rgba(255, 159, 10, 0.14);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--outer-bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px 12px 20px;
+      gap: 10px;
+    }
+
+    /* Outer playback toolbar */
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      width: 100%;
+      max-width: 390px;
+    }
+
+    .ctrl-btn {
+      height: 36px;
+      padding: 0 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 180ms ease, background 180ms ease, transform 120ms ease;
+    }
+
+    .ctrl-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-elevated);
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.97);
+    }
+
+    .ctrl-btn[aria-pressed="true"] {
+      border-color: rgba(48, 209, 88, 0.5);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .time-badge {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+      margin-left: auto;
+      padding: 0 6px;
+    }
+
+    .scrubber-wrap {
+      width: 100%;
+      max-width: 390px;
+      padding: 0 2px;
+    }
+
+    .scrubber {
+      position: relative;
+      width: 100%;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .scrubber-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--surface-elevated);
+      overflow: hidden;
+    }
+
+    .scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 80ms linear;
+    }
+
+    /* Phone Shell */
+    .phone-shell {
+      position: relative;
+      width: 390px;
+      height: 844px;
+      max-width: 100%;
+      border-radius: 42px;
+      background: var(--phone-bg);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Dynamic Island / Status bar */
+    .status-bar {
+      height: 46px;
+      padding: 12px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      flex-shrink: 0;
+      position: relative;
+      z-index: 5;
+    }
+
+    .dynamic-island {
+      position: absolute;
+      left: 50%;
+      top: 10px;
+      transform: translateX(-50%);
+      width: 112px;
+      height: 30px;
+      border-radius: 999px;
+      background: #000;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text);
+    }
+
+    .battery-pill {
+      background: var(--surface-elevated);
+      border-radius: 6px;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    /* App Header */
+    .app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 14px 10px;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 10;
+    }
+
+    .icon-circle-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 150ms ease, transform 120ms ease;
+      flex-shrink: 0;
+    }
+
+    .icon-circle-btn:hover {
+      background: var(--surface-elevated);
+    }
+
+    .icon-circle-btn:active {
+      transform: scale(0.94);
+    }
+
+    .header-center {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 0 8px;
+    }
+
+    .header-title-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      max-width: 100%;
+    }
+
+    .header-title-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-sub {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(48, 209, 88, 0.7);
+      transition: background 200ms ease;
+    }
+
+    .status-dot.paused {
+      background: var(--amber);
+      box-shadow: 0 0 8px rgba(255, 159, 10, 0.6);
+    }
+
+    .status-dot.stopped {
+      background: var(--muted);
+      box-shadow: none;
+    }
+
+    /* Main Scroll Stream */
+    .stream {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 14px 128px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      scrollbar-width: none;
+    }
+
+    .stream::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* User Prompt Bubble */
+    .user-bubble-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+
+    .user-bubble {
+      max-width: 82%;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 18px;
+      font-size: 14.5px;
+      line-height: 1.4;
+    }
+
+    .user-bubble.followup {
+      background: rgba(48, 209, 88, 0.12);
+      border-color: rgba(48, 209, 88, 0.3);
+      font-size: 13px;
+      padding: 7px 12px;
+    }
+
+    /* Video-style Agent Timeline Rows */
+    .agent-step {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      animation: fadeSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes fadeSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .step-row-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: none;
+      border: none;
+      padding: 3px 2px;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: color 150ms ease;
+    }
+
+    .step-row-btn:hover {
+      color: var(--text);
+    }
+
+    .step-row-btn .chevron {
+      transition: transform 200ms ease;
+      flex-shrink: 0;
+      opacity: 0.75;
+    }
+
+    .step-row-btn.expanded .chevron {
+      transform: rotate(90deg);
+    }
+
+    .step-row-btn.active-label {
+      color: var(--text);
+    }
+
+    .badge-failed {
+      color: var(--danger);
+      font-weight: 500;
+      margin-left: 2px;
+    }
+
+    .badge-fixed {
+      color: var(--accent);
+      font-weight: 500;
+      margin-left: 2px;
+    }
+
+    .agent-prose {
+      font-size: 14px;
+      line-height: 1.48;
+      color: #e4e4e7;
+      padding: 2px 2px;
+    }
+
+    .agent-prose code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--surface-elevated);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: #d4d4d8;
+    }
+
+    /* Expandable Terminal / Code Block (just like 00:23 in the video) */
+    .code-drawer {
+      background: var(--terminal-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #a1a1aa;
+      overflow-x: auto;
+      animation: fadeSlideIn 200ms ease forwards;
+    }
+
+    .code-drawer .cmd-line {
+      color: #e4e4e7;
+    }
+
+    .code-drawer .ok-line {
+      color: var(--accent);
+    }
+
+    .code-drawer .err-line {
+      color: var(--danger);
+    }
+
+    .code-drawer .kw {
+      color: #93c5fd;
+    }
+
+    .code-drawer .str {
+      color: #86efac;
+    }
+
+    /* Shimmering Active Thinking / Generating Row (exact video signature) */
+    .thinking-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 4px 2px;
+    }
+
+    .shimmer-text {
+      font-size: 13.5px;
+      font-weight: 500;
+      background: linear-gradient(
+        90deg,
+        rgba(142, 142, 147, 0.75) 0%,
+        rgba(255, 255, 255, 0.98) 45%,
+        rgba(142, 142, 147, 0.75) 90%
+      );
+      background-size: 220% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: shimmerSweep 1.8s linear infinite;
+    }
+
+    @keyframes shimmerSweep {
+      0% { background-position: 120% 0; }
+      100% { background-position: -120% 0; }
+    }
+
+    .sparkle-timer-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sparkle-svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
+    .sparkle-main {
+      transform-origin: 8px 8px;
+      animation: sparklePulse 1.5s ease-in-out infinite;
+    }
+
+    .sparkle-dot-1 {
+      animation: dotBlink 1.2s ease-in-out infinite;
+    }
+
+    .sparkle-dot-2 {
+      animation: dotBlink 1.2s ease-in-out 0.45s infinite;
+    }
+
+    @keyframes sparklePulse {
+      0%, 100% { transform: scale(0.85) rotate(0deg); opacity: 0.7; }
+      50% { transform: scale(1.12) rotate(12deg); opacity: 1; }
+    }
+
+    @keyframes dotBlink {
+      0%, 100% { opacity: 0.2; }
+      50% { opacity: 1; }
+    }
+
+    /* Live Interactive Preview Card */
+    .preview-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 300ms ease, box-shadow 300ms ease;
+    }
+
+    .preview-card.ready {
+      border-color: rgba(48, 209, 88, 0.4);
+      box-shadow: 0 8px 28px rgba(48, 209, 88, 0.08);
+    }
+
+    .preview-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+    }
+
+    .preview-label {
+      color: var(--muted);
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .preview-badge {
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .mini-phone {
+      background: #0d0d0f;
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mini-header {
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 8px;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      transition: opacity 280ms ease;
+    }
+
+    .mini-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      transition: opacity 280ms ease;
+    }
+
+    .mini-pill-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 6px 8px;
+      cursor: pointer;
+      text-align: center;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+
+    .mini-pill-btn:hover:not(:disabled) {
+      border-color: var(--border-strong);
+    }
+
+    .mini-slots {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+      transition: opacity 280ms ease;
+    }
+
+    .slot-chip {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 6px 2px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 150ms ease;
+    }
+
+    .slot-chip.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .slot-chip.blocked {
+      color: rgba(142, 142, 147, 0.35);
+      text-decoration: line-through;
+      cursor: not-allowed;
+    }
+
+    .slot-chip.collision-warn {
+      background: var(--amber-soft);
+      border-color: var(--amber);
+      color: var(--amber);
+      text-decoration: none;
+    }
+
+    .mini-cta {
+      width: 100%;
+      border: none;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      background: rgba(48, 209, 88, 0.2);
+      color: var(--accent);
+      transition: all 200ms ease;
+    }
+
+    .mini-cta.solid {
+      background: var(--accent);
+      color: #051b0b;
+    }
+
+    .preview-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .preview-done-text {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .preview-btn-group {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn-try {
+      background: var(--accent);
+      color: #051b0b;
+      border: none;
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-edit {
+      background: var(--surface-elevated);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .booking-log {
+      font-size: 11.5px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    /* Floating "1 Agents" pill + Bottom 2-Row Composer (matching video) */
+    .bottom-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 8px 12px 14px;
+      background: linear-gradient(180deg, rgba(7, 7, 8, 0) 0%, rgba(7, 7, 8, 0.92) 28%, #070708 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 15;
+    }
+
+    .dock-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 2px;
+    }
+
+    .agents-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    }
+
+    .agents-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: var(--surface-elevated);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .toast-pill {
+      font-size: 11.5px;
+      color: var(--accent);
+      background: rgba(23, 23, 26, 0.92);
+      border: 1px solid rgba(48, 209, 88, 0.3);
+      border-radius: 999px;
+      padding: 4px 10px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 180ms ease, transform 180ms ease;
+      pointer-events: none;
+    }
+
+    .toast-pill.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .composer-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 10px 10px 9px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    .composer-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+    }
+
+    .composer-input::placeholder {
+      color: var(--muted);
+    }
+
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .composer-plus {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .model-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .composer-stop {
+      margin-left: auto;
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--surface-elevated);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .composer-stop.send-ready {
+      background: var(--text);
+      color: #000;
+    }
+
+    /* Frosted iOS-style Popovers (exact match to 00:11 & 00:16 in video) */
+    .popover-menu {
+      position: absolute;
+      top: 96px;
+      right: 14px;
+      width: 214px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 6px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .popover-menu.open {
+      display: flex;
+      animation: fadeSlideIn 150ms ease forwards;
+    }
+
+    .popover-attach {
+      position: absolute;
+      bottom: 108px;
+      left: 14px;
+      width: 216px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 6px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .popover-attach.open {
+      display: flex;
+      animation: fadeSlideIn 150ms ease forwards;
+    }
+
+    .pop-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .pop-item:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .pop-item.danger {
+      color: var(--danger);
+    }
+
+    .pop-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 6px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .shimmer-text, .sparkle-main, .sparkle-dot-1, .sparkle-dot-2 {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="controls" role="toolbar" aria-label="Ovládanie ukážky">
+    <button id="btnReplay" class="ctrl-btn" type="button">Prehrať znova</button>
+    <button id="btnPause" class="ctrl-btn" type="button" aria-pressed="false">Pauza</button>
+    <button id="btnSpeed" class="ctrl-btn" type="button" aria-pressed="false">2×</button>
+    <span id="timeBadge" class="time-badge">18.4s / 24s</span>
+  </div>
+
+  <div class="scrubber-wrap">
+    <div id="scrubber" class="scrubber" role="slider" aria-label="Časová stopa ukážky" aria-valuemin="0" aria-valuemax="24" aria-valuenow="18" tabindex="0">
+      <div class="scrubber-track">
+        <div id="scrubberFill" class="scrubber-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="phone-shell" id="phoneShell">
+    <!-- iOS Status Bar -->
+    <div class="status-bar">
+      <span>21:49</span>
+      <div class="dynamic-island"></div>
+      <div class="status-icons">
+        <span>5G</span>
+        <span class="battery-pill">37</span>
+      </div>
+    </div>
+
+    <!-- App Header -->
+    <header class="app-header">
+      <button id="btnBack" class="icon-circle-btn" type="button" aria-label="Späť">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+
+      <div class="header-center">
+        <div class="header-title-row">
+          <span class="header-title-text">Rezervácie pre kaderníctvo</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </div>
+        <div class="header-sub">
+          <span id="headerDot" class="status-dot"></span>
+          <span id="headerStatusText">Cloud • vorkei|AGENT</span>
+        </div>
+      </div>
+
+      <button id="btnMenu" class="icon-circle-btn" type="button" aria-label="Viac možností">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+      </button>
+    </header>
+
+    <!-- Stream Content -->
+    <main class="stream" id="stream">
+      <!-- User Prompt -->
+      <div class="user-bubble-wrap" id="userBubbles">
+        <div class="user-bubble">Urob mi appku na rezervácie pre malé kaderníctvo.</div>
+      </div>
+
+      <!-- Step 1: Thought -->
+      <div class="agent-step" id="stepThought1">
+        <button class="step-row-btn" data-toggle="thought1" type="button">
+          <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          <span>Thought for 1s</span>
+        </button>
+        <div class="code-drawer hidden" id="drawer-thought1">
+          Rozsah: kaderníčky (Katka, Lucia), služby (Strih, Fúkaná), denné sloty a ochrana pred kolíziou o 13:00.
+        </div>
+      </div>
+
+      <div class="agent-prose" id="prose1">Najprv pripravím štruktúru a komponenty aplikácie.</div>
+
+      <!-- Step 2: Ran commands / Codegen with 1 failed -->
+      <div class="agent-step hidden" id="stepCommands">
+        <button class="step-row-btn" data-toggle="commands" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span id="commandsLabel">Ran 2 commands <span class="badge-failed" id="failedBadge">1 failed</span></span>
+        </button>
+        <div class="code-drawer hidden" id="drawer-commands">
+          <div class="cmd-line">$ generate StylistsList.tsx BookingForm.tsx</div>
+          <div class="ok-line">✓ Created 2 components (Katka, Lucia)</div>
+          <div class="err-line" id="cmdErrLine">✗ Slot 13:00 overlap check failed</div>
+        </div>
+      </div>
+
+      <!-- Step 3: Thought 2 -->
+      <div class="agent-step hidden" id="stepThought2">
+        <button class="step-row-btn" data-toggle="thought2" type="button">
+          <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          <span>Thought for 1s</span>
+        </button>
+        <div class="code-drawer hidden" id="drawer-thought2">
+          Pridávam <code>AvailabilityGuard.ts</code> pre uzamknutie obsadeného termínu 13:00.
+        </div>
+      </div>
+
+      <!-- Step 4: Expandable Code / Inspection (video 00:23 style) -->
+      <div class="agent-step hidden" id="stepInspect">
+        <button class="step-row-btn" data-toggle="inspect" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span id="inspectLabel">AvailabilityGuard.ts • kontrola termínov</span>
+          <svg class="chevron" style="margin-left:auto" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <div class="code-drawer hidden" id="drawer-inspect">
+          <div><span class="kw">export function</span> isSlotBlocked(slot: <span class="kw">string</span>) {</div>
+          <div>&nbsp;&nbsp;<span class="kw">return</span> bookedSlots.<span class="kw">includes</span>(slot); <span class="str">// "13:00" locked</span></div>
+          <div>}</div>
+        </div>
+      </div>
+
+      <!-- Live Interactive Preview Card -->
+      <div class="preview-card hidden" id="previewCard">
+        <div class="preview-card-top">
+          <span class="preview-label" id="previewModeLabel">Živý náhľad</span>
+          <span class="preview-badge" id="previewBadge"></span>
+        </div>
+
+        <div class="mini-phone">
+          <div class="mini-header" id="miniHeader">
+            <span>Štúdio Bella</span>
+            <span style="color: var(--muted); font-size: 11px; font-weight: 400;">Mobil</span>
+          </div>
+
+          <div class="mini-row-2" id="miniForm">
+            <button class="mini-pill-btn" id="btnStylist" type="button">Katka</button>
+            <button class="mini-pill-btn" id="btnService" type="button">Strih</button>
+          </div>
+
+          <div class="mini-slots" id="miniSlots">
+            <button class="slot-chip" data-slot="0" type="button">09:00</button>
+            <button class="slot-chip selected" data-slot="1" type="button">10:30</button>
+            <button class="slot-chip blocked" data-slot="2" type="button">13:00</button>
+            <button class="slot-chip" data-slot="3" type="button">14:30</button>
+          </div>
+
+          <button class="mini-cta" id="btnBookCta" type="button">Náhľad tlačidla</button>
+        </div>
+
+        <div class="booking-log hidden" id="bookingLog"></div>
+
+        <div class="preview-actions hidden" id="previewActions">
+          <span class="preview-done-text">Appka je hotová</span>
+          <div class="preview-btn-group">
+            <button class="btn-try" id="btnTryMode" type="button">Vyskúšať</button>
+            <button class="btn-edit" id="btnQuickEdit" type="button">Upraviť</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Shimmer & Twinkling Sparkle Row (from video) -->
+      <div class="thinking-row" id="activeThinkingRow">
+        <div class="shimmer-text" id="activeShimmerLabel">Thinking for 1s</div>
+        <div class="sparkle-timer-row">
+          <svg class="sparkle-svg" viewBox="0 0 16 16" fill="currentColor">
+            <path class="sparkle-main" d="M8 1.5L9.4 6.6L14.5 8L9.4 9.4L8 14.5L6.6 9.4L1.5 8L6.6 6.6L8 1.5Z"/>
+            <circle class="sparkle-dot-1" cx="3" cy="3" r="1"/>
+            <circle class="sparkle-dot-2" cx="13" cy="13" r="1"/>
+          </svg>
+          <span id="elapsedTimer">18s</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Dock: Floating "1 Agents" + 2-Row Composer -->
+    <div class="bottom-dock">
+      <div class="dock-top-row">
+        <div class="agents-pill" id="agentsPill">
+          <span class="agents-count">1</span>
+          <span>Agents</span>
+        </div>
+        <div class="toast-pill" id="toastPill"></div>
+      </div>
+
+      <div class="composer-card">
+        <input id="composerInput" class="composer-input" type="text" placeholder="Follow up" aria-label="Napíš, čo mám zmeniť" />
+        <div class="composer-actions">
+          <button id="btnAttach" class="composer-plus" type="button" aria-label="Priložiť">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+
+          <button id="btnModel" class="model-pill" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5L9.4 6.6L14.5 8L9.4 9.4L8 14.5L6.6 9.4L1.5 8L6.6 6.6L8 1.5Z"/></svg>
+            <span id="modelLabel">VORKEI Agent · Standard</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+
+          <button id="btnStopOrSend" class="composer-stop" type="button" aria-label="Zastaviť alebo odoslať">
+            <svg id="stopIcon" width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="1" y="1" width="10" height="10" rx="2"/></svg>
+            <svg id="sendIcon" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Frosted Menu Popover (from video 00:11) -->
+    <div class="popover-menu" id="menuPopover" role="menu">
+      <button class="pop-item" data-menu="view" type="button"><span>Režim náhľadu</span><span>›</span></button>
+      <button class="pop-item" data-menu="repo" type="button"><span>Zobraziť kód</span><span></span></button>
+      <div class="pop-divider"></div>
+      <button class="pop-item" data-menu="pin" type="button"><span>Pripnúť</span></button>
+      <button class="pop-item" data-menu="share" type="button"><span>Zdieľať náhľad</span></button>
+      <button class="pop-item" data-menu="undo" type="button"><span>Vrátiť zmenu</span></button>
+      <button class="pop-item danger" data-menu="reset" type="button"><span>Resetovať</span></button>
+    </div>
+
+    <!-- Frosted Attachment Sheet (from video 00:16) -->
+    <div class="popover-attach" id="attachPopover" role="menu">
+      <button class="pop-item" data-attach="Cenník služieb.pdf" type="button"><span>Súbory z projektu</span></button>
+      <button class="pop-item" data-attach="Súbor zo zariadenia" type="button"><span>Súbory zo zariadenia</span></button>
+      <button class="pop-item" data-attach="Fotka salónu.png" type="button"><span>Fotky</span></button>
+      <button class="pop-item" data-attach="Kamera" type="button"><span>Kamera</span></button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const TOTAL_DURATION = 24.0;
+      const STYLISTS = ["Katka", "Lucia"];
+      const SERVICES = ["Strih", "Fúkaná"];
+      const SLOTS = ["09:00", "10:30", "13:00", "14:30"];
+      const BLOCKED_SLOT = 2;
+
+      const state = {
+        time: 18.4,
+        paused: false,
+        stopped: false,
+        speed: 1,
+        tryMode: false,
+        proModel: false,
+        selectedStylist: 0,
+        selectedService: 0,
+        selectedSlot: 1,
+        bookings: [],
+        changes: [],
+        lastFrame: null,
+        toastTimer: null
+      };
+
+      const el = {
+        btnReplay: document.getElementById("btnReplay"),
+        btnPause: document.getElementById("btnPause"),
+        btnSpeed: document.getElementById("btnSpeed"),
+        timeBadge: document.getElementById("timeBadge"),
+        scrubber: document.getElementById("scrubber"),
+        scrubberFill: document.getElementById("scrubberFill"),
+        headerDot: document.getElementById("headerDot"),
+        headerStatusText: document.getElementById("headerStatusText"),
+        userBubbles: document.getElementById("userBubbles"),
+        stepCommands: document.getElementById("stepCommands"),
+        failedBadge: document.getElementById("failedBadge"),
+        stepThought2: document.getElementById("stepThought2"),
+        stepInspect: document.getElementById("stepInspect"),
+        previewCard: document.getElementById("previewCard"),
+        previewModeLabel: document.getElementById("previewModeLabel"),
+        previewBadge: document.getElementById("previewBadge"),
+        miniHeader: document.getElementById("miniHeader"),
+        miniForm: document.getElementById("miniForm"),
+        miniSlots: document.getElementById("miniSlots"),
+        btnStylist: document.getElementById("btnStylist"),
+        btnService: document.getElementById("btnService"),
+        btnBookCta: document.getElementById("btnBookCta"),
+        bookingLog: document.getElementById("bookingLog"),
+        previewActions: document.getElementById("previewActions"),
+        btnTryMode: document.getElementById("btnTryMode"),
+        btnQuickEdit: document.getElementById("btnQuickEdit"),
+        activeThinkingRow: document.getElementById("activeThinkingRow"),
+        activeShimmerLabel: document.getElementById("activeShimmerLabel"),
+        elapsedTimer: document.getElementById("elapsedTimer"),
+        agentsPill: document.getElementById("agentsPill"),
+        toastPill: document.getElementById("toastPill"),
+        composerInput: document.getElementById("composerInput"),
+        btnAttach: document.getElementById("btnAttach"),
+        btnModel: document.getElementById("btnModel"),
+        modelLabel: document.getElementById("modelLabel"),
+        btnStopOrSend: document.getElementById("btnStopOrSend"),
+        stopIcon: document.getElementById("stopIcon"),
+        sendIcon: document.getElementById("sendIcon"),
+        btnMenu: document.getElementById("btnMenu"),
+        btnBack: document.getElementById("btnBack"),
+        menuPopover: document.getElementById("menuPopover"),
+        attachPopover: document.getElementById("attachPopover"),
+        stream: document.getElementById("stream")
+      };
+
+      function showToast(msg) {
+        el.toastPill.textContent = msg;
+        el.toastPill.classList.add("visible");
+        clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => {
+          el.toastPill.classList.remove("visible");
+        }, 2200);
+      }
+
+      function toggleDrawer(id, btn) {
+        const drawer = document.getElementById("drawer-" + id);
+        if (!drawer) return;
+        const willOpen = drawer.classList.contains("hidden");
+        drawer.classList.toggle("hidden", !willOpen);
+        if (btn) btn.classList.toggle("expanded", willOpen);
+      }
+
+      document.querySelectorAll("[data-toggle]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          toggleDrawer(btn.getAttribute("data-toggle"), btn);
+        });
+      });
+
+      function renderTimeline() {
+        const t = state.time;
+        const isDone = t >= 21.6;
+        const isCollisionWarn = t >= 18.0 && t < 20.6;
+
+        // Outer controls
+        const pct = Math.max(0, Math.min(1, t / TOTAL_DURATION)) * 100;
+        el.scrubberFill.style.width = pct.toFixed(1) + "%";
+        el.timeBadge.textContent = t.toFixed(1) + "s / 24s";
+
+        // Header status
+        el.headerDot.classList.remove("paused", "stopped");
+        if (state.tryMode) {
+          el.headerStatusText.textContent = "Interaktívny režim • vorkei";
+        } else if (state.stopped) {
+          el.headerDot.classList.add("stopped");
+          el.headerStatusText.textContent = "Zastavené • vorkei|AGENT";
+        } else if (state.paused) {
+          el.headerDot.classList.add("paused");
+          el.headerStatusText.textContent = "Pozastavené • vorkei|AGENT";
+        } else if (isDone) {
+          el.headerStatusText.textContent = "Hotové • vorkei|AGENT";
+        } else {
+          el.headerStatusText.textContent = "Cloud • vorkei|AGENT";
+        }
+
+        // Progressive steps
+        el.stepCommands.classList.toggle("hidden", t < 3.4);
+        el.stepThought2.classList.toggle("hidden", t < 10.8);
+        el.stepInspect.classList.toggle("hidden", t < 13.8);
+        el.previewCard.classList.toggle("hidden", t < 4.0);
+
+        if (t >= 20.6) {
+          el.failedBadge.className = "badge-fixed";
+          el.failedBadge.textContent = "• opravené";
+        } else {
+          el.failedBadge.className = "badge-failed";
+          el.failedBadge.textContent = "1 failed";
+        }
+
+        // Preview progressive build
+        el.miniHeader.style.opacity = t >= 4.2 ? "1" : "0.15";
+        el.miniForm.style.opacity = t >= 7.2 ? "1" : "0.15";
+        el.miniSlots.style.opacity = t >= 10.8 ? "1" : "0.15";
+        el.btnBookCta.style.opacity = t >= 14.4 ? "1" : "0.2";
+
+        el.previewCard.classList.toggle("ready", isDone);
+        el.previewActions.classList.toggle("hidden", !isDone);
+        el.previewModeLabel.textContent = state.tryMode ? "Interaktívny náhľad" : "Živý náhľad";
+        el.previewBadge.textContent = state.bookings.length > 0 ? "Rezervácia uložená" : isDone ? "Hotové" : "";
+
+        // Slot chips
+        el.btnStylist.textContent = STYLISTS[state.selectedStylist];
+        el.btnService.textContent = SERVICES[state.selectedService];
+
+        el.miniSlots.querySelectorAll(".slot-chip").forEach((chip) => {
+          const idx = Number(chip.getAttribute("data-slot"));
+          const isBooked = state.bookings.some((b) => b.slotIndex === idx);
+          chip.classList.toggle("selected", idx === state.selectedSlot && !isBooked && idx !== BLOCKED_SLOT);
+          chip.classList.toggle("blocked", (idx === BLOCKED_SLOT || isBooked) && !isCollisionWarn);
+          chip.classList.toggle("collision-warn", idx === BLOCKED_SLOT && isCollisionWarn);
+        });
+
+        el.btnBookCta.classList.toggle("solid", isDone);
+        el.btnBookCta.textContent = isDone ? "Potvrdiť rezerváciu" : "Náhľad tlačidla";
+
+        if (state.bookings.length > 0) {
+          const last = state.bookings[state.bookings.length - 1];
+          el.bookingLog.classList.remove("hidden");
+          el.bookingLog.textContent = "Rezervácie (" + state.bookings.length + "): " + last.text;
+        } else {
+          el.bookingLog.classList.add("hidden");
+        }
+
+        // Active shimmer & timer (from video)
+        el.activeThinkingRow.classList.toggle("hidden", isDone || state.stopped);
+        const seconds = Math.min(48, Math.max(1, Math.round(t * 2)));
+        el.elapsedTimer.textContent = seconds + "s";
+
+        if (t < 3.4) {
+          el.activeShimmerLabel.textContent = "Rozumiem zadaniu…";
+        } else if (t < 7.0) {
+          el.activeShimmerLabel.textContent = "Generujem kaderníčky a služby…";
+        } else if (t < 10.8) {
+          el.activeShimmerLabel.textContent = "Staviam formulár rezervácie…";
+        } else if (t < 14.4) {
+          el.activeShimmerLabel.textContent = "Thinking for 1s";
+        } else if (t < 17.8) {
+          el.activeShimmerLabel.textContent = "Ladím vzhľad pre mobil…";
+        } else {
+          el.activeShimmerLabel.textContent = isCollisionWarn
+            ? "Opravujem kolíziu termínu 13:00…"
+            : "Overujem funkčnosť kódu…";
+        }
+
+        el.btnTryMode.textContent = state.tryMode ? "Zavrieť" : "Vyskúšať";
+        el.agentsPill.style.opacity = isDone ? "0.65" : "1";
+      }
+
+      // Interactive Preview Controls
+      el.btnTryMode.addEventListener("click", () => {
+        state.tryMode = !state.tryMode;
+        state.paused = state.tryMode;
+        el.btnPause.setAttribute("aria-pressed", String(state.paused));
+        el.btnPause.textContent = state.paused ? "Pokračovať" : "Pauza";
+        showToast(state.tryMode ? "Klikaj v mini telefóne na meno a čas" : "Ukážka pokračuje");
+        renderTimeline();
+      });
+
+      el.btnStylist.addEventListener("click", () => {
+        if (!state.tryMode) return;
+        state.selectedStylist = (state.selectedStylist + 1) % STYLISTS.length;
+        showToast("Kaderníčka: " + STYLISTS[state.selectedStylist]);
+        renderTimeline();
+      });
+
+      el.btnService.addEventListener("click", () => {
+        if (!state.tryMode) return;
+        state.selectedService = (state.selectedService + 1) % SERVICES.length;
+        showToast("Služba: " + SERVICES[state.selectedService]);
+        renderTimeline();
+      });
+
+      el.miniSlots.querySelectorAll(".slot-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          if (!state.tryMode) return;
+          const idx = Number(chip.getAttribute("data-slot"));
+          const isBooked = state.bookings.some((b) => b.slotIndex === idx);
+          if (idx === BLOCKED_SLOT || isBooked) {
+            showToast("Termín " + SLOTS[idx] + " je obsadený");
+            return;
+          }
+          state.selectedSlot = idx;
+          renderTimeline();
+        });
+      });
+
+      el.btnBookCta.addEventListener("click", () => {
+        if (!state.tryMode) return;
+        const idx = state.selectedSlot;
+        const isBooked = state.bookings.some((b) => b.slotIndex === idx);
+        if (idx === BLOCKED_SLOT || isBooked) {
+          showToast("Vyber voľný termín");
+          return;
+        }
+        const entry = {
+          slotIndex: idx,
+          text: STYLISTS[state.selectedStylist] + " • " + SERVICES[state.selectedService] + " • " + SLOTS[idx]
+        };
+        state.bookings.push(entry);
+        const nextFree = SLOTS.findIndex((_, i) => i !== BLOCKED_SLOT && !state.bookings.some((b) => b.slotIndex === i));
+        if (nextFree !== -1) state.selectedSlot = nextFree;
+        showToast("Rezervácia uložená");
+        renderTimeline();
+      });
+
+      el.btnQuickEdit.addEventListener("click", () => {
+        el.composerInput.value = "Pridaj večerné termíny do 19:30";
+        el.composerInput.dispatchEvent(new Event("input"));
+        el.composerInput.focus();
+      });
+
+      // Composer
+      function submitComposer() {
+        const val = el.composerInput.value.trim();
+        if (!val) return;
+        const bubble = document.createElement("div");
+        bubble.className = "user-bubble followup";
+        bubble.textContent = val;
+        el.userBubbles.appendChild(bubble);
+        state.changes.push(val);
+        el.composerInput.value = "";
+        updateSendButton();
+        showToast("Zmena pridaná do zadania");
+      }
+
+      function updateSendButton() {
+        const hasText = el.composerInput.value.trim().length > 0;
+        el.stopIcon.classList.toggle("hidden", hasText);
+        el.sendIcon.classList.toggle("hidden", !hasText);
+        el.btnStopOrSend.classList.toggle("send-ready", hasText);
+      }
+
+      el.composerInput.addEventListener("input", updateSendButton);
+      el.composerInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") submitComposer();
+      });
+
+      el.btnStopOrSend.addEventListener("click", () => {
+        if (el.composerInput.value.trim().length > 0) {
+          submitComposer();
+        } else {
+          state.stopped = !state.stopped;
+          showToast(state.stopped ? "Generovanie zastavené" : "Generovanie obnovené");
+          renderTimeline();
+        }
+      });
+
+      // Popovers
+      el.btnMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+        el.attachPopover.classList.remove("open");
+        el.menuPopover.classList.toggle("open");
+      });
+
+      el.btnAttach.addEventListener("click", (e) => {
+        e.stopPropagation();
+        el.menuPopover.classList.remove("open");
+        el.attachPopover.classList.toggle("open");
+      });
+
+      document.querySelectorAll("[data-menu]").forEach((item) => {
+        item.addEventListener("click", () => {
+          const action = item.getAttribute("data-menu");
+          el.menuPopover.classList.remove("open");
+          if (action === "repo") {
+            const d = document.getElementById("drawer-inspect");
+            if (d && d.classList.contains("hidden")) toggleDrawer("inspect");
+            showToast("Kód rozbalený");
+          } else if (action === "reset") {
+            el.btnReplay.click();
+          } else if (action === "share") {
+            showToast("Odkaz na náhľad skopírovaný");
+          } else {
+            showToast("Akcia: " + item.textContent.trim());
+          }
+        });
+      });
+
+      document.querySelectorAll("[data-attach]").forEach((item) => {
+        item.addEventListener("click", () => {
+          el.attachPopover.classList.remove("open");
+          showToast("Priložené: " + item.getAttribute("data-attach"));
+        });
+      });
+
+      el.btnModel.addEventListener("click", () => {
+        state.proModel = !state.proModel;
+        el.modelLabel.textContent = state.proModel ? "VORKEI Agent · Pro" : "VORKEI Agent · Standard";
+      });
+
+      el.btnBack.addEventListener("click", () => showToast("Návrat na projekty VORKEI"));
+
+      document.addEventListener("click", (e) => {
+        if (!el.menuPopover.contains(e.target) && e.target !== el.btnMenu) {
+          el.menuPopover.classList.remove("open");
+        }
+        if (!el.attachPopover.contains(e.target) && e.target !== el.btnAttach) {
+          el.attachPopover.classList.remove("open");
+        }
+      });
+
+      // Outer playback controls
+      el.btnReplay.addEventListener("click", () => {
+        state.time = 0;
+        state.paused = false;
+        state.stopped = false;
+        state.tryMode = false;
+        state.bookings = [];
+        el.btnPause.setAttribute("aria-pressed", "false");
+        el.btnPause.textContent = "Pauza";
+        showToast("Prehrávam od začiatku");
+        renderTimeline();
+      });
+
+      el.btnPause.addEventListener("click", () => {
+        if (state.stopped) {
+          state.stopped = false;
+          state.paused = false;
+        } else {
+          state.paused = !state.paused;
+        }
+        el.btnPause.setAttribute("aria-pressed", String(state.paused));
+        el.btnPause.textContent = state.paused ? "Pokračovať" : "Pauza";
+        renderTimeline();
+      });
+
+      el.btnSpeed.addEventListener("click", () => {
+        state.speed = state.speed === 1 ? 2 : 1;
+        el.btnSpeed.setAttribute("aria-pressed", String(state.speed === 2));
+        showToast("Rýchlosť " + state.speed + "×");
+      });
+
+      el.scrubber.addEventListener("click", (e) => {
+        const rect = el.scrubber.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        state.time = ratio * TOTAL_DURATION;
+        state.stopped = false;
+        state.tryMode = false;
+        renderTimeline();
+      });
+
+      function tick(now) {
+        if (state.lastFrame === null) state.lastFrame = now;
+        const dt = Math.min((now - state.lastFrame) / 1000, 0.1);
+        state.lastFrame = now;
+
+        if (!state.paused && !state.stopped && !state.tryMode) {
+          state.time = (state.time + dt * state.speed) % TOTAL_DURATION;
+        }
+        renderTimeline();
+        requestAnimationFrame(tick);
+      }
+
+      renderTimeline();
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

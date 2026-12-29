@@ -316,7 +316,7 @@ function renderInlineMarkdown(
       return (
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded bg-[#27272B] text-[#4ADE80] font-mono text-[12px]"
+          className="px-1.5 py-0.5 rounded-[6px] bg-[var(--surface-elevated)] border border-[var(--border)] text-[var(--accent)] font-mono text-[12px]"
         >
           {part.slice(1, -1)}
         </code>
@@ -333,7 +333,7 @@ function renderInlineMarkdown(
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[#4ADE80] underline decoration-[#4ADE80]/40 hover:decoration-[#4ADE80]"
+            className="text-[var(--accent)] underline decoration-[var(--accent)]/40 hover:decoration-[var(--accent)]"
           >
             {label}
           </a>
@@ -344,7 +344,7 @@ function renderInlineMarkdown(
 
     if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
       return (
-        <strong key={key} className="font-semibold text-[#FAFAFA]">
+        <strong key={key} className="font-semibold text-[var(--text)]">
           <TextFadeInStaggeredIfStreaming
             text={part.slice(2, -2)}
             messageId={messageId}
@@ -396,14 +396,14 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
               messageId={messageId}
               blockKey={block.key}
               isStreaming={isStreaming}
-              className="rounded-lg border border-white/[0.08] bg-[#111113] overflow-hidden"
+              className="vk-terminal overflow-hidden"
             >
               {block.lang && (
-                <div className="px-3 py-1 border-b border-white/[0.06] text-[10.5px] font-mono text-[#71717A] uppercase tracking-wider">
+                <div className="px-3 py-1.5 border-b border-[var(--border)] text-[10.5px] font-mono text-[var(--muted)] uppercase tracking-wider">
                   {block.lang}
                 </div>
               )}
-              <pre className="p-3 overflow-x-auto text-[12px] font-mono text-[#E4E4E7] leading-relaxed">
+              <pre className="p-3 overflow-x-auto text-[12px] font-mono text-[var(--text)] leading-relaxed">
                 <code>{block.content}</code>
               </pre>
             </BlockFadeIn>

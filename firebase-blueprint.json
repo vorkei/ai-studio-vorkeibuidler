@@ -165,7 +165,8 @@
         },
         "html": {
           "type": "string",
-          "maxLength": 500000
+          "maxLength": 500000,
+          "description": "Len pre spätnú kompatibilitu pri čítaní a aktualizácii starších snímok; pri vytváraní nových snímok je pole zakázané (HTML sa ukladá výhradne do SnapshotBody)."
         },
         "pinned": {
           "type": "boolean"
@@ -179,7 +180,41 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "projectId", "ownerId", "v", "prompt", "kind", "time", "html", "pinned", "createdAt"]
+      "required": ["id", "projectId", "ownerId", "v", "prompt", "kind", "time", "pinned", "createdAt"]
+    },
+    "SnapshotBody": {
+      "title": "SnapshotBody",
+      "description": "Nemenné HTML telo konkrétnej snímky uložené oddelene od ľahkých metadát.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 500000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "projectId", "ownerId", "html", "createdAt"]
     },
     "HomeDraft": {
       "title": "HomeDraft",
@@ -236,7 +271,11 @@
     },
     "/users/{userId}/projects/{projectId}/snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/ProjectSnapshot" },
-      "description": "Uložené verzie aplikácie v rámci konkrétneho projektu."
+      "description": "Kompaktné metadáta uložených verzií aplikácie v rámci konkrétneho projektu."
+    },
+    "/users/{userId}/projects/{projectId}/snapshotBodies/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SnapshotBody" },
+      "description": "Oddelené nemenné HTML telo verzie pre úsporné čítanie zoznamu verzií."
     }
   }
 }

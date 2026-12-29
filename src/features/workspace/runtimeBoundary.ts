@@ -137,9 +137,9 @@ export function getRuntimeBoundaryScript(token: string): string {
     card.style.cssText = [
       'max-width:540px',
       'width:100%',
-      'background:#1B1B1E',
-      'border:1px solid rgba(239,68,68,0.32)',
-      'border-radius:12px',
+      'background:#17171a',
+      'border:1px solid rgba(255,69,58,0.34)',
+      'border-radius:18px',
       'padding:20px',
       'display:flex',
       'flex-direction:column',
@@ -164,7 +164,7 @@ export function getRuntimeBoundaryScript(token: string): string {
 
     if (payload.component) {
       var compBadge = document.createElement('code');
-      compBadge.style.cssText = 'background:#27272B;color:#D4D4D8;padding:2px 6px;border-radius:4px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;';
+      compBadge.style.cssText = 'background:#202024;color:#f5f5f7;padding:2px 8px;border-radius:999px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;';
       compBadge.textContent = '<' + payload.component + '>';
       badgeRow.appendChild(compBadge);
     }
@@ -182,7 +182,7 @@ export function getRuntimeBoundaryScript(token: string): string {
     header.appendChild(subtitle);
 
     var errBox = document.createElement('div');
-    errBox.style.cssText = 'background:#141416;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;';
+    errBox.style.cssText = 'background:#101013;border:1px solid rgba(255,255,255,0.09);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;';
 
     var errMsg = document.createElement('div');
     errMsg.style.cssText = 'font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#FCA5A5;font-weight:600;word-break:break-word;line-height:1.4;';
@@ -220,7 +220,7 @@ export function getRuntimeBoundaryScript(token: string): string {
 
     var reloadBtn = document.createElement('button');
     reloadBtn.type = 'button';
-    reloadBtn.style.cssText = 'background:#27272B;border:1px solid rgba(255,255,255,0.1);color:#FAFAFA;padding:7px 12px;border-radius:7px;font-size:12px;font-weight:500;cursor:pointer;';
+    reloadBtn.style.cssText = 'background:#202024;border:1px solid rgba(255,255,255,0.12);color:#f5f5f7;padding:7px 14px;border-radius:999px;font-size:12px;font-weight:500;cursor:pointer;';
     reloadBtn.textContent = 'Obnoviť náhľad';
     reloadBtn.addEventListener('click', function() {
       window.location.reload();
@@ -228,7 +228,7 @@ export function getRuntimeBoundaryScript(token: string): string {
 
     var repairBtn = document.createElement('button');
     repairBtn.type = 'button';
-    repairBtn.style.cssText = 'background:#16A34A;border:none;color:#052E16;padding:7px 14px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;';
+    repairBtn.style.cssText = 'background:#30d158;border:none;color:#051b0b;padding:7px 16px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;';
     repairBtn.textContent = 'Opraviť cez AI';
     repairBtn.addEventListener('click', function() {
       repairBtn.disabled = true;

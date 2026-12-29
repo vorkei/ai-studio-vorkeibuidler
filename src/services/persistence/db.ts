@@ -20,7 +20,12 @@ export interface StoredProject {
   isPublic: boolean;
   remoteRevision?: number;
   remoteSnapshotIds?: Record<string, string>;
-  conversation?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  conversation?: Array<{
+    id?: string;
+    role: 'user' | 'assistant';
+    content: string;
+    intent?: 'plan' | 'code' | 'auto';
+  }>;
 }
 
 export interface StoredSnapshot {
