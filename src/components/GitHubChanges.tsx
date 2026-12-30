@@ -28,16 +28,16 @@ export function GitHubChanges({ plan, onToggle }: { plan: ExportPlan; onToggle: 
     sectionRef.current?.scrollIntoView({ block: 'start' });
   }, []);
   const groups = [
-    { title: 'Pridané', color: 'var(--accent)', files: preview.added.map(path => ({ path, note: '' })) },
+    { title: 'Pridané', color: 'text-accent', files: preview.added.map(path => ({ path, note: '' })) },
     {
       title: 'Upravené',
-      color: 'var(--amber)',
+      color: 'text-amber',
       files: preview.changed.map(({ path, foreign }) => ({
         path,
         note: foreign ? 'Prepíše obsah, ktorý nevytvoril VORKEI' : '',
       })),
     },
-    { title: 'Zmazané', color: 'var(--danger)', files: preview.deleted.map(path => ({ path, note: '' })) },
+    { title: 'Zmazané', color: 'text-danger', files: preview.deleted.map(path => ({ path, note: '' })) },
   ].filter(group => group.files.length > 0);
 
   return (
@@ -45,33 +45,33 @@ export function GitHubChanges({ plan, onToggle }: { plan: ExportPlan; onToggle: 
       ref={sectionRef}
       tabIndex={-1}
       aria-label="Prehľad zmien v repozitári"
-      className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3 scroll-mt-3 focus:outline-none text-[12.5px] text-[var(--text)]"
+      className="rounded-md border border-line bg-surface p-4 space-y-3 scroll-mt-3 focus:outline-none text-ui text-ink"
     >
       {groups.length === 0 ? (
         <p>V repozitári je už presne táto verzia.</p>
       ) : (
-        <p className="text-[var(--muted)]">
+        <p className="text-muted">
           Zatiaľ sa nič nezmenilo. Odznač súbory, ktoré majú v repozitári ostať, ako sú.
         </p>
       )}
       {groups.map(group => (
         <fieldset key={group.title}>
-          <legend className="font-semibold" style={{ color: group.color }}>
+          <legend className={`font-semibold ${group.color}`}>
             {group.title} ({group.files.length})
           </legend>
-          <ul className="max-h-[220px] overflow-y-auto vk-scroll-clean">
+          <ul className="max-h-56 overflow-y-auto vk-scroll-clean">
             {group.files.map(({ path, note }) => (
               <li key={path}>
-                <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+                <label className="flex items-center gap-3 min-h-11 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={!skipped.has(path)}
                     onChange={() => onToggle(path)}
-                    className="w-5 h-5 shrink-0 accent-[var(--accent)]"
+                    className="w-5 h-5 shrink-0 accent-accent"
                   />
                   <span className="min-w-0">
-                    <span className="block font-mono text-[12px] break-all">{path}</span>
-                    {note && <span className="block text-[11.5px] text-[var(--amber)]">{note}</span>}
+                    <span className="block font-mono text-caption break-all">{path}</span>
+                    {note && <span className="block text-caption text-amber">{note}</span>}
                   </span>
                 </label>
               </li>
@@ -80,16 +80,16 @@ export function GitHubChanges({ plan, onToggle }: { plan: ExportPlan; onToggle: 
         </fieldset>
       ))}
       {preview.unchanged > 0 && (
-        <p className="text-[var(--muted)]">
+        <p className="text-muted">
           Bez zmeny: {count(preview.unchanged, 'súbor', 'súbory', 'súborov')}.
         </p>
       )}
       {preview.kept.length > 0 && (
-        <p className="text-[var(--muted)] break-words">
+        <p className="text-muted break-words">
           V tejto verzii už nie sú, ale niekto ich v repozitári upravil, preto ostanú: {preview.kept.join(', ')}.
         </p>
       )}
-      {preview.newBranch && preview.head && <p className="text-[var(--muted)]">Vytvorí sa nová vetva.</p>}
+      {preview.newBranch && preview.head && <p className="text-muted">Vytvorí sa nová vetva.</p>}
     </section>
   );
 }

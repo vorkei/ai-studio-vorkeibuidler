@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { Button, Card } from './ui';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -60,49 +61,28 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div
         role="alert"
-        className={`w-full h-full flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text)] ${
-          compact ? 'p-4' : 'p-8 min-h-[260px]'
-        }`}
+        className={`w-full h-full flex items-center justify-center bg-canvas text-ink ${compact ? 'p-4' : 'p-8'}`}
       >
-        <div
-          className={`w-full rounded-[20px] vk-card border-[var(--danger)]/30 space-y-4 ${
-            compact ? 'max-w-[380px] p-4' : 'max-w-[460px] p-6'
-          }`}
-        >
+        <Card className="w-full max-w-md p-5 space-y-4">
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 flex items-center justify-center shrink-0 text-[var(--danger)]">
-              <AlertTriangle className="w-4 h-4" aria-hidden="true" />
-            </div>
+            <AlertTriangle className="w-5 h-5 shrink-0 text-danger" aria-hidden="true" />
             <div className="space-y-1 min-w-0">
-              <h2 className="text-[14px] font-semibold text-[var(--text)] leading-snug">
-                {label} narazil na nečakanú chybu
-              </h2>
-              <p className="text-[12px] text-[var(--muted)] leading-relaxed">
-                Tvoje uložené koncepty a ostatné panely zostali nedotknuté. Obnov zobrazenie panela.
-              </p>
+              <h2 className="text-body font-semibold">{label} narazil na nečakanú chybu</h2>
+              <p className="text-ui text-muted">Uložené projekty a ostatné panely sú v poriadku.</p>
             </div>
           </div>
-
-          <details className="rounded-[12px] vk-terminal px-3 py-2 text-[11px] text-[var(--muted)]">
-            <summary className="cursor-pointer select-none font-medium text-[var(--text)]">
-              Technický detail chyby
-            </summary>
-            <pre className="mt-2 font-mono text-[11px] text-[var(--danger)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto vk-scroll-clean">
+          <details className="text-ui text-muted">
+            <summary className="flex items-center font-medium">Technický detail chyby</summary>
+            <pre className="mt-2 max-h-36 overflow-y-auto rounded-sm bg-code p-3 font-mono text-caption whitespace-pre-wrap break-words">
               {error.message || 'Neznáma chyba renderovania.'}
             </pre>
           </details>
-
           <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={this.handleReset}
-              className="min-h-[38px] px-4 rounded-[999px] bg-[var(--accent)] hover:brightness-110 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <Button variant="primary" icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={this.handleReset}>
               Obnoviť panel
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
       </div>
     );
   }

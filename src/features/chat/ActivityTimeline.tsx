@@ -62,26 +62,26 @@ function StepIcon({ step }: { step: ActivityStep }) {
   if (step.kind === 'thought') {
     return (
       <Brain
-        className={`w-3.5 h-3.5 shrink-0 ${step.status === 'running' ? 'text-[var(--text)]' : 'text-[var(--muted)]'}`}
+        className={`w-4 h-4 shrink-0 ${step.status === 'running' ? 'text-ink' : 'text-muted'}`}
         aria-hidden="true"
       />
     );
   }
   if (step.kind === 'context') {
-    return <FileText className="w-3.5 h-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />;
+    return <FileText className="w-4 h-4 shrink-0 text-muted" aria-hidden="true" />;
   }
   if (step.kind === 'artifact') {
-    return <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />;
+    return <CheckCircle2 className="w-4 h-4 shrink-0 text-accent" aria-hidden="true" />;
   }
   if (step.kind === 'status') {
     if (step.status === 'error') {
-      return <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--danger)]" aria-hidden="true" />;
+      return <AlertCircle className="w-4 h-4 shrink-0 text-danger" aria-hidden="true" />;
     }
-    return <Square className="w-3 h-3 shrink-0 text-[var(--amber)]" aria-hidden="true" />;
+    return <Square className="w-3 h-3 shrink-0 text-amber" aria-hidden="true" />;
   }
   return (
     <Terminal
-      className={`w-3.5 h-3.5 shrink-0 ${step.status === 'running' ? 'text-[var(--text)]' : 'text-[var(--muted)]'}`}
+      className={`w-4 h-4 shrink-0 ${step.status === 'running' ? 'text-ink' : 'text-muted'}`}
       aria-hidden="true"
     />
   );
@@ -134,43 +134,40 @@ export function ActivityTimeline({ steps, isStreaming }: ActivityTimelineProps) 
   };
 
   return (
-    <div className="mb-2.5" data-activity-timeline={isStreaming ? 'running' : 'done'}>
+    <div className="mb-3" data-activity-timeline={isStreaming ? 'running' : 'done'}>
       <button
         type="button"
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded(prev => !prev)}
-        className="w-full min-h-[40px] max-md:min-h-[44px] -mx-1 px-1.5 py-1.5 rounded-[10px] flex items-center gap-2 text-left text-[12.5px] font-medium transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+        className="w-full min-h-10 px-1 py-2 rounded-sm flex items-center gap-2 text-left text-ui font-medium hover:bg-hover"
       >
         {isStreaming ? (
-          <span className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] vk-sparkle-dot-1" />
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] vk-sparkle-dot-2" />
-          </span>
+          <span className="w-2 h-2 mx-1 shrink-0 rounded-pill bg-accent animate-breathe" aria-hidden="true" />
         ) : hasError ? (
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--danger)]" aria-hidden="true" />
+          <AlertCircle className="w-4 h-4 shrink-0 text-danger" aria-hidden="true" />
         ) : hasThoughts ? (
-          <Brain className="w-3.5 h-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <Brain className="w-4 h-4 shrink-0 text-muted" aria-hidden="true" />
         ) : (
-          <Terminal className="w-3.5 h-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <Terminal className="w-4 h-4 shrink-0 text-muted" aria-hidden="true" />
         )}
 
         <span
           className={`min-w-0 truncate tabular-nums ${
             isStreaming
-              ? 'vk-shimmer-text'
+              ? 'text-ink'
               : hasError
-                ? 'text-[var(--danger)]'
-                : 'text-[var(--muted)]'
+                ? 'text-danger'
+                : 'text-muted'
           }`}
         >
           {summaryLabel}
         </span>
 
         {expanded ? (
-          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--dim)]" aria-hidden="true" />
+          <ChevronDown className="w-4 h-4 shrink-0 text-dim" aria-hidden="true" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--dim)]" aria-hidden="true" />
+          <ChevronRight className="w-4 h-4 shrink-0 text-dim" aria-hidden="true" />
         )}
       </button>
 
@@ -179,7 +176,7 @@ export function ActivityTimeline({ steps, isStreaming }: ActivityTimelineProps) 
           id={panelId}
           role="region"
           aria-label="Kroky uvažovania a generovania"
-          className="vk-fade-slide-in mt-1 space-y-0.5 pl-1"
+          className="animate-rise mt-1 space-y-1"
         >
           {steps.map(step => {
             const detailText = step.detail?.trim() ?? '';
@@ -195,48 +192,45 @@ export function ActivityTimeline({ steps, isStreaming }: ActivityTimelineProps) 
                     type="button"
                     aria-expanded={isStepOpen}
                     onClick={() => toggleStep(step.id)}
-                    className="w-full min-h-[36px] max-md:min-h-[40px] px-1.5 py-1 rounded-[8px] flex items-center gap-2 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+                    className="w-full min-h-9 px-1 py-1 rounded-sm flex items-center gap-2 text-left hover:bg-hover"
                   >
                     <StepIcon step={step} />
                     <span
-                      className={`text-[12.5px] shrink-0 whitespace-nowrap ${
-                        isRunning ? 'vk-shimmer-text font-medium' : 'text-[var(--text)]/90 font-medium'
+                      className={`text-ui shrink-0 whitespace-nowrap ${
+                        isRunning ? 'animate-breathe font-medium' : 'font-medium'
                       }`}
                     >
                       {step.title}
                     </span>
                     {!isStepOpen && previewLine && (
-                      <span className="min-w-0 flex-1 truncate rounded-[7px] bg-white/[0.045] px-2 py-0.5 text-[11.5px] text-[var(--muted)]">
+                      <span className="min-w-0 flex-1 truncate text-caption text-muted">
                         {previewLine}
                       </span>
                     )}
-                    <span className="ml-auto shrink-0 text-[var(--dim)]" aria-hidden="true">
+                    <span className="ml-auto shrink-0 text-dim" aria-hidden="true">
                       {isStepOpen ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
+                        <ChevronDown className="w-4 h-4" />
                       ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <ChevronRight className="w-4 h-4" />
                       )}
                     </span>
                   </button>
                 ) : (
-                  <div className="min-h-[32px] px-1.5 py-1 flex items-center gap-2 text-[12.5px]">
+                  <div className="min-h-8 px-1 py-1 flex items-center gap-2 text-ui">
                     {isRunning ? (
-                      <span className="inline-flex items-center gap-0.5 shrink-0 w-3.5 justify-center" aria-hidden="true">
-                        <span className="w-1 h-1 rounded-full bg-[var(--muted)] vk-sparkle-dot-1" />
-                        <span className="w-1 h-1 rounded-full bg-[var(--muted)] vk-sparkle-dot-2" />
-                      </span>
+                      <span className="w-2 h-2 mx-1 shrink-0 rounded-pill bg-accent animate-breathe" aria-hidden="true" />
                     ) : (
                       <StepIcon step={step} />
                     )}
                     <span
                       className={`shrink-0 whitespace-nowrap ${
-                        isRunning ? 'vk-shimmer-text font-medium' : 'text-[var(--text)]/85'
+                        isRunning ? 'animate-breathe font-medium' : ''
                       }`}
                     >
                       {step.title}
                     </span>
                     {previewLine && (
-                      <span className="min-w-0 truncate text-[12px] text-[var(--muted)]">
+                      <span className="min-w-0 truncate text-caption text-muted">
                         {previewLine}
                       </span>
                     )}
@@ -244,7 +238,7 @@ export function ActivityTimeline({ steps, isStreaming }: ActivityTimelineProps) 
                 )}
 
                 {isExpandable && isStepOpen && (
-                  <div className="vk-fade-slide-in ml-7 mr-1 mt-1 mb-2 rounded-[10px] border border-[var(--border)] bg-[var(--bg-terminal)] px-3 py-2 text-[12.5px] leading-[1.52] text-[var(--muted)] whitespace-pre-wrap break-words">
+                  <div className="animate-rise ml-7 mt-1 mb-2 rounded-sm bg-code px-3 py-2 text-ui text-muted whitespace-pre-wrap break-words">
                     {detailText}
                   </div>
                 )}

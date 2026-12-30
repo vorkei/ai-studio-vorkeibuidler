@@ -1,19 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowUpRight,
-  BarChart3,
-  Code2,
-  Columns3,
-  Copy,
-  Download,
-  FileText,
-  Globe,
-  Save,
-  Search,
-} from 'lucide-react';
+import { ArrowUpRight, Copy, Download, Search } from 'lucide-react';
+import { AppThumbnail } from '../../components/AppThumbnail';
+import { Button, Card, Input, Notice } from '../../components/ui';
 import { KIND_INFO, type AppKind } from '../../lib/templates';
+import { useOnline } from '../../services/useOnline';
 import { useStore } from '../../stores/useAppStore';
 import { TEMPLATE_PREVIEWS } from './templatePreviews';
 import { QuickFileSwitcher, type QuickSwitchItem } from './QuickFileSwitcher';
@@ -22,37 +12,17 @@ const ExportSheet = lazy(() =>
   import('../../components/ExportSheet').then(m => ({ default: m.ExportSheet })),
 );
 
-const ITEMS: Array<{ kind: AppKind; icon: typeof Globe; prompt: string }> = [
-  { kind: 'saas', icon: Globe, prompt: 'Web pre štúdio s ponukou služieb a kontaktným formulárom' },
-  { kind: 'kanban', icon: Columns3, prompt: 'Kanban nástenka s 3 stĺpcami na správu úloh' },
-  { kind: 'dashboard', icon: BarChart3, prompt: 'CRM prehľad s obchodnými metrikami a klientmi' },
-  { kind: 'settings', icon: FileText, prompt: 'Jednoduchý blog so zoznamom článkov a kategóriami' },
+const ITEMS: Array<{ kind: AppKind; prompt: string }> = [
+  { kind: 'saas', prompt: 'Web pre štúdio s ponukou služieb a kontaktným formulárom' },
+  { kind: 'kanban', prompt: 'Kanban nástenka s 3 stĺpcami na správu úloh' },
+  { kind: 'dashboard', prompt: 'CRM prehľad s obchodnými metrikami a klientmi' },
+  { kind: 'settings', prompt: 'Jednoduchý blog so zoznamom článkov a kategóriami' },
 ];
-
-/** A sample page drawn at desktop width and scaled to the card. */
-function TemplatePreview({ kind, name }: { kind: AppKind; name: string }) {
-  return (
-    <div className="relative aspect-[16/9] overflow-hidden border-b border-[var(--border)] bg-white [container-type:inline-size]">
-      <iframe
-        title={`Ukážka: ${name}`}
-        sandbox=""
-        loading="lazy"
-        tabIndex={-1}
-        aria-hidden="true"
-        srcDoc={TEMPLATE_PREVIEWS[kind]}
-        className="absolute left-0 top-0 h-[720px] w-[1280px] origin-top-left border-0 pointer-events-none [transform:scale(calc(100cqw/1280px))]"
-      />
-      <span className="absolute right-3 bottom-3 rounded-[999px] bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white">
-        Ukážka
-      </span>
-    </div>
-  );
-}
 
 export function EditorDashboard() {
   const generateInNewProject = useStore(s => s.generateInNewProject);
   const setSaveOpenEditor = useStore(s => s.setSaveOpenEditor);
-  const goHome = useStore(s => s.goHome);
+  const online = useOnline();
   const setMode = useStore(s => s.setMode);
   const saveEditedCode = useStore(s => s.saveEditedCode);
   const duplicateProject = useStore(s => s.duplicateProject);
@@ -152,195 +122,146 @@ export function EditorDashboard() {
   }, [canExport]);
 
   return (
-    <main className="flex-1 min-h-0 overflow-y-auto vk-scroll-clean px-4 sm:px-6 py-6 sm:py-8 pb-[max(2rem,env(safe-area-inset-bottom))] bg-[var(--bg-canvas)]">
-      <div className="max-w-[920px] mx-auto space-y-6">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="space-y-1">
-            <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-tight text-[var(--text)]">
-              Šablóny projektov
-            </h1>
-            <p className="text-[14px] text-[var(--muted)]">
-              AI podľa šablóny vytvorí vlastnú aplikáciu, ukážka je len príklad výsledku. Nižšie môžeš upraviť kód otvoreného projektu.
+    <main className="flex-1 min-h-0 overflow-y-auto vk-scroll-clean bg-canvas px-4 sm:px-6 py-6 sm:py-10 pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <div className="max-w-5xl mx-auto space-y-8">
+        <div className="flex items-end justify-between gap-4 flex-wrap">
+          <div className="space-y-2 max-w-xl">
+            <h1 className="text-heading font-semibold tracking-tight">Šablóny projektov</h1>
+            <p className="text-body text-muted">
+              AI podľa šablóny vytvorí vlastnú aplikáciu, ukážka je len príklad výsledku.
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
-              type="button"
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              icon={<Search className="w-4 h-4" aria-hidden="true" />}
+              title="Hľadať (Ctrl+P)"
+              onClick={() => setSwitcherOpen(true)}
+            >
+              Hľadať
+            </Button>
+            <Button
+              icon={<Download className="w-4 h-4" aria-hidden="true" />}
               disabled={!canExport}
               onClick={() => setExportOpen(true)}
-              className="min-h-[38px] px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] disabled:opacity-45 text-[13px] font-medium text-[var(--text)] inline-flex items-center gap-2 whitespace-nowrap transition-colors"
             >
-              <Download className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
               Export
-            </button>
-            <button
-              type="button"
-              onClick={() => setSwitcherOpen(true)}
-              className="min-h-[38px] px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[13px] font-medium text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center gap-2 whitespace-nowrap transition-colors"
-            >
-              <Search className="w-4 h-4" aria-hidden="true" />
-              Hľadať
-              <span className="hidden sm:inline font-mono text-[11px] text-[var(--dim)]">Ctrl+P</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => guardUnsaved('odísť domov', goHome)}
-              className="min-h-[38px] px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[13px] font-medium text-[var(--text)] inline-flex items-center gap-2 whitespace-nowrap transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              Domov
-            </button>
+            </Button>
           </div>
         </div>
 
         {pendingAction && (
-          <div className="rounded-[14px] border border-[var(--amber)]/35 bg-[var(--amber-soft)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--text)]">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-[var(--amber)] shrink-0" aria-hidden="true" />
-              <span>Máš neuložené úpravy v kóde. Uložiť ich pred akciou „{pendingAction.label}“?</span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPendingAction(null)}
-                className="min-h-[34px] px-3 rounded-[10px] border border-[var(--border-strong)] text-[12px] text-[var(--text)]"
-              >
-                Zrušiť
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const run = pendingAction.run;
-                  // Otherwise the action would still save the discarded text.
-                  setSaveOpenEditor(null);
-                  setCodeDraft(null);
-                  setEditNote('');
-                  setPendingAction(null);
-                  run();
-                }}
-                className="min-h-[34px] px-3 rounded-[10px] bg-[var(--danger)] text-[12px] font-medium text-white"
-              >
-                Zahodiť
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const run = pendingAction.run;
-                  if (commitEdits()) run();
-                }}
-                className="min-h-[34px] px-3 rounded-[10px] bg-[var(--accent)] text-[12px] font-semibold text-[var(--accent-ink)]"
-              >
-                Uložiť verziu
-              </button>
-            </div>
-          </div>
+          <Notice
+            tone="warn"
+            role="alert"
+            actions={
+              <>
+                <Button onClick={() => setPendingAction(null)}>Zrušiť</Button>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    const run = pendingAction.run;
+                    // Otherwise the action would still save the discarded text.
+                    setSaveOpenEditor(null);
+                    setCodeDraft(null);
+                    setEditNote('');
+                    setPendingAction(null);
+                    run();
+                  }}
+                >
+                  Zahodiť
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const run = pendingAction.run;
+                    if (commitEdits()) run();
+                  }}
+                >
+                  Uložiť verziu
+                </Button>
+              </>
+            }
+          >
+            Máš neuložené úpravy v kóde. Uložiť ich pred akciou „{pendingAction.label}“?
+          </Notice>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <ul className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {ITEMS.map(item => {
-            const Icon = item.icon;
             const info = KIND_INFO[item.kind];
             return (
-              <div
-                key={item.kind}
-                className="vk-card overflow-hidden flex flex-col hover:border-[var(--border-strong)] transition-colors"
-              >
-                <TemplatePreview kind={item.kind} name={info.name} />
-                <div className="p-5 flex-1 flex flex-col justify-between gap-5">
-                <div className="space-y-2.5">
-                  <div className="flex items-center gap-2.5 text-[15px] font-semibold text-[var(--text)]">
-                    <span className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                    </span>
-                    <span>{info.name}</span>
+              <li key={item.kind}>
+                <Card className="h-full overflow-hidden flex flex-col">
+                  <AppThumbnail html={TEMPLATE_PREVIEWS[item.kind]} title={`Ukážka: ${info.name}`} />
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col gap-4 justify-between">
+                    <div className="space-y-1">
+                      <h2 className="text-body font-semibold">{info.name}</h2>
+                      <p className="text-ui text-muted">{info.summary}</p>
+                    </div>
+                    <Button
+                      className="self-start"
+                      aria-describedby={`template-${item.kind}`}
+                      disabled={!online}
+                      onClick={() =>
+                        guardUnsaved(`použiť šablónu ${info.name}`, () => void generateInNewProject(item.prompt, item.kind))
+                      }
+                    >
+                      Použiť šablónu
+                      <span id={`template-${item.kind}`} className="sr-only">
+                        {info.name}
+                      </span>
+                    </Button>
                   </div>
-                  <p className="text-[13px] text-[var(--muted)] leading-relaxed">{info.summary}</p>
-                </div>
-                <div className="flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      guardUnsaved(`použiť šablónu ${info.name}`, () => void generateInNewProject(item.prompt, item.kind))
-                    }
-                    className="min-h-[36px] px-4 rounded-[999px] bg-[var(--accent)] hover:opacity-92 text-[var(--accent-ink)] text-[12.5px] font-semibold whitespace-nowrap transition-opacity"
-                  >
-                    Použiť šablónu
-                  </button>
-                </div>
-                </div>
-              </div>
+                </Card>
+              </li>
             );
           })}
-        </div>
+        </ul>
 
         {baseHtml && (
-          <section className="vk-card overflow-hidden">
-            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-elevated)]/60 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <Code2 className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                <h2 className="text-[14px] font-semibold text-[var(--text)] truncate">
-                  Rýchly editor · {projectTitle}
-                </h2>
-                {activeSnap && (
-                  <span className="font-mono text-[11px] text-[var(--muted)] whitespace-nowrap">
-                    v{activeSnap.v}
-                  </span>
-                )}
-                {hasUnsaved && (
-                  <span className="text-[11px] font-medium text-[var(--amber)] bg-[var(--amber-soft)] border border-[var(--amber)]/30 rounded-[999px] px-2.5 py-0.5 whitespace-nowrap">
-                    Neuložené
-                  </span>
-                )}
+          <Card className="overflow-hidden">
+            <div className="p-4 sm:p-5 space-y-3 border-b border-line">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <h2 className="text-body font-semibold truncate">Kód projektu {projectTitle}</h2>
+                {activeSnap && <span className="text-ui text-muted">verzia {activeSnap.v}</span>}
+                {hasUnsaved && <span className="text-ui font-medium text-amber">Neuložené</span>}
+                <div className="ml-auto flex flex-wrap gap-2">
+                  <Button
+                    variant="ghost"
+                    icon={<Copy className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => void duplicateProject()}
+                  >
+                    Duplikovať
+                  </Button>
+                  <Button onClick={() => guardUnsaved('otvoriť pracovisko', () => setMode('work'))}>
+                    Otvoriť v pracovisku
+                    <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => guardUnsaved('otvoriť pracovisko', () => setMode('work'))}
-                  className="min-h-[34px] px-3 rounded-[999px] border border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  Otvoriť v pracovisku
-                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-                <input
-                  type="text"
-                  value={editNote}
-                  onChange={e => setEditNote(e.target.value)}
-                  placeholder="Poznámka k verzii…"
-                  aria-label="Poznámka k novej verzii"
-                  className="h-8 w-[170px] px-3 rounded-[999px] bg-[var(--bg-terminal)] border border-[var(--border)] text-[12px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]/60"
-                />
-                {hasUnsaved && (
-                  <button
-                    type="button"
+              {hasUnsaved && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={editNote}
+                    onChange={e => setEditNote(e.target.value)}
+                    placeholder="Poznámka k verzii…"
+                    aria-label="Poznámka k novej verzii"
+                    className="flex-1 basis-48"
+                  />
+                  <Button
+                    variant="ghost"
                     onClick={() => {
                       setCodeDraft(null);
                       setEditNote('');
                     }}
-                    className="min-h-[34px] px-2.5 rounded-[10px] border border-[var(--border)] hover:bg-white/[0.06] text-[12px] text-[var(--muted)]"
                   >
                     Zahodiť
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void duplicateProject()}
-                  className="min-h-[34px] px-2.5 rounded-[10px] border border-[var(--border)] hover:bg-white/[0.06] text-[12px] text-[var(--text)] inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  Duplikovať
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasUnsaved}
-                  onClick={commitEdits}
-                  title="Uložiť úpravy ako novú verziu (Ctrl+S)"
-                  className="min-h-[34px] px-3.5 rounded-[999px] bg-[var(--accent)] hover:opacity-92 disabled:opacity-40 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  Uložiť verziu
-                </button>
-              </div>
+                  </Button>
+                  <Button variant="primary" onClick={commitEdits} title="Uložiť úpravy ako novú verziu (Ctrl+S)">
+                    Uložiť verziu
+                  </Button>
+                </div>
+              )}
             </div>
 
             <textarea
@@ -351,9 +272,9 @@ export function EditorDashboard() {
               }}
               spellCheck={false}
               aria-label="HTML kód aktívneho projektu"
-              className="w-full h-[280px] p-4 bg-[var(--bg-terminal)] text-[var(--text)] font-mono text-[12px] leading-[1.6] resize-y focus:outline-none"
+              className="block w-full h-72 p-4 bg-code text-ink font-mono text-caption resize-y focus-visible:-outline-offset-2"
             />
-          </section>
+          </Card>
         )}
       </div>
 

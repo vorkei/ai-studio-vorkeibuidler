@@ -1,30 +1,26 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  AlertTriangle,
-  Bookmark,
-  Check,
-  CheckCircle2,
   Code2,
   Copy,
   Download,
   Eye,
   FileDiff,
   History,
+  LayoutTemplate,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   MousePointerClick,
-  Pencil,
-  RotateCcw,
   Save,
   ScanEye,
   Search,
-  Trash2,
-  Wrench,
-  X,
+  Smartphone,
+  Tablet,
 } from 'lucide-react';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
+import { Button, Dialog, EmptyState, IconButton, Input, Menu, Notice, Segmented, Skeleton, type MenuAction } from '../../components/ui';
 import type { VfsFile } from '../../lib/vfs/filesFor';
-import { rememberedPane, rememberPane, useBackToClose } from '../../lib/navigation';
+import { rememberedPane, rememberPane } from '../../lib/navigation';
 import { persistenceScope } from '../../services/persistence/db';
 import { DecisionsPanel } from '../chat/DecisionsPanel';
 import { decisionsOf } from '../chat/projectContext';
@@ -58,6 +54,8 @@ import {
   parseRuntimeCrashMessage,
   type RuntimeCrashPayload,
 } from './runtimeBoundary';
+import { HistoryPanel } from './HistoryPanel';
+import { DEVICES, DeviceStage, HISTORY_RAIL_FROM, SplitHandle, useChatWidth, useHistoryShown, type DeviceId } from './layout';
 import { SnapshotDiffView } from './SnapshotDiffView';
 
 const ExportSheet = lazy(() =>
@@ -77,6 +75,8 @@ function createBridgeToken(): string {
 
 const MOBILE_PANES = ['chat', 'preview', 'code', 'history'] as const;
 type MobilePane = (typeof MOBILE_PANES)[number];
+
+const DEVICE_ICONS: Record<DeviceId, typeof Eye> = { phone: Smartphone, tablet: Tablet, full: Monitor };
 
 export function Workspace() {
   const projectId = useStore(s => s.projectId);
@@ -105,14 +105,7 @@ export function Workspace() {
   const viewSnapshot = useStore(s => s.viewSnapshot);
   const loadSnapshotBodyIfMissing = useStore(s => s.loadSnapshotBodyIfMissing);
   const restoreSnapshot = useStore(s => s.restoreSnapshot);
-  const pinSnapshot = useStore(s => s.pinSnapshot);
-  const renameSnapshotPrompt = useStore(s => s.renameSnapshotPrompt);
-  const deleteSnapshot = useStore(s => s.deleteSnapshot);
   const vfs = useStore(s => s.vfs);
-  const hasMoreSnapshots = useStore(s => s.hasMoreSnapshots);
-  const loadingOlderSnapshots = useStore(s => s.loadingOlderSnapshots);
-  const loadOlderSnapshots = useStore(s => s.loadOlderSnapshots);
-  const loadingSnapshotBodyId = useStore(s => s.loadingSnapshotBodyId);
   const hasMoreMessages = useStore(s => s.hasMoreMessages);
   const loadingOlderMessages = useStore(s => s.loadingOlderMessages);
   const loadOlderMessages = useStore(s => s.loadOlderMessages);
@@ -134,7 +127,9 @@ export function Workspace() {
 
   const [mobilePane, setMobilePane] = useState<MobilePane>(() => MOBILE_PANES.find(pane => pane === rememberedPane()) ?? 'chat');
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
-  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [historyShown, setHistoryShown] = useHistoryShown();
+  const [chatWidth, setChatWidth] = useChatWidth();
+  const [device, setDevice] = useState<DeviceId>('full');
   const [showDiff, setShowDiff] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -155,17 +150,11 @@ export function Workspace() {
   const [editNote, setEditNote] = useState('');
   const [pendingAction, setPendingAction] = useState<{ label: string; run: () => void } | null>(null);
 
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'pinned'>('all');
-  const [renamingSnapId, setRenamingSnapId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-  const [confirmDeleteSnapId, setConfirmDeleteSnapId] = useState<string | null>(null);
-
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prefillSeqRef = useRef(0);
   const checkAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => rememberPane(mobilePane), [mobilePane]);
-  useBackToClose(historyDrawerOpen, () => setHistoryDrawerOpen(false));
 
   const queuePrefill = useCallback((text: string) => {
     prefillSeqRef.current += 1;
@@ -177,22 +166,12 @@ export function Workspace() {
   }, []);
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.('[data-ws-menu]')) return;
-      setActionMenuOpen(false);
-    };
-    document.addEventListener('click', onDocClick);
-    return () => document.removeEventListener('click', onDocClick);
-  }, []);
-
-  useEffect(() => {
     checkAbortRef.current?.abort();
     checkAbortRef.current = null;
     setShowDiff(false);
     setEditMode(false);
     setSwitcherOpen(false);
     setHistoryDrawerOpen(false);
-    setActionMenuOpen(false);
     setPrefill(null);
     setRuntimeError(null);
     setCheckingLayout(false);
@@ -200,8 +179,6 @@ export function Workspace() {
     setCodeDrafts({});
     setEditNote('');
     setPendingAction(null);
-    setRenamingSnapId(null);
-    setConfirmDeleteSnapId(null);
   }, [isolationKey]);
 
   useEffect(() => {
@@ -309,10 +286,6 @@ export function Workspace() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && hasUnsavedCode) {
         e.preventDefault();
         commitCodeEdits();
-      }
-      if (e.key === 'Escape') {
-        setHistoryDrawerOpen(false);
-        setActionMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -430,7 +403,7 @@ export function Workspace() {
     const base: QuickSwitchItem[] = [
       { id: 'view-preview', label: 'Náhľad (index.html)', meta: 'Zobrazenie' },
       { id: 'view-code', label: 'Upraviť kód', meta: 'Editor' },
-      { id: 'view-diff', label: 'Porovnanie zmien (Diff)', meta: 'Verzie' },
+      { id: 'view-diff', label: 'Porovnanie zmien', meta: 'Verzie' },
       { id: 'view-history', label: 'Otvoriť históriu verzií', meta: 'Verzie' },
       { id: 'act:export', label: 'Exportovať projekt (HTML / ZIP / GitHub)', meta: 'Akcia' },
       { id: 'act:snapshot', label: 'Uložiť novú verziu', meta: 'Akcia' },
@@ -443,11 +416,16 @@ export function Workspace() {
     }));
     const snapItems: QuickSwitchItem[] = [...snapshots].reverse().map(snap => ({
       id: `snap:${snap.id}`,
-      label: `v${snap.v} — ${snap.prompt}`,
+      label: `v${snap.v}: ${snap.prompt}`,
       meta: snap.id === liveId ? 'aktívna' : snap.pinned ? 'pripnutá' : snap.time,
     }));
     return [...base, ...fileItems, ...snapItems];
   }, [snapshots, liveId, activeFiles]);
+
+  const openHistory = useCallback(() => {
+    if (window.innerWidth >= HISTORY_RAIL_FROM) setHistoryShown(true);
+    else if (window.innerWidth >= 1024) setHistoryDrawerOpen(true);
+  }, [setHistoryShown]);
 
   const handleQuickSelect = useCallback(
     (item: QuickSwitchItem) => {
@@ -465,7 +443,7 @@ export function Workspace() {
         setShowDiff(true);
         setMobilePane('preview');
       } else if (item.id === 'view-history') {
-        setHistoryDrawerOpen(true);
+        openHistory();
         setMobilePane('history');
       } else if (item.id === 'act:export') {
         setExportOpen(true);
@@ -491,16 +469,11 @@ export function Workspace() {
         });
       }
     },
-    [setTab, viewSnapshot, manualSnapshot, duplicateProject, hasUnsavedCode, commitCodeEdits, guardUnsaved],
+    [setTab, viewSnapshot, manualSnapshot, duplicateProject, hasUnsavedCode, commitCodeEdits, guardUnsaved, openHistory],
   );
 
   const activeCenterMode: 'preview' | 'code' | 'diff' =
     showDiff || tab === 'diff' ? 'diff' : tab === 'code' ? 'code' : 'preview';
-
-  const visibleHistorySnapshots = useMemo(() => {
-    const rev = [...snapshots].reverse();
-    return historyFilter === 'pinned' ? rev.filter(item => item.pinned) : rev;
-  }, [snapshots, historyFilter]);
 
   const previewCardMeta =
     html && activeSnap
@@ -520,294 +493,237 @@ export function Workspace() {
         }
       : null;
 
-  const renderHistoryContent = (showCloseButton = false) => (
-    <div className="h-full flex flex-col bg-[var(--bg-outer)]">
-      <div className="h-12 px-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text)] whitespace-nowrap">
-          <History className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-          História verzií
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => void duplicateProject()}
-            title="Duplikovať projekt"
-            aria-label="Duplikovať projekt"
-            className="w-8 h-8 rounded-[999px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08] flex items-center justify-center"
-          >
-            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          {showCloseButton && (
-            <button
-              type="button"
-              onClick={() => setHistoryDrawerOpen(false)}
-              aria-label="Zavrieť históriu verzií"
-              className="w-8 h-8 rounded-[999px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08] flex items-center justify-center"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
+  // A phone shows one pane, so the tab says that there is a version nobody has looked at yet.
+  const seenVersion = useRef(liveId);
+  const [newVersion, setNewVersion] = useState(false);
+  useEffect(() => {
+    if (mobilePane === 'preview' || !liveId) {
+      seenVersion.current = liveId;
+      setNewVersion(false);
+    } else if (seenVersion.current !== liveId) {
+      seenVersion.current = liveId;
+      setNewVersion(true);
+    }
+  }, [liveId, mobilePane]);
+  useEffect(() => setNewVersion(false), [isolationKey]);
 
-      <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => setHistoryFilter('all')}
-          className={`flex-1 min-h-[32px] rounded-[999px] text-[11.5px] font-medium transition-colors ${
-            historyFilter === 'all'
-              ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border)]'
-              : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.04]'
-          }`}
-        >
-          Všetky ({snapshots.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setHistoryFilter('pinned')}
-          className={`flex-1 min-h-[32px] rounded-[999px] text-[11.5px] font-medium transition-colors ${
-            historyFilter === 'pinned'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
-              : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.04]'
-          }`}
-        >
-          Pripnuté ({snapshots.filter(s => s.pinned).length})
-        </button>
-      </div>
+  const openCenter = (mode: 'preview' | 'code' | 'diff') => {
+    if (mode !== 'preview') setEditMode(false);
+    setShowDiff(mode === 'diff');
+    if (mode !== 'diff') setTab(mode);
+    setMobilePane(mode === 'code' ? 'code' : 'preview');
+  };
 
-      <div className="flex-1 overflow-y-auto vk-scroll-clean p-3 space-y-2">
-        {visibleHistorySnapshots.length === 0 ? (
-          <p className="text-[12.5px] text-[var(--muted)] px-2 py-3">
-            {historyFilter === 'pinned'
-              ? 'Zatiaľ žiadne pripnuté verzie.'
-              : 'Zatiaľ žiadne uložené verzie.'}
-          </p>
-        ) : (
-          visibleHistorySnapshots.map(snap => {
-            const isLive = snap.id === liveId;
-            const isViewing = snap.id === viewing?.id;
-            const isRenaming = renamingSnapId === snap.id;
-            const isConfirmDelete = confirmDeleteSnapId === snap.id;
-            return (
-              <div
-                key={snap.id}
-                className={`rounded-[14px] border p-3 space-y-1.5 transition-colors ${
-                  isViewing || (isLive && !viewing)
-                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)]'
-                    : 'border-[var(--border)] bg-[var(--surface)]'
-                }`}
+  const history = (onClose?: () => void) => (
+    <HistoryPanel
+      onClose={onClose}
+      onShow={id =>
+        guardUnsaved('zobraziť verziu', () => {
+          viewSnapshot(id);
+          openCenter('preview');
+          setHistoryDrawerOpen(false);
+        })
+      }
+      onRestore={id =>
+        guardUnsaved('obnoviť verziu', () => {
+          restoreSnapshot(id);
+          setHistoryDrawerOpen(false);
+        })
+      }
+    />
+  );
+
+  const menuIcon = (Icon: typeof Eye) => <Icon aria-hidden="true" />;
+  const actions: MenuAction[] = [
+    ...(html && activeCenterMode === 'preview'
+      ? [
+          {
+            id: 'pick',
+            label: editMode ? 'Ukončiť výber prvku' : 'Vybrať prvok',
+            hint: 'Ukáž, čo má AI zmeniť',
+            icon: menuIcon(MousePointerClick),
+            onSelect: () => setEditMode(v => !v),
+          },
+          {
+            id: 'check',
+            label: checkingLayout ? 'Zastaviť kontrolu' : 'Skontrolovať rozloženie',
+            icon: menuIcon(ScanEye),
+            onSelect: () => (checkingLayout ? cancelLayoutCheck() : void runLayoutCheck()),
+          },
+        ]
+      : []),
+    ...(snapshots.length > 0
+      ? [
+          {
+            id: 'diff',
+            label: 'Porovnať verzie',
+            icon: menuIcon(FileDiff),
+            compactOnly: true,
+            onSelect: () => openCenter('diff'),
+          },
+        ]
+      : []),
+    { id: 'find', label: 'Rýchly prechod', hint: 'Ctrl+P', icon: menuIcon(Search), onSelect: () => setSwitcherOpen(true) },
+    {
+      id: 'save',
+      label: hasUnsavedCode ? 'Uložiť novú verziu' : 'Vytvoriť snímku',
+      icon: menuIcon(Save),
+      onSelect: () => (hasUnsavedCode ? void commitCodeEdits() : void manualSnapshot()),
+    },
+    { id: 'copy', label: 'Duplikovať projekt', icon: menuIcon(Copy), onSelect: () => void duplicateProject() },
+  ];
+
+  const repairInChat = (prompt: string) => {
+    queuePrefill(prompt);
+    setMobilePane('chat');
+  };
+
+  const notices = (
+    <>
+      {runtimeError && (
+        <Notice
+          tone="error"
+          role="alert"
+          onClose={() => setRuntimeError(null)}
+          closeLabel="Skryť upozornenie na chybu"
+          actions={
+            <Button onClick={() => repairInChat(formatRuntimeRepairPrompt(runtimeError))}>Opraviť v chate</Button>
+          }
+        >
+          V aplikácii nastala chyba: <span className="font-mono text-caption">{runtimeError.message}</span>
+        </Notice>
+      )}
+
+      {lostParts && lostParts.snapshotId === liveId && !viewing && (
+        <Notice
+          tone="warn"
+          role="status"
+          onClose={dismissLostParts}
+          closeLabel="Zavrieť upozornenie na chýbajúce časti"
+          actions={
+            <>
+              <Button
+                onClick={() => {
+                  setEditMode(false);
+                  setShowDiff(true);
+                }}
               >
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-mono font-semibold text-[var(--text)]">
-                    v{snap.v} {isLive ? '· aktívna' : ''}
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
-                    {snap.time}
-                  </span>
-                </div>
+                Porovnať
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => guardUnsaved('obnoviť verziu', () => restoreSnapshot(lostParts.previousId))}
+              >
+                Vrátiť predošlú
+              </Button>
+            </>
+          }
+        >
+          <span>{lostParts.sentence} Ak si to nechcel, vráť predošlú verziu.</span>
+        </Notice>
+      )}
 
-                {isRenaming ? (
-                  <form
-                    onSubmit={e => {
-                      e.preventDefault();
-                      renameSnapshotPrompt(snap.id, renameValue);
-                      setRenamingSnapId(null);
-                    }}
-                    className="flex items-center gap-1"
-                  >
-                    <input
-                      autoFocus
-                      type="text"
-                      value={renameValue}
-                      onChange={e => setRenameValue(e.target.value)}
-                      aria-label="Nový popis verzie"
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-[10px] bg-[var(--bg-terminal)] border border-[var(--accent)]/60 text-[12px] text-[var(--text)] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Uložiť popis"
-                      className="w-8 h-8 rounded-[10px] bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center"
-                    >
-                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRenamingSnapId(null)}
-                      aria-label="Zrušiť premenovanie"
-                      className="w-8 h-8 rounded-[10px] hover:bg-white/[0.08] text-[var(--muted)] flex items-center justify-center"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </form>
-                ) : (
-                  <p className="text-[12px] text-[var(--muted)] line-clamp-2">{snap.prompt}</p>
-                )}
+      {checkResult && (
+        <Notice
+          tone={checkResult.status === 'ok' ? 'ok' : checkResult.status === 'issues' ? 'warn' : 'info'}
+          role="status"
+          onClose={() => setCheckResult(null)}
+          closeLabel="Zavrieť výsledok kontroly"
+          actions={
+            checkResult.status === 'issues' && (
+              <Button onClick={() => repairInChat(repairPrompt(checkResult.issues))}>Opraviť v chate</Button>
+            )
+          }
+        >
+          {checkResult.status === 'ok' ? (
+            <span>Rozloženie prešlo kontrolou na mobile, tablete aj desktope.</span>
+          ) : checkResult.status === 'issues' ? (
+            <>
+              <span>
+                Kontrola našla {checkResult.issues.length} {checkResult.issues.length === 1 ? 'problém' : 'problémov'}.
+              </span>
+              <ul className="pl-4 list-disc text-muted">
+                {checkResult.issues.slice(0, 6).map((issue, idx) => (
+                  <li key={idx}>{describeIssue(issue)}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <span>Kontrolu sa nepodarilo dokončiť.</span>
+          )}
+        </Notice>
+      )}
 
-                {isConfirmDelete ? (
-                  <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border)]">
-                    <span className="text-[11px] text-[var(--danger)]">Odstrániť v{snap.v}?</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteSnapId(null)}
-                        className="min-h-[28px] px-2.5 rounded-[8px] border border-[var(--border-strong)] text-[11px] text-[var(--text)]"
-                      >
-                        Nie
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmDeleteSnapId(null);
-                          void deleteSnapshot(snap.id);
-                        }}
-                        className="min-h-[28px] px-2.5 rounded-[8px] bg-[var(--danger)] text-[11px] font-semibold text-white"
-                      >
-                        Odstrániť
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        guardUnsaved('zobraziť verziu', () => {
-                          viewSnapshot(snap.id);
-                          setShowDiff(false);
-                          setTab('preview');
-                          setMobilePane('preview');
-                          setHistoryDrawerOpen(false);
-                        })
-                      }
-                      disabled={loadingSnapshotBodyId === snap.id}
-                      className="text-[11.5px] font-medium text-[var(--text)] hover:text-[var(--accent)] disabled:opacity-50"
-                    >
-                      {loadingSnapshotBodyId === snap.id ? 'Načítavam…' : 'Zobraziť'}
-                    </button>
-                    {!isLive && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          guardUnsaved('obnoviť verziu', () => {
-                            restoreSnapshot(snap.id);
-                            setHistoryDrawerOpen(false);
-                          })
-                        }
-                        disabled={loadingSnapshotBodyId === snap.id}
-                        className="text-[11.5px] font-medium text-[var(--accent)] hover:underline disabled:opacity-50 inline-flex items-center gap-1"
-                      >
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        Obnoviť
-                      </button>
-                    )}
-                    <div className="ml-auto flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenamingSnapId(snap.id);
-                          setRenameValue(snap.prompt);
-                        }}
-                        aria-label="Premenovať popis verzie"
-                        className="w-7 h-7 rounded-[8px] text-[var(--dim)] hover:text-[var(--text)] hover:bg-white/[0.06] flex items-center justify-center"
-                      >
-                        <Pencil className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                      {!isLive && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteSnapId(snap.id)}
-                          aria-label="Odstrániť verziu"
-                          className="w-7 h-7 rounded-[8px] text-[var(--dim)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] flex items-center justify-center"
-                        >
-                          <Trash2 className="w-3 h-3" aria-hidden="true" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => pinSnapshot(snap.id)}
-                        aria-label={snap.pinned ? 'Odopnúť verziu' : 'Pripnúť verziu'}
-                        className={`w-7 h-7 rounded-[8px] flex items-center justify-center hover:bg-white/[0.06] ${
-                          snap.pinned ? 'text-[var(--accent)]' : 'text-[var(--dim)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        <Bookmark className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-
-        {hasMoreSnapshots && (
-          <button
-            type="button"
-            disabled={loadingOlderSnapshots}
-            onClick={() => void loadOlderSnapshots()}
-            className="w-full min-h-[38px] mt-1 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] disabled:opacity-50 text-[12px] font-medium text-[var(--text)] transition-colors"
-          >
-            {loadingOlderSnapshots ? 'Načítavam…' : 'Načítať staršie verzie'}
-          </button>
-        )}
-      </div>
-    </div>
+      {pendingAction && (
+        <Notice
+          tone="warn"
+          role="alert"
+          actions={
+            <>
+              <Button onClick={() => setPendingAction(null)}>Zrušiť</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const run = pendingAction.run;
+                  discardCodeEdits();
+                  run();
+                }}
+              >
+                Zahodiť
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const run = pendingAction.run;
+                  if (commitCodeEdits()) run();
+                }}
+              >
+                Uložiť verziu
+              </Button>
+            </>
+          }
+        >
+          Máš neuložené úpravy. Uložiť ich pred akciou „{pendingAction.label}“?
+        </Notice>
+      )}
+    </>
   );
 
   return (
     <ErrorBoundary scopeLabel="Pracovisko VORKEI" resetKeys={[isolationKey]}>
-      <main className="flex-1 min-h-0 overflow-hidden flex flex-col lg:flex-row bg-[var(--bg-canvas)]">
-        {/* Mobile segmented tab switcher (Chat / Náhľad / Kód / Verzie) */}
-        <div
-          role="tablist"
-          aria-label="Prepínač panelov pracoviska"
-          className="lg:hidden shrink-0 px-3 py-2 border-b border-[var(--border)] bg-[var(--bg-canvas)] grid grid-cols-4 gap-1"
-        >
-          {(
-            [
-              { id: 'chat', label: 'Chat', icon: MessageSquare },
-              { id: 'preview', label: 'Náhľad', icon: Eye },
-              { id: 'code', label: 'Kód', icon: Code2 },
-              { id: 'history', label: 'Verzie', icon: History },
-            ] as const
-          ).map(item => {
-            const Icon = item.icon;
-            const active = mobilePane === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setMobilePane(item.id);
-                  if (item.id === 'preview') {
-                    setShowDiff(false);
-                    setTab('preview');
-                  } else if (item.id === 'code') {
-                    setShowDiff(false);
-                    setEditMode(false);
-                    setTab('code');
-                  }
-                }}
-                className={`min-h-[38px] rounded-[999px] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border-strong)]'
-                    : 'text-[var(--muted)] border border-transparent'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[var(--accent)]' : ''}`} aria-hidden="true" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+      <main className="flex-1 min-h-0 overflow-hidden flex flex-col lg:flex-row bg-canvas">
+        <h1 className="sr-only">{projectTitle}</h1>
+        <div className="lg:hidden shrink-0 px-3 py-2 border-b border-line">
+          <Segmented
+            kind="tab"
+            label="Prepínač panelov pracoviska"
+            className="w-full"
+            options={[
+              { id: 'chat', label: 'Chat', icon: <MessageSquare className="max-sm:hidden" aria-hidden="true" /> },
+              {
+                id: 'preview',
+                label: 'Náhľad',
+                icon: <Eye className="max-sm:hidden" aria-hidden="true" />,
+                mark: newVersion && (
+                  <span className="w-2 h-2 rounded-pill bg-accent" title="Nová verzia">
+                    <span className="sr-only">nová verzia</span>
+                  </span>
+                ),
+              },
+              { id: 'code', label: 'Kód', icon: <Code2 className="max-sm:hidden" aria-hidden="true" /> },
+              { id: 'history', label: 'Verzie', icon: <History className="max-sm:hidden" aria-hidden="true" /> },
+            ]}
+            value={mobilePane}
+            onChange={(pane: MobilePane) => (pane === 'preview' || pane === 'code' ? openCenter(pane) : setMobilePane(pane))}
+          />
         </div>
 
-        {/* Left Chat Panel */}
         <section
+          aria-label="Chat"
+          style={{ '--chat': `${chatWidth}px` } as CSSProperties}
           className={`${
             mobilePane === 'chat' ? 'flex' : 'hidden'
-          } lg:flex flex-1 lg:flex-none lg:w-[372px] min-h-0 shrink-0 lg:border-r border-[var(--border)] bg-[var(--bg-canvas)] flex-col overflow-hidden`}
+          } lg:flex flex-1 lg:flex-none lg:w-(--chat) lg:max-w-3/5 min-h-0 flex-col overflow-hidden`}
         >
           <ChatProvider
             key={isolationKey}
@@ -818,16 +734,15 @@ export function Workspace() {
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
               {(liveId || decisions) && <DecisionsPanel list={decisions} onSave={saveDecisions} />}
               {hasMoreMessages && (
-                <div className="px-3 pt-2.5 shrink-0 flex justify-center">
-                  <button
-                    type="button"
-                    disabled={loadingOlderMessages}
-                    onClick={() => void loadOlderMessages()}
-                    className="h-7 px-3 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] disabled:opacity-50 text-[11px] font-medium text-[var(--text)] transition-colors"
-                  >
-                    {loadingOlderMessages ? 'Načítavam…' : 'Načítať staršie správy'}
-                  </button>
-                </div>
+                <Button
+                  variant="ghost"
+                  className="mt-2 self-center"
+                  busy={loadingOlderMessages}
+                  disabled={loadingOlderMessages}
+                  onClick={() => void loadOlderMessages()}
+                >
+                  {loadingOlderMessages ? 'Načítavam…' : 'Načítať staršie správy'}
+                </Button>
               )}
               <MessagesList
                 messages={messages}
@@ -851,398 +766,117 @@ export function Workspace() {
           </ChatProvider>
         </section>
 
-        {/* Center Preview / Code / Diff Panel */}
+        <SplitHandle width={chatWidth} onChange={setChatWidth} />
+
         <section
+          aria-label="Aplikácia"
           className={`${
             mobilePane === 'preview' || mobilePane === 'code' ? 'flex' : 'hidden'
-          } lg:flex flex-1 min-h-0 min-w-0 flex-col bg-[var(--bg-canvas)] overflow-hidden`}
+          } lg:flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden`}
         >
-          <div className="min-h-[48px] px-3 py-1.5 border-b border-[var(--border)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1 p-0.5 rounded-[999px] bg-[var(--surface)] border border-[var(--border)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDiff(false);
-                  setTab('preview');
-                  setMobilePane('preview');
-                }}
-                className={`h-7 px-3 rounded-[999px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  activeCenterMode === 'preview'
-                    ? 'bg-[var(--surface-elevated)] text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                Náhľad
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDiff(false);
-                  setEditMode(false);
-                  setTab('code');
-                  setMobilePane('code');
-                }}
-                className={`h-7 px-3 rounded-[999px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  activeCenterMode === 'code'
-                    ? 'bg-[var(--surface-elevated)] text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Kód
-                {hasUnsavedCode && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--amber)]"
-                    title="Neuložené úpravy"
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditMode(false);
-                  setShowDiff(true);
-                  setMobilePane('preview');
-                }}
-                className={`h-7 px-3 rounded-[999px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  activeCenterMode === 'diff'
-                    ? 'bg-[var(--surface-elevated)] text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <FileDiff className="w-3.5 h-3.5" aria-hidden="true" />
-                Diff
-              </button>
-            </div>
+          <div className="px-3 py-2 border-b border-line flex flex-wrap items-center gap-2 shrink-0">
+            <Segmented
+              kind="toggle"
+              label="Čo vidíš"
+              className="max-lg:hidden"
+              options={[
+                { id: 'preview', label: 'Náhľad' },
+                {
+                  id: 'code',
+                  label: 'Kód',
+                  mark: hasUnsavedCode && <span className="w-2 h-2 rounded-pill bg-amber" title="Neuložené úpravy" />,
+                },
+                { id: 'diff', label: 'Zmeny' },
+              ]}
+              value={activeCenterMode}
+              onChange={openCenter}
+            />
+            {html && activeCenterMode === 'preview' && (
+              <Segmented
+                kind="radio"
+                label="Šírka náhľadu"
+                className="max-lg:hidden"
+                options={DEVICES.map(({ id, label }) => {
+                  const Icon = DEVICE_ICONS[id];
+                  return { id, label, iconOnly: true, icon: <Icon aria-hidden="true" /> };
+                })}
+                value={device}
+                onChange={setDevice}
+              />
+            )}
+            {activeSnap && (
+              <span className="text-ui text-muted tabular-nums whitespace-nowrap">
+                <span className="lg:max-xl:hidden">Verzia </span>
+                {activeSnap.v}
+              </span>
+            )}
+            {viewing && (
+              <Button size="tight" onClick={() => guardUnsaved('prepnúť na aktívnu verziu', backToLive)}>
+                Späť na aktívnu
+              </Button>
+            )}
 
-            <div className="flex items-center gap-1.5">
-              {activeSnap && (
-                <div className="hidden sm:flex items-center gap-1.5 text-[11.5px] text-[var(--muted)] font-mono tabular-nums whitespace-nowrap pr-1">
-                  <span>v{activeSnap.v}</span>
-                  {viewing && (
-                    <button
-                      type="button"
-                      onClick={() => guardUnsaved('prepnúť na aktívnu verziu', backToLive)}
-                      className="text-[var(--accent)] hover:underline font-sans font-medium"
-                    >
-                      Aktívna
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Version history drawer button visible on tablet/laptop (< xl) */}
-              <button
-                type="button"
-                onClick={() => setHistoryDrawerOpen(true)}
-                aria-label="História verzií"
-                title="História verzií"
-                className="hidden lg:inline-flex xl:hidden h-8 px-2.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[12px] font-medium text-[var(--text)] items-center gap-1.5 whitespace-nowrap"
+            <div className="ml-auto flex items-center gap-1">
+              <IconButton
+                label={historyShown ? 'Skryť históriu verzií' : 'Ukázať históriu verzií'}
+                className="max-xl:hidden"
+                aria-pressed={historyShown}
+                variant={historyShown ? 'secondary' : 'ghost'}
+                onClick={() => setHistoryShown(!historyShown)}
               >
-                <History className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                <span>Verzie</span>
-              </button>
-
-              <button
-                type="button"
+                <History aria-hidden="true" />
+              </IconButton>
+              <IconButton label="História verzií" className="max-lg:hidden xl:hidden" onClick={() => setHistoryDrawerOpen(true)}>
+                <History aria-hidden="true" />
+              </IconButton>
+              <Button
+                size="tight"
+                variant="ghost"
+                icon={<Download className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => setExportOpen(true)}
                 disabled={!html && !activeSnap}
                 title="Exportovať HTML, ZIP alebo nahrať na GitHub"
-                className="h-8 px-3 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] disabled:opacity-40 text-[12px] font-medium text-[var(--text)] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                <span className="hidden sm:inline">Export</span>
-              </button>
-
-              {/* Frosted glass workspace actions popover (matching reference prototype) */}
-              <div className="relative" data-ws-menu>
-                <button
-                  type="button"
-                  onClick={() => setActionMenuOpen(v => !v)}
-                  aria-expanded={actionMenuOpen}
-                  aria-label="Viac akcií pracoviska"
-                  className="w-8 h-8 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[var(--text)] flex items-center justify-center"
-                >
-                  <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
-                </button>
-
-                {actionMenuOpen && (
-                  <div
-                    role="menu"
-                    className="vk-glass vk-fade-slide-in absolute right-0 mt-2 w-[232px] rounded-[16px] p-1.5 shadow-[0_18px_44px_rgba(0,0,0,0.68)] z-40 flex flex-col gap-0.5"
-                  >
-                    {html && activeCenterMode === 'preview' && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setEditMode(v => !v);
-                            setActionMenuOpen(false);
-                          }}
-                          className="w-full px-3 py-2 rounded-[10px] hover:bg-white/[0.08] text-[var(--text)] text-[13px] flex items-center justify-between text-left"
-                        >
-                          <span className="inline-flex items-center gap-2">
-                            <MousePointerClick className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                            {editMode ? 'Ukončiť výber prvku' : 'Vybrať prvok'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            if (checkingLayout) cancelLayoutCheck();
-                            else void runLayoutCheck();
-                            setActionMenuOpen(false);
-                          }}
-                          className="w-full px-3 py-2 rounded-[10px] hover:bg-white/[0.08] text-[var(--text)] text-[13px] flex items-center gap-2 text-left"
-                        >
-                          <ScanEye className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
-                          <span>{checkingLayout ? 'Zastaviť kontrolu' : 'Skontrolovať rozloženie'}</span>
-                        </button>
-                        <div className="h-px bg-[var(--border)] my-1 mx-1.5" />
-                      </>
-                    )}
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionMenuOpen(false);
-                        setSwitcherOpen(true);
-                      }}
-                      className="w-full px-3 py-2 rounded-[10px] hover:bg-white/[0.08] text-[var(--text)] text-[13px] flex items-center justify-between text-left"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Search className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
-                        Rýchly prechod
-                      </span>
-                      <span className="font-mono text-[11px] text-[var(--dim)]">Ctrl+P</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionMenuOpen(false);
-                        if (hasUnsavedCode) commitCodeEdits();
-                        else manualSnapshot();
-                      }}
-                      className="w-full px-3 py-2 rounded-[10px] hover:bg-white/[0.08] text-[var(--text)] text-[13px] flex items-center gap-2 text-left"
-                    >
-                      <Save className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                      <span>{hasUnsavedCode ? 'Uložiť novú verziu' : 'Vytvoriť snímku'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionMenuOpen(false);
-                        void duplicateProject();
-                      }}
-                      className="w-full px-3 py-2 rounded-[10px] hover:bg-white/[0.08] text-[var(--text)] text-[13px] flex items-center gap-2 text-left"
-                    >
-                      <Copy className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
-                      <span>Duplikovať projekt</span>
-                    </button>
-                  </div>
+                Export
+              </Button>
+              <Menu
+                label="Akcie pracoviska"
+                items={actions}
+                trigger={props => (
+                  <IconButton label="Viac akcií pracoviska" {...props}>
+                    <MoreHorizontal aria-hidden="true" />
+                  </IconButton>
                 )}
-              </div>
+              />
             </div>
           </div>
 
-          {runtimeError && (
-            <div className="px-3.5 py-2 border-b border-[var(--danger)]/30 bg-[var(--danger-soft)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <div className="flex items-center gap-2 min-w-0 text-[var(--text)]">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--danger)]" aria-hidden="true" />
-                <span className="truncate font-mono">{runtimeError.message}</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    queuePrefill(formatRuntimeRepairPrompt(runtimeError));
-                    setMobilePane('chat');
-                  }}
-                  className="h-7 px-2.5 rounded-[10px] bg-[var(--accent)] text-[var(--accent-ink)] text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Wrench className="w-3 h-3" aria-hidden="true" />
-                  Opraviť v chate
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRuntimeError(null)}
-                  aria-label="Skryť upozornenie na chybu"
-                  className="text-[var(--muted)] hover:text-[var(--text)] p-1"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {lostParts && lostParts.snapshotId === liveId && !viewing && (
-            <div
-              role="status"
-              className="px-3.5 py-2 border-b border-[var(--amber)]/35 bg-[var(--amber-soft)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text)]"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-[var(--amber)] shrink-0" aria-hidden="true" />
-                <span>{lostParts.sentence} Ak si to nechcel, vráť predošlú verziu.</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditMode(false);
-                    setShowDiff(true);
-                  }}
-                  className="h-7 px-2.5 rounded-[8px] border border-[var(--border-strong)] font-medium"
-                >
-                  Porovnať
-                </button>
-                <button
-                  type="button"
-                  onClick={() => guardUnsaved('obnoviť verziu', () => restoreSnapshot(lostParts.previousId))}
-                  className="h-7 px-2.5 rounded-[8px] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                >
-                  Vrátiť predošlú
-                </button>
-                <button
-                  type="button"
-                  onClick={dismissLostParts}
-                  aria-label="Zavrieť upozornenie na chýbajúce časti"
-                  className="p-1 text-[var(--muted)] hover:text-[var(--text)]"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {checkResult && (
-            <div
-              className={`px-3.5 py-2.5 border-b text-[12px] flex flex-col gap-2 ${
-                checkResult.status === 'ok'
-                  ? 'border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--text)]'
-                  : checkResult.status === 'issues'
-                    ? 'border-[var(--amber)]/30 bg-[var(--amber-soft)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 font-medium">
-                  {checkResult.status === 'ok' ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                      <span>Rozloženie prešlo kontrolou na mobile, tablete aj desktope.</span>
-                    </>
-                  ) : checkResult.status === 'issues' ? (
-                    <>
-                      <AlertTriangle className="w-4 h-4 text-[var(--amber)]" aria-hidden="true" />
-                      <span>
-                        Kontrola našla {checkResult.issues.length}{' '}
-                        {checkResult.issues.length === 1 ? 'problém' : 'problémov'}.
-                      </span>
-                    </>
-                  ) : (
-                    <span>Kontrolu sa nepodarilo dokončiť.</span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {checkResult.status === 'issues' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        queuePrefill(repairPrompt(checkResult.issues));
-                        setMobilePane('chat');
-                      }}
-                      className="h-7 px-2.5 rounded-[10px] bg-[var(--accent)] text-[var(--accent-ink)] text-[11.5px] font-semibold whitespace-nowrap"
-                    >
-                      Opraviť v chate
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setCheckResult(null)}
-                    aria-label="Zavrieť výsledok kontroly"
-                    className="p-1 text-[var(--muted)] hover:text-[var(--text)]"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              {checkResult.status === 'issues' && (
-                <ul className="space-y-1 pl-5 list-disc text-[11.5px] text-[var(--text)]/90">
-                  {checkResult.issues.slice(0, 6).map((issue, idx) => (
-                    <li key={idx}>{describeIssue(issue)}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {pendingAction && (
-            <div className="px-3.5 py-2.5 border-b border-[var(--amber)]/35 bg-[var(--amber-soft)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text)]">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-[var(--amber)] shrink-0" aria-hidden="true" />
-                <span>Máš neuložené úpravy. Uložiť ich pred akciou „{pendingAction.label}“?</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setPendingAction(null)}
-                  className="h-7 px-2.5 rounded-[8px] border border-[var(--border-strong)] text-[var(--text)]"
-                >
-                  Zrušiť
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const run = pendingAction.run;
-                    discardCodeEdits();
-                    run();
-                  }}
-                  className="h-7 px-2.5 rounded-[8px] bg-[var(--danger)] text-white font-medium"
-                >
-                  Zahodiť
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const run = pendingAction.run;
-                    if (commitCodeEdits()) run();
-                  }}
-                  className="h-7 px-2.5 rounded-[8px] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                >
-                  Uložiť verziu
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="shrink-0 max-h-1/2 overflow-y-auto px-3 space-y-2 *:first:mt-2 *:last:mb-2">{notices}</div>
 
           <div className="flex-1 min-h-0 overflow-auto vk-scroll-clean">
             {!html ? (
-              <div className="h-full flex items-center justify-center p-8 text-center">
-                <div className="max-w-[340px] space-y-3">
-                  <p className="text-[14px] text-[var(--muted)]">
-                    Tento projekt ešte nemá vygenerovaný náhľad.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={goHome}
-                    className="min-h-[40px] px-4 rounded-[999px] bg-[var(--accent)] text-[var(--accent-ink)] text-[13px] font-semibold"
-                  >
-                    Zadať nápad
-                  </button>
+              generating ? (
+                <div role="status" className="h-full flex flex-col gap-4 p-6">
+                  <p className="text-ui text-muted">Prvá verzia sa práve tvorí. Hneď ako bude hotová, ukáže sa tu.</p>
+                  <Skeleton className="h-12" />
+                  <div className="flex-1 grid grid-cols-3 gap-4">
+                    <Skeleton className="col-span-2" />
+                    <Skeleton />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="h-full flex items-center justify-center">
+                  <EmptyState
+                    icon={<LayoutTemplate aria-hidden="true" />}
+                    title="Zatiaľ tu nie je čo ukázať"
+                    action={<Button onClick={goHome}>Zadať nápad</Button>}
+                  >
+                    Napíš v chate, akú aplikáciu chceš, a jej náhľad sa ukáže tu.
+                  </EmptyState>
+                </div>
+              )
             ) : activeCenterMode === 'diff' ? (
-              <ErrorBoundary scopeLabel="Diff porovnanie" resetKeys={[isolationKey, activeSnap?.id]} compact>
+              <ErrorBoundary scopeLabel="Porovnanie verzií" resetKeys={[isolationKey, activeSnap?.id]} compact>
                 <SnapshotDiffView
                   snapshots={snapshots}
                   activeSnapshot={activeSnap}
@@ -1251,73 +885,48 @@ export function Workspace() {
               </ErrorBoundary>
             ) : activeCenterMode === 'code' ? (
               <ErrorBoundary scopeLabel="Editor kódu" resetKeys={[isolationKey, activeSnap?.id]} compact>
-                <div className="h-full flex flex-col bg-[var(--bg-terminal)]">
-                  <div className="px-3.5 py-2 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                      {activeFiles.length > 1 ? (
-                        <div className="flex items-center gap-1 flex-wrap">
-                          {activeFiles.map(file => {
-                            const dirty = file.name in codeDrafts && codeDrafts[file.name] !== file.content;
-                            const selected = file.name === activeFileName;
-                            return (
-                              <button
-                                key={file.name}
-                                type="button"
-                                onClick={() => setActiveFileName(file.name)}
-                                className={`h-7 px-2.5 rounded-[10px] font-mono text-[11px] flex items-center gap-1.5 ${
-                                  selected
-                                    ? 'bg-[var(--surface-elevated)] text-[var(--text)] border border-[var(--border-strong)]'
-                                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05]'
-                                }`}
-                              >
-                                {file.name}
-                                {dirty && <span className="w-1.5 h-1.5 rounded-full bg-[var(--amber)]" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <span className="font-mono text-[12px] text-[var(--text)]">
-                          {activeFileName}
-                        </span>
-                      )}
-
-                      {hasUnsavedCode && (
-                        <span className="text-[11px] font-medium text-[var(--amber)] bg-[var(--amber-soft)] border border-[var(--amber)]/30 rounded-[999px] px-2 py-0.5 whitespace-nowrap">
-                          Neuložené
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <input
-                        type="text"
-                        value={editNote}
-                        onChange={e => setEditNote(e.target.value)}
-                        placeholder="Poznámka k verzii…"
-                        aria-label="Poznámka k novej verzii"
-                        className="h-7 w-[170px] px-3 rounded-[999px] bg-[var(--bg-terminal)] border border-[var(--border)] text-[12px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]/60"
+                <div className="h-full flex flex-col bg-code">
+                  <div className="px-3 py-2 border-b border-line flex flex-wrap items-center gap-2 shrink-0">
+                    {activeFiles.length > 1 ? (
+                      <Segmented
+                        kind="toggle"
+                        label="Súbory"
+                        className="max-w-full overflow-x-auto vk-scroll-clean"
+                        options={activeFiles.map(file => ({
+                          id: file.name,
+                          label: file.name,
+                          mark: file.name in codeDrafts && codeDrafts[file.name] !== file.content && (
+                            <span className="w-2 h-2 rounded-pill bg-amber" title="Neuložené" />
+                          ),
+                        }))}
+                        value={activeFileName}
+                        onChange={setActiveFileName}
                       />
-                      {hasUnsavedCode && (
-                        <button
-                          type="button"
-                          onClick={discardCodeEdits}
-                          className="h-7 px-2.5 rounded-[999px] border border-[var(--border)] hover:bg-white/[0.06] text-[12px] text-[var(--muted)] whitespace-nowrap"
-                        >
+                    ) : (
+                      <span className="px-1 font-mono text-ui text-muted">{activeFileName}</span>
+                    )}
+                    {hasUnsavedCode && (
+                      <div className="flex-1 flex flex-wrap items-center justify-end gap-2">
+                        <Input
+                          value={editNote}
+                          onChange={e => setEditNote(e.target.value)}
+                          placeholder="Poznámka k verzii…"
+                          aria-label="Poznámka k novej verzii"
+                          className="flex-1 basis-40 max-w-xs"
+                        />
+                        <Button size="tight" variant="ghost" onClick={discardCodeEdits}>
                           Zahodiť
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={!hasUnsavedCode}
-                        onClick={commitCodeEdits}
-                        title="Uložiť úpravy ako novú verziu (Ctrl+S)"
-                        className="h-7 px-3 rounded-[999px] bg-[var(--accent)] disabled:opacity-40 text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                        Uložiť verziu
-                      </button>
-                    </div>
+                        </Button>
+                        <Button
+                          size="tight"
+                          variant="primary"
+                          onClick={commitCodeEdits}
+                          title="Uložiť úpravy ako novú verziu (Ctrl+S)"
+                        >
+                          Uložiť verziu
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   <textarea
@@ -1336,52 +945,47 @@ export function Workspace() {
                     }}
                     spellCheck={false}
                     aria-label={`Editor súboru ${activeFileName}`}
-                    className="flex-1 w-full min-h-[280px] p-4 bg-[var(--bg-terminal)] text-[var(--text)] font-mono text-[12.5px] leading-[1.6] resize-none focus:outline-none"
+                    className="flex-1 w-full min-h-72 p-4 bg-code text-ink font-mono text-ui resize-none focus-visible:-outline-offset-2"
                   />
                 </div>
               </ErrorBoundary>
             ) : (
               <ErrorBoundary scopeLabel="Náhľad projektu" resetKeys={[isolationKey, activeSnap?.id]} compact>
-                <iframe
-                  ref={iframeRef}
-                  // A new frame for new content: changing it in place would add a step to the Back button.
-                  key={`${isolationKey}:${activeSnap?.id}:${html ? 'full' : 'empty'}`}
-                  title="Náhľad projektu"
-                  sandbox={PREVIEW_SANDBOX}
-                  srcDoc={previewDoc}
-                  className="w-full h-full min-h-[320px] border-0 bg-[var(--bg-canvas)]"
-                />
+                <DeviceStage device={device}>
+                  <iframe
+                    ref={iframeRef}
+                    // A new frame for new content: changing it in place would add a step to the Back button.
+                    key={`${isolationKey}:${activeSnap?.id}:${html ? 'full' : 'empty'}`}
+                    title="Náhľad projektu"
+                    sandbox={PREVIEW_SANDBOX}
+                    srcDoc={previewDoc}
+                    className="w-full h-full border-0 bg-canvas animate-fade"
+                  />
+                </DeviceStage>
               </ErrorBoundary>
             )}
           </div>
         </section>
 
-        {/* Mobile full-height History pane */}
         {mobilePane === 'history' && (
-          <section className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden">
-            {renderHistoryContent(false)}
+          <section aria-label="Verzie" className="lg:hidden flex-1 min-h-0">
+            {history()}
           </section>
         )}
-
-        {/* Desktop persistent right snapshot history rail (xl+) */}
-        <aside className="hidden xl:flex w-[268px] shrink-0 border-l border-[var(--border)] flex-col overflow-hidden">
-          {renderHistoryContent(false)}
-        </aside>
-
-        {/* Tablet/laptop slide-over frosted glass history drawer (lg to xl) */}
-        {historyDrawerOpen && (
-          <div className="xl:hidden fixed inset-0 z-50 flex justify-end">
-            <button
-              type="button"
-              aria-label="Zavrieť históriu verzií"
-              className="fixed inset-0 bg-black/60 backdrop-blur-[4px]"
-              onClick={() => setHistoryDrawerOpen(false)}
-            />
-            <aside className="relative z-10 w-[310px] max-w-[88vw] h-[100dvh] vk-glass border-l border-[var(--border-strong)] shadow-2xl overflow-hidden">
-              {renderHistoryContent(true)}
-            </aside>
-          </div>
+        {historyShown && (
+          <aside aria-label="Verzie" className="hidden xl:block w-72 shrink-0 border-l border-line">
+            {history(() => setHistoryShown(false))}
+          </aside>
         )}
+        <Dialog
+          open={historyDrawerOpen}
+          onClose={() => setHistoryDrawerOpen(false)}
+          title="História verzií"
+          place="right"
+          bare
+        >
+          {history(() => setHistoryDrawerOpen(false))}
+        </Dialog>
 
         <QuickFileSwitcher
           open={switcherOpen}
@@ -1389,7 +993,7 @@ export function Workspace() {
           items={quickItems}
           onSelect={handleQuickSelect}
           title="Rýchly prechod a akcie"
-          placeholder="Hľadaj súbor, verziu alebo akciu (bez diakritiky)…"
+          placeholder="Hľadaj súbor, verziu alebo akciu"
         />
         {exportOpen && (
           <Suspense fallback={null}>

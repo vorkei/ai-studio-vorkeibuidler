@@ -60,6 +60,12 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 5B.8 Od 30 000 znakov iba bloky hľadaj/nahraď, všetky alebo žiadny, jedno zopakovanie v limite; veľké vložené dáta sa neposielajú | hotovo; hranica čaká na meranie | `npm run test:ai` | `3fa5e2b` |
 | 5B.9 Malá úprava vzhľadu s krátkym premýšľaním, otázka bez kódu, opravy v limitoch | hotovo | `npm run test:ai` | `8768b3d`, `d9dd3f9` |
 | 5 Kontroly: posledná zmena dát appky sa stratila, keď sa appka v náhľade hneď obnovila | opravené, zlyhávalo 2× z 12 | `e2e/preview.spec.ts` F4.2, 30 z 30 | `d65f2fd` |
+| 6.1 Snímky 19 obrazoviek pri 360, 390, 820 a 1 440 px pred zmenou aj po nej | hotovo | `SNIMKY=/priečinok npx playwright test e2e/design.spec.ts` | `3d28e09` |
+| 6.2, 6.3 Tokeny farieb, 6 veľkostí písma, rozostupy, rádiusy a trvania; plochy 44 px, polia 16 px | hotovo | `npm run test:ui`, `e2e/design.spec.ts` | `9cc1263` |
+| 6.4 Spoločné prvky v `src/components/ui/`, jedno okno pre celú appku | hotovo | `e2e/comfort.spec.ts` | `9cc1263` |
+| 6.5 Prihlásenie, domov s náhľadmi projektov, projekty, rám appky | hotovo | `e2e/design.spec.ts`, `navigation.spec.ts`, `signout.spec.ts` | `25eb7ed` |
+| 6.5 Chat s tlačidlom Zastaviť, export | hotovo | `e2e/autorepair.spec.ts`, `github.spec.ts`, `export.spec.ts` | `5614a79` |
+| 6.5 Pracovisko: posúvateľná šírka chatu, šírky appky, história na skrytie | hotovo | `e2e/comfort.spec.ts` | `5614827` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -70,6 +76,10 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Poradie nasadenia:** najprv `firestore.rules`, potom klient. Nový klient so starými pravidlami by do cloudu neuložil.
 - **Fáza 3, koniec:** `npm run lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 99 z 99, Playwright 56 z 56.
 - **Fáza 4, koniec:** CI na `da0f65f` prešlo celé (`check` aj `browser`), `npm test` 107 z 107.
+- **Fáza 6, meranie:** pred zmenou 712 malých plôch, 53 vážnych a kritických chýb `axe`, 48 polí s písmom pod 16 px, 44 obrazoviek bez práve jedného `h1` a 3 s posunom do strán. Po zmene vo všetkom 0 na všetkých štyroch šírkach.
+- **Fáza 6, koniec:** `lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 137 z 137, Playwright 112 z 112.
+- **Okná a ponuky** idú cez `useLayer` (`src/components/ui/layers.ts`): Escape počuje iba vrchná vrstva, fokus z okna neutečie a vráti sa na spúšťač. Nové okno nerob mimo `Dialog`.
+- **Nová verzia na telefóne** panel sama neprepne, pri Náhľade sa ukáže bodka. Človek tak nestratí miesto v chate.
 - **Limity AI:** 20 požiadaviek za minútu a 50 za deň na účet, 10 USD za deň pre všetkých. Deň sa mení o polnoci UTC. Cena sa počíta podľa cenníka `gemini-helium` (30. 12. 2026: vstup 1,50 USD, výstup vrátane premýšľania 7,50 USD za milión tokenov), pri zastavenej odpovedi je to odhad.
 - **Úložisko servera:** kolekcia `serverState`, klientom zatvorená. Keď nie je dostupná, `/api/generate` odpovie 503 namiesto neobmedzeného míňania.
 - **Prílohy:** 10 súborov, 5 MB obrázok, 200 KB text, spolu 12 MB, teda 16 MB v base64. Cloud Run prijme najviac 32 MiB.
@@ -91,4 +101,5 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - Pravidlá a appka v produkcii.
 - Prístup servera do Firestore v produkcii (rola `roles/datastore.user`), správanie na Cloud Run, zobrazenie v ráme AI Studia.
 - Akýkoľvek vplyv krokov 5B na kvalitu a cenu. Merať sa dá až so živým modelom, kód „pred“ je `7a3498c`.
+- Vzhľad na skutočnom iPhone a Androide, čítačka obrazovky a skutočná virtuálna klávesnica (testy ju napodobňujú nižším oknom).
 - Presnosť odhadu ceny pri odpovediach zastavených uprostred.
