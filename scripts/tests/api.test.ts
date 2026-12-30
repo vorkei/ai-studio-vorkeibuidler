@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, resetRateLimits } from '../../server';
-import { buildSystemInstruction } from '../../server/prompts';
+import { outputMode, systemInstructionFor } from '../../server/prompts';
 import { createThoughtStreamTracker, extractThoughtSummaryText } from '../../server/thoughts';
 import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
@@ -32,21 +32,20 @@ async function withEphemeralServer<T>(fn: (baseUrl: string) => Promise<T>): Prom
 export async function runApiTests() {
   const suite = createSuite('api');
 
-  suite.test('buildSystemInstruction enforces strict behavior for plan, code and auto modes', () => {
-    const planSys = buildSystemInstruction(true, 'plan');
+  suite.test('instructions keep plan, code and automatic modes strictly apart', () => {
+    const planSys = systemInstructionFor('plan', true, false);
     assert.ok(planSys.includes('REŽIM PLÁNOVANIA'));
     assert.ok(planSys.includes('NIKDY nevypisuj oddeľovače'));
-    assert.ok(planSys.includes('currentHtml'));
+    assert.ok(planSys.includes('už má aplikáciu'));
 
-    const codeSys = buildSystemInstruction(false, 'code');
+    const codeSys = systemInstructionFor('code', false, false);
     assert.ok(codeSys.includes('začiatočný oddeľovač'));
     assert.ok(codeSys.includes('koncový oddeľovač'));
     assert.ok(!codeSys.includes('REŽIM PLÁNOVANIA'));
 
-    const autoSys = buildSystemInstruction(true, 'auto');
-    assert.ok(autoSys.includes('AUTOMATICKÝ REŽIM'));
-    assert.ok(autoSys.includes('začiatočný oddeľovač'));
-    assert.ok(autoSys.includes('REŽIM ITERATÍVNEJ ÚPRAVY'));
+    assert.ok(systemInstructionFor('auto', true, false).includes('ODPOVEĎ: iba stručná odpoveď'));
+    assert.ok(outputMode('auto', false).includes('ODPOVEĎ'));
+    assert.ok(!outputMode('code', false).includes('ODPOVEĎ'));
   });
 
   suite.test('POST /api/generate refuses callers without a valid Firebase ID token', async () => {

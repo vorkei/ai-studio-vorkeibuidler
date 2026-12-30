@@ -476,6 +476,27 @@ export async function runAiTests() {
     }
   });
 
+  suite.test('each kind of request gets its own fixed instruction and the output mode at the very end', async () => {
+    const seen = async (body: Record<string, unknown>) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), body);
+      return { system: requests[0].system_instruction, last: requests[0].input.at(-1)?.text ?? '' };
+    };
+    const create = await seen({ intent: 'code' });
+    const edit = await seen({ intent: 'code', currentHtml: PAGE });
+    const question = await seen({ intent: 'auto', currentHtml: PAGE });
+    const deep = await seen({ intent: 'code', mode: 'deep' });
+    const plan = await seen({ intent: 'plan', currentHtml: PAGE });
+    assert.match(create.system, /^Si skúsený frontend architekt a UX dizajnér/);
+    assert.match(edit.system, /^Uprav existujúcu aplikáciu najmenším možným zásahom/);
+    assert.match(plan.system, /REŽIM PLÁNOVANIA/);
+    assert.equal(question.system, edit.system, 'the same text, so the cache is shared');
+    assert.equal(deep.system, create.system);
+    assert.match(edit.last, /^Režim: CELÝ DOKUMENT/);
+    assert.match(question.last, /ak sa používateľ iba pýta/);
+    assert.match(deep.last, /Pred písaním si premysli/);
+    assert.doesNotMatch(plan.last, /oddeľovač/i);
+  });
+
   return suite.run();
 }
 
