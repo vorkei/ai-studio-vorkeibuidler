@@ -82,7 +82,7 @@ export interface CloudSnapshotsPage {
   hasMore: boolean;
 }
 
-function toMillis(value: unknown): number {
+export function toMillis(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -117,7 +117,7 @@ function isPermissionDeniedError(error: unknown): boolean {
  * When the server took the first copy, the rules refuse the second one and a finished write looks refused.
  * So a refusal alone says nothing: what is really in the cloud decides.
  */
-async function refusedButGone(error: unknown, ref: DocumentReference): Promise<boolean> {
+export async function refusedButGone(error: unknown, ref: DocumentReference): Promise<boolean> {
   return isPermissionDeniedError(error) && !(await getDoc(ref)).exists();
 }
 
@@ -164,7 +164,7 @@ function mapMessageDoc(
   };
 }
 
-function mapProjectDoc(item: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData }): StoredProject {
+export function mapProjectDoc(item: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData }): StoredProject {
   const data = item.data();
   return {
     id: String(data.id ?? item.id),

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { errorKind } from '../../shared/errorKind';
+import { AccountDeletionDialog } from '../components/AccountDeletionDialog';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
 import { SignOutDialog } from '../components/SignOutDialog';
@@ -27,9 +28,11 @@ import { openAddress, useNavigation } from './useNavigation';
 
 const loadWorkspace = () => import('../features/workspace/Workspace');
 const loadEditor = () => import('../features/editor/EditorDashboard');
+const loadAccount = () => import('../features/account/AccountPage');
 const loadLibrary = () => import('../components/ProjectLibrary');
 const Workspace = lazy(() => loadWorkspace().then(m => ({ default: m.Workspace })));
 const EditorDashboard = lazy(() => loadEditor().then(m => ({ default: m.EditorDashboard })));
+const AccountPage = lazy(() => loadAccount().then(m => ({ default: m.AccountPage })));
 const ProjectLibrary = lazy(() => loadLibrary().then(m => ({ default: m.ProjectLibrary })));
 
 export function AppShell({ authState }: { authState: AuthStatus }) {
@@ -50,7 +53,7 @@ export function AppShell({ authState }: { authState: AuthStatus }) {
   // The other screens load while nothing else happens, so a later deployment cannot take them away.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      for (const load of [loadWorkspace, loadEditor, loadLibrary]) load().catch(() => {});
+      for (const load of [loadWorkspace, loadEditor, loadLibrary, loadAccount]) load().catch(() => {});
     }, 3_000);
     return () => window.clearTimeout(timer);
   }, []);
@@ -241,6 +244,7 @@ export function AppShell({ authState }: { authState: AuthStatus }) {
         <Suspense fallback={<Waiting>Načítavam pohľad…</Waiting>}>
           {mode === 'work' && <Workspace />}
           {mode === 'editor' && <EditorDashboard />}
+          {mode === 'account' && <AccountPage account={accountInfo} />}
         </Suspense>
       </div>
 
@@ -254,6 +258,7 @@ export function AppShell({ authState }: { authState: AuthStatus }) {
         <UpdateNotice busy={unsaved} />
       </Toasts>
       <SignOutDialog />
+      <AccountDeletionDialog />
     </div>
   );
 }

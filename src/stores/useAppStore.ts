@@ -128,7 +128,7 @@ export interface GenerateOptions {
 
 export interface AppState {
   /* Core navigation & workspace */
-  mode: 'home' | 'work' | 'editor';
+  mode: 'home' | 'work' | 'editor' | 'account';
   mview: 'chat' | 'canvas';
   tab: 'preview' | 'code' | 'console' | 'diff';
   edTab: 'preview' | 'files' | 'history' | 'blueprints';
@@ -193,6 +193,7 @@ export interface AppState {
 
   goHome: () => void;
   goEditor: () => void;
+  goAccount: () => void;
   newProject: () => void;
   /** Keeps what holds for the whole project; AI gets it with every request. */
   saveDecisions: (list: string) => void;
@@ -594,6 +595,11 @@ export const useStore = create<AppState>((set, get) => ({
     if (!closeEditor(get())) return;
     if (typeof document !== 'undefined') document.body.dataset.mode = 'editor';
     set({ mode: 'editor', mobileSidebarOpen: false });
+  },
+  goAccount: () => {
+    if (!closeEditor(get())) return;
+    if (typeof document !== 'undefined') document.body.dataset.mode = 'account';
+    set({ mode: 'account', mobileSidebarOpen: false });
   },
 
   newProject: () => {

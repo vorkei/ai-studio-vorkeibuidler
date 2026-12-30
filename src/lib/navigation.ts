@@ -14,6 +14,7 @@ export type Route =
   | { screen: 'new' }
   | { screen: 'projects' }
   | { screen: 'templates' }
+  | { screen: 'account' }
   | { screen: 'project'; id: string; version?: number };
 
 export const PROJECTS_PATH = '/projects';
@@ -22,6 +23,7 @@ export function parseRoute(path: string): Route {
   if (path === PROJECTS_PATH) return { screen: 'projects' };
   if (path === '/new') return { screen: 'new' };
   if (path === '/templates') return { screen: 'templates' };
+  if (path === '/account') return { screen: 'account' };
   const project = /^\/project\/([\w-]{1,128})(?:\/v\/([1-9]\d{0,5}))?\/?$/.exec(path);
   if (project) {
     return { screen: 'project', id: project[1], ...(project[2] ? { version: Number(project[2]) } : {}) };

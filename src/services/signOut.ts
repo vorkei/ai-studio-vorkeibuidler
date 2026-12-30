@@ -1,7 +1,8 @@
 import { clearPreviewStorage } from '../features/workspace/previewStorage';
 import { sendRemainingWork, useStore } from '../stores/useAppStore';
 import { fetchWithIdToken, signOutAccount } from './auth';
-import { buildCleanProjectBundle, slugifyProjectName, triggerBrowserDownload } from './export/projectExport';
+import { triggerBrowserDownload } from './export/projectExport';
+import { addWork } from './export/workZip';
 import { wipeAccount } from './persistence/accountWipe';
 import { clearCloudSyncCacheForUser, loadCloudHomeDraft } from './persistence/cloudStore';
 import { persistenceScope, type StoredProject } from './persistence/db';
@@ -14,7 +15,6 @@ import {
 } from './persistence/projectStore';
 import { listRecoveryEntriesForCurrentScope, type Recovery } from './persistence/recovery';
 import { settleWithin } from './persistence/reconcile';
-import { versionFiles } from './persistence/versionBody';
 
 /** Work that exists only in this browser and that signing out would delete. */
 export interface UnsentWork {
@@ -159,32 +159,37 @@ export async function downloadUnsentBackup(): Promise<void> {
   for (const id of new Set([...projects.map(p => p.id), ...journals.map(j => j.projectId)])) {
     const journal = journals.find(item => item.projectId === id);
     const stored = await readLocalWorkspace(id);
-    const title = stored?.project.title ?? journal?.projectTitle ?? 'Projekt';
-    const folder = `${slugifyProjectName(title)}-${id.slice(-6)}`;
     const versions = new Map(
       [...(journal?.changes?.snapshots ?? []), ...(stored?.snapshots ?? [])]
         .filter(version => version.html)
         .map(version => [version.id, version]),
     );
-    for (const version of versions.values()) {
-      const files = buildCleanProjectBundle(versionFiles(version), {
-        title,
-        version: version.v,
-        kind: version.kind ?? 'custom',
-      });
-      for (const file of files) zip.file(`${folder}/v${version.v}/${file.path}`, file.content);
-    }
-    const talk = new Map(
+    const turns = new Map(
       [
         ...(journal?.changes?.messages ?? []).map(turn => ({ id: turn.id, role: turn.role, text: turn.text })),
         ...(stored?.project.conversation ?? []).map(turn => ({ id: turn.id, role: turn.role, text: turn.content })),
-      ].map(turn => [turn.id, `${turn.role === 'user' ? 'Ty' : 'VORKEI'}:\n${turn.text}`]),
+      ].map(turn => [turn.id, turn]),
     );
-    if (journal?.promptDraft.trim()) talk.set('draft', `Rozpísané zadanie:\n${journal.promptDraft}`);
-    if (talk.size > 0) zip.file(`${folder}/rozhovor.txt`, [...talk.values()].join('\n\n'));
+    addWork(zip, {
+      id,
+      title: stored?.project.title ?? journal?.projectTitle ?? 'Projekt',
+      versions: [...versions.values()],
+      turns: [...turns.values()],
+      draft: journal?.promptDraft,
+    });
   }
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   triggerBrowserDownload(blob, `vorkei-zaloha-${new Date().toISOString().slice(0, 10)}.zip`);
+}
+
+/** Empties the account in every tab of this browser, so none of them saves anything more. */
+export function leaveAccountInEveryTab(databaseName: string | null): void {
+  if (databaseName && typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.postMessage({ type: 'leave', database: databaseName } satisfies TabMessage);
+    channel.close();
+  }
+  forgetAccountInMemory();
 }
 
 /** Stops every running save of the account and empties the screen. */
@@ -206,12 +211,7 @@ export async function signOutAndWipe(): Promise<void> {
     fetchWithIdToken('/api/github/disconnect', { method: 'POST', credentials: 'include' }).catch(() => null),
     4_000,
   );
-  if (databaseName && typeof BroadcastChannel !== 'undefined') {
-    const channel = new BroadcastChannel(CHANNEL);
-    channel.postMessage({ type: 'leave', database: databaseName } satisfies TabMessage);
-    channel.close();
-  }
-  forgetAccountInMemory();
+  leaveAccountInEveryTab(databaseName);
   if (userId) clearCloudSyncCacheForUser(userId);
   try {
     if (databaseName) await wipeAccount(databaseName);

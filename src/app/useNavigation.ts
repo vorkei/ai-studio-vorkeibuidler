@@ -7,6 +7,7 @@ type State = ReturnType<typeof useStore.getState>;
 
 function screenPath({ mode, projectId, viewing, liveId }: State): string {
   if (mode === 'editor') return routePath({ screen: 'templates' });
+  if (mode === 'account') return routePath({ screen: 'account' });
   if (mode !== 'work') return routePath({ screen: 'home' });
   const version = viewing && viewing.id !== liveId ? viewing.v : undefined;
   return routePath({ screen: 'project', id: projectId, version });
@@ -67,6 +68,10 @@ export async function openAddress(openLibrary: () => void): Promise<void> {
     useStore.getState().goEditor();
     return;
   }
+  if (route.screen === 'account') {
+    useStore.getState().goAccount();
+    return;
+  }
   useStore.getState().goHome();
   if (route.screen === 'projects') openLibrary();
   if (route.screen === 'new') focusIdea();
@@ -91,6 +96,7 @@ export function useNavigation(active: boolean, openLibrary: () => void): void {
       try {
         if (route.screen === 'project') await openProject(route);
         else if (route.screen === 'templates') useStore.getState().goEditor();
+        else if (route.screen === 'account') useStore.getState().goAccount();
         else if (route.screen === 'projects') openLibrary();
         else {
           useStore.getState().goHome();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, FolderOpen, LogOut, Menu as MenuIcon, MoreHorizontal, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { ChevronLeft, FolderOpen, LogOut, Menu as MenuIcon, MoreHorizontal, Pencil, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import type { ActiveAccountInfo } from '../services/auth';
 import { useOnline } from '../services/useOnline';
 import { formatClockTime, formatRelativeTime } from '../lib/utils';
@@ -115,7 +115,7 @@ export function TopBar({ onOpenProjects, accountInfo }: TopBarProps) {
     st.dismissRecovery();
   };
 
-  const isSubView = st.mode === 'work' || st.mode === 'editor';
+  const isSubView = st.mode !== 'home';
   const accountItems: MenuAction[] = [
     { id: 'projects', label: 'Všetky projekty', icon: icon(FolderOpen), onSelect: onOpenProjects },
     ...(st.mode === 'work'
@@ -128,6 +128,9 @@ export function TopBar({ onOpenProjects, accountInfo }: TopBarProps) {
       compactOnly: true,
       onSelect: () => st.setMobileSidebarOpen(true),
     },
+    ...(accountInfo.isPilot
+      ? []
+      : [{ id: 'account', label: 'Účet a údaje', icon: icon(UserRound), onSelect: () => st.goAccount() }]),
     { id: 'leave', label: 'Odhlásiť sa', icon: icon(LogOut), danger: true, onSelect: () => void useSignOut.getState().start() },
   ];
 
@@ -149,6 +152,7 @@ export function TopBar({ onOpenProjects, accountInfo }: TopBarProps) {
         <div className="flex-1 min-w-0 flex items-center gap-x-3 max-lg:justify-center">
           {st.mode === 'home' && <Wordmark className="lg:hidden text-body" />}
           {st.mode === 'editor' && <span className="text-body font-semibold truncate">Šablóny</span>}
+          {st.mode === 'account' && <span className="text-body font-semibold truncate">Účet</span>}
           {st.mode === 'work' &&
             (st.titleEditing ? (
               <input
