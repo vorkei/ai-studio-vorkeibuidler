@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { app, resetRateLimits, setTokenVerifier } from '../../server';
+import { app, resetRateLimits } from '../../server';
+import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createSuite, isDirectRun } from './helpers';
 

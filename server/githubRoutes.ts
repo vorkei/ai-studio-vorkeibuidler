@@ -2,11 +2,11 @@ import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import {
   GitHubPushRequestSchema,
-  type ApiErrorResponse,
   type GitHubPushResult,
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
+import { makeError } from './http.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -42,17 +42,6 @@ const STATE_COOKIE_BASE = {
   partitioned: true,
   path: '/auth/callback',
 };
-
-function makeError(
-  code: ApiErrorResponse['code'],
-  message: string,
-  retryable: boolean,
-  fieldErrors?: Record<string, string>,
-): ApiErrorResponse {
-  return fieldErrors
-    ? { ok: false, code, message, retryable, fieldErrors }
-    : { ok: false, code, message, retryable };
-}
 
 function encodeBranchRef(branch: string): string {
   return branch.split('/').map(encodeURIComponent).join('/');

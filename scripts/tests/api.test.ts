@@ -6,9 +6,8 @@ import {
   createThoughtStreamTracker,
   extractThoughtSummaryText,
   resetRateLimits,
-  setTokenVerifier,
 } from '../../server';
-import { createFirebaseTokenVerifier } from '../../server/firebaseAuth';
+import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { createSuite, isDirectRun } from './helpers';
 

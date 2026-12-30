@@ -16,11 +16,7 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
-import {
-  createFirebaseTokenVerifier,
-  readBearerToken,
-  type TokenVerifier,
-} from './server/firebaseAuth.ts';
+import { makeError, requireUser } from './server/http.ts';
 import { createOutputMarkers, formatOutputMarkers, readGeneratedHtml } from './server/generatedHtml.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,16 +26,6 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 const MODEL_NAME = 'gemini-helium';
-
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8'),
-) as { projectId: string };
-let verifyIdToken: TokenVerifier = createFirebaseTokenVerifier(firebaseConfig.projectId);
-
-/** Replaces the Google-backed verifier; used only by the test suite. */
-export function setTokenVerifier(verifier: TokenVerifier): void {
-  verifyIdToken = verifier;
-}
 
 const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   fast: 'low',
@@ -73,17 +59,6 @@ export function checkRateLimit(clientKey: string): boolean {
     }
   }
   return true;
-}
-
-function makeError(
-  code: ApiErrorResponse['code'],
-  message: string,
-  retryable: boolean,
-  fieldErrors?: Record<string, string>,
-): ApiErrorResponse {
-  return fieldErrors
-    ? { ok: false, code, message, retryable, fieldErrors }
-    : { ok: false, code, message, retryable };
 }
 
 function humanizeZodMessage(path: ReadonlyArray<PropertyKey>, message: string): string {
@@ -390,27 +365,13 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   }
 
   // Only signed-in accounts may spend AI credit.
-  const token = readBearerToken(req.get('authorization'));
-  const identity = token ? await verifyIdToken(token) : null;
-  if (!identity?.ok) {
-    if (identity?.reason === 'unavailable') {
-      res.status(503).json(
-        makeError('INTERNAL_ERROR', 'Prihlásenie sa teraz nedá overiť. Skús to o chvíľu znova.', true),
-      );
-      return;
-    }
-    res.status(401).json(
-      makeError(
-        'UNAUTHORIZED',
-        identity?.reason === 'unverified_email'
-          ? 'Najprv si over e-mail svojho účtu.'
-          : 'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
-        false,
-      ),
-    );
-    return;
-  }
-  if (!checkRateLimit(`uid:${identity.uid}`)) {
+  const uid = await requireUser(
+    req,
+    res,
+    'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
+  );
+  if (!uid) return;
+  if (!checkRateLimit(`uid:${uid}`)) {
     res.status(429).json(
       makeError(
         'RATE_LIMITED',
