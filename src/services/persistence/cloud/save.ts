@@ -290,7 +290,7 @@ export async function saveCloudProjectBundle(
       return {
         ok: false,
         quotaExceeded: true,
-        message: 'Denná kvóta databázy bola prekročená. Skúste to znova po resete (polnoc Pacific).',
+        message: 'Denná kvóta databázy bola prekročená. Skús to znova po resete (polnoc Pacific).',
       };
     }
     if (isNotFoundError(error) || isPermissionDeniedError(error)) {

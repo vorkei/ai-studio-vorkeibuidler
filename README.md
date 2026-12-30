@@ -51,6 +51,7 @@ Verejná konfigurácia Firebase je v `firebase-applet-config.json`.
 | `npm test` | jednotkové, kontraktové, serverové a PWA testy. Najprv treba `npm run build` |
 | `npm run contracts:check` | spätná kompatibilita `openapi.json` |
 | `npm run test:e2e` | prehliadač a pravidlá databázy v emulátore, pozri [e2e/README.md](e2e/README.md) |
+| `npm run smoke -- https://…` | kontrola nasadenej appky bez prihlásenia a bez platenia, pozri [docs/SMOKE-TEST.md](docs/SMOKE-TEST.md) |
 
 TypeScript a React kontroluje oxlint, lebo `typescript-eslint` zatiaľ nepodporuje TypeScript 7. Rady pre React Compiler sú vypnuté, projekt ho nepoužíva.
 

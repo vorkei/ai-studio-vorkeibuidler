@@ -25,6 +25,7 @@
     "test:persistence": "tsx scripts/tests/persistence.test.ts",
     "test:api": "tsx scripts/tests/api.test.ts",
     "test:server": "tsx scripts/tests/server.test.ts",
+    "test:smoke": "tsx scripts/tests/smoke.test.ts",
     "test:limits": "tsx scripts/tests/limits.test.ts",
     "test:github": "tsx scripts/tests/github.test.ts",
     "test:ai": "tsx scripts/tests/ai.test.ts",
@@ -32,6 +33,7 @@
     "test:security": "tsx scripts/tests/security.test.ts",
     "test:load": "tsx scripts/tests/load.test.ts",
     "test:ui": "tsx scripts/tests/ui.test.ts",
+    "smoke": "tsx scripts/smoke/run.ts",
     "eval": "tsx scripts/eval/run.ts",
     "test:e2e": "playwright test --trace off",
     "check": "npm run lint && npm run lint:code && npm run build && npm test && npm run contracts:check"

@@ -145,6 +145,11 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
       const resp = await fetchWithIdToken('/api/github/repos', { credentials: 'include' });
       if (!resp.ok) {
         setRepos([]);
+        if (resp.status === 401) {
+          // The server has just dropped the connection, so the only way on is to connect again.
+          setGhStatus(status => status && { ...status, connected: false });
+          setExportError('GitHub už tento prístup neprijíma. Pripoj účet znova.');
+        }
         return;
       }
       const json = (await resp.json()) as { ok?: boolean; data?: GitHubRepo[] };
