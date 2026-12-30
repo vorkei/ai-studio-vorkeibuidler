@@ -87,6 +87,8 @@ export function Workspace() {
   const generating = useStore(s => s.generating);
   const streamingPhase = useStore(s => s.streamingPhase);
   const checkup = useStore(s => s.checkup);
+  const lostParts = useStore(s => s.lostParts);
+  const dismissLostParts = useStore(s => s.dismissLostParts);
   const cancelGeneration = useStore(s => s.cancelGeneration);
   const goHome = useStore(s => s.goHome);
   const manualSnapshot = useStore(s => s.manualSnapshot);
@@ -1069,6 +1071,45 @@ export function Workspace() {
                   onClick={() => setRuntimeError(null)}
                   aria-label="Skryť upozornenie na chybu"
                   className="text-[var(--muted)] hover:text-[var(--text)] p-1"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {lostParts && lostParts.snapshotId === liveId && !viewing && (
+            <div
+              role="status"
+              className="px-3.5 py-2 border-b border-[var(--amber)]/35 bg-[var(--amber-soft)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text)]"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-[var(--amber)] shrink-0" aria-hidden="true" />
+                <span>{lostParts.sentence} Ak si to nechcel, vráť predošlú verziu.</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditMode(false);
+                    setShowDiff(true);
+                  }}
+                  className="h-7 px-2.5 rounded-[8px] border border-[var(--border-strong)] font-medium"
+                >
+                  Porovnať
+                </button>
+                <button
+                  type="button"
+                  onClick={() => guardUnsaved('obnoviť verziu', () => restoreSnapshot(lostParts.previousId))}
+                  className="h-7 px-2.5 rounded-[8px] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
+                >
+                  Vrátiť predošlú
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissLostParts}
+                  aria-label="Zavrieť upozornenie na chýbajúce časti"
+                  className="p-1 text-[var(--muted)] hover:text-[var(--text)]"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>

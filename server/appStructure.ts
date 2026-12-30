@@ -1,5 +1,6 @@
 import { parse as parseJs } from 'acorn';
 import { defaultTreeAdapter, parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5';
+import type { GenerateRequestContract, LostParts } from '../shared/contracts/schemas.ts';
 
 /** The parts of an app that a small edit should not lose. Read from the code, nothing is run. */
 export interface AppStructure {
@@ -106,15 +107,6 @@ export function readStructure(html: string): AppStructure {
   return structure;
 }
 
-export interface LostParts {
-  names: string[];
-  storageKeys: string[];
-  forms: number;
-  buttons: number;
-  /** How much smaller the whole document is, from 0 to 1. */
-  shrunkBy: number;
-}
-
 /** A document that loses more than this much of its size has most likely lost a part of the app. */
 const SHRINK_LIMIT = 0.3;
 
@@ -136,4 +128,21 @@ export function findLostParts(beforeHtml: string, afterHtml: string): LostParts 
     lost.buttons > 0 ||
     lost.shrunkBy > SHRINK_LIMIT;
   return matters ? lost : null;
+}
+
+const REMOVAL_ORDER =
+  /(?:^|[^a-z])(?:odstran|vymaz|zmaz|zrus|odober|vyhod|skry|nahrad|vymen|zjednodus|prerob|nechcem)(?:te|me)?(?![a-z])/;
+const REMOVAL_WISH =
+  /(?:^|[^a-z])(?:chcem|chceme|treba|mozes|mozete|prosim|potrebujem)\s+(?:[a-z]+\s+){0,3}(?:odstranit|vymazat|zmazat|zrusit|odobrat|vyhodit|skryt|nahradit|vymenit|zjednodusit|prerobit)(?![a-z])/;
+
+/** True for "odstráň tabuľku", false for "pridaj tlačidlo, ktorým sa dá úloha vymazať". */
+export function asksForRemoval(prompt: string): boolean {
+  const plain = prompt.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return REMOVAL_ORDER.test(plain) || REMOVAL_WISH.test(plain);
+}
+
+/** The version whose parts have to survive this request, or null when the person wants some of them gone. */
+export function htmlToProtect(data: GenerateRequestContract): string | null {
+  if (!data.currentHtml?.trim()) return null;
+  return data.autoRepair || !asksForRemoval(data.prompt) ? data.currentHtml : null;
 }

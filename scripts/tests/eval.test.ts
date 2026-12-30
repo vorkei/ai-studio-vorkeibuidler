@@ -83,7 +83,7 @@ export async function runEvalTests() {
         async (_key, model) => {
           systems.push(String(model.request.system_instruction));
           const tokens = { input: 1, cached: 0, output: 2, thought: 3 };
-          return { html: `v${systems.length}`, text: '', error: null, ms: 0, usd: 0.1, repairs: 0, tokens };
+          return { html: `v${systems.length}`, text: '', error: null, ms: 0, usd: 0.1, repairs: 0, lostParts: false, tokens };
         },
       );
       const task = { evalCase: CASES[0], step: 'create' as const, repeat: 0, previous: null, history: [] };
@@ -110,7 +110,7 @@ export async function runEvalTests() {
       category: 'nástroj',
       repeat,
       step: 'create',
-      answer: { error: null, ms: 1_000 * (repeat + 1), usd: 0.1, repairs: 0, tokens: { input: 0, cached: 0, output: 0, thought: 0 } },
+      answer: { error: null, ms: 1_000 * (repeat + 1), usd: 0.1, repairs: 0, lostParts: false, tokens: { input: 0, cached: 0, output: 0, thought: 0 } },
       result: { complete: true, errors: [], layout: [], action: ok ? null : 'nejde', lost: [], axe: [], ok },
     });
     const total = summarize([row('a', 0, true), row('a', 1, true), row('b', 0, true), row('b', 1, false)]);

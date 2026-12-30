@@ -42,6 +42,7 @@ export {
   type ActivityStep,
   type ActivityStepKind,
   type ActivityStepStatus,
+  type LostParts,
   type ApiErrorCode,
   type ApiErrorResponse,
   type ApiResponse,

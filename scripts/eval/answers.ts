@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createOutputMarkers, type OutputMarkers } from '../../server/generatedHtml.ts';
+import { htmlToProtect } from '../../server/appStructure.ts';
 import { runGeneration, type GenerationOutcome } from '../../server/generation.ts';
 import { buildModelRequest, type ModelRequest } from '../../server/modelRequest.ts';
 import { estimateReservation } from '../../server/usageLimits.ts';
 import { GenerateRequestSchema, type GenerateRequestContract } from '../../shared/contracts/schemas.ts';
 import { improveVersion, REPAIRS_BY_MODE, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
+import { describeLostParts } from '../../src/features/workspace/lostParts.ts';
 import { repairPrompt } from '../../src/features/workspace/previewCheck.ts';
 import type { EvalCase, Step } from './cases.ts';
 import { REFERENCE_APPS } from './referenceApps.ts';
@@ -20,6 +22,8 @@ export interface Answer {
   usd: number;
   /** How many times the automatic check asked for a repair. */
   repairs: number;
+  /** What the person is told about after an edit. */
+  lostParts: boolean;
   tokens: GenerationOutcome['tokens'];
 }
 
@@ -49,6 +53,7 @@ export const referenceSource: Source = async ({ evalCase, step }) => ({
   ms: 0,
   usd: 0,
   repairs: 0,
+  lostParts: false,
   tokens: NO_TOKENS,
 });
 
@@ -73,18 +78,25 @@ export const requestFor = ({ evalCase, step, previous, history }: Task): Generat
   });
 
 /** One paid call. It is never called without the budget check in `liveSource`. */
-async function askModel(apiKey: string, model: ModelRequest, markers: OutputMarkers): Promise<Answer> {
-  const answer: Answer = { html: null, text: '', error: null, ms: 0, usd: 0, repairs: 0, tokens: { ...NO_TOKENS } };
+async function askModel(
+  apiKey: string,
+  model: ModelRequest,
+  markers: OutputMarkers,
+  protect: string | null,
+): Promise<Answer> {
+  const answer: Answer = { html: null, text: '', error: null, ms: 0, usd: 0, repairs: 0, lostParts: false, tokens: { ...NO_TOKENS } };
   const outcome = await runGeneration({
     apiKey,
     intent: 'code',
     markers,
     model,
+    protect,
     signal: new AbortController().signal,
     send: event => {
       if (event.type === 'text') answer.text += event.delta;
       else if (event.type === 'html') answer.html = event.html;
       else if (event.type === 'error') answer.error = event.error.message;
+      else if (event.type === 'done') answer.lostParts = Boolean(event.lost && describeLostParts(event.lost));
     },
   });
   answer.usd = outcome.cost / 1e6;
@@ -120,7 +132,7 @@ export function liveSource(
     // Without a result nobody knows the price, so the whole estimate counts as spent.
     let cost = most;
     try {
-      const answer = await ask(apiKey, model, markers);
+      const answer = await ask(apiKey, model, markers, htmlToProtect(request));
       cost = answer.usd;
       return answer;
     } finally {
@@ -155,7 +167,7 @@ export function liveSource(
           for (const key of ['input', 'cached', 'output', 'thought'] as const) {
             answer.tokens[key] += repaired.tokens[key];
           }
-          return repaired.html;
+          return repaired.lostParts ? null : repaired.html;
         },
       });
       answer.html = improved.html;

@@ -51,6 +51,7 @@ import {
   mergeWorkspaces,
   settleWithin,
 } from '../services/persistence/reconcile';
+import { describeLostParts } from '../features/workspace/lostParts';
 import type { PreviewIssue } from '../features/workspace/previewCheck';
 import { checkNewVersion } from './versionCheckup';
 import { readGenerateStream } from '../services/generateStream';
@@ -169,6 +170,9 @@ export interface AppState {
   saveOpenEditor: (() => boolean) | null;
   /** Faults that the automatic check found and AI did not repair. */
   checkup: { snapshotId: string; issues: PreviewIssue[] } | null;
+  /** What the last edit dropped although nobody asked for it. */
+  lostParts: { snapshotId: string; previousId: string; sentence: string } | null;
+  dismissLostParts: () => void;
 
   /* UI menus & panels */
   settingsOpen: boolean;
@@ -506,6 +510,7 @@ export const useStore = create<AppState>((set, get) => ({
   loadingSnapshotBodyId: null,
   saveOpenEditor: null,
   checkup: null,
+  lostParts: null,
 
   settingsOpen: false,
   mobileSidebarOpen: false,
@@ -602,6 +607,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     set({
       checkup: null,
+      lostParts: null,
       localVersion: null,
       lastSavedAt: null,
       lastDraftSavedAt: null,
@@ -1031,6 +1037,13 @@ export const useStore = create<AppState>((set, get) => ({
             if (createdSnap) {
               const suggestedTitle = page?.suggestedTitle?.trim();
               get().showVersion(createdSnap);
+              const sentence = event.lost && stateBefore.liveId ? describeLostParts(event.lost) : null;
+              set({
+                lostParts:
+                  sentence && stateBefore.liveId
+                    ? { snapshotId: createdSnap.id, previousId: stateBefore.liveId, sentence }
+                    : null,
+              });
               set(state => ({
                 projectTitle:
                   state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
@@ -1116,6 +1129,8 @@ export const useStore = create<AppState>((set, get) => ({
     set({ snapshots: [...s.snapshots, snap] });
     return snap;
   },
+
+  dismissLostParts: () => set({ lostParts: null }),
 
   showVersion: snapshot =>
     set(state => ({

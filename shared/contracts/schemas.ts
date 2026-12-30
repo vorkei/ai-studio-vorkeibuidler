@@ -298,6 +298,16 @@ export const ActivityStepSchema = z.object({
 });
 export type ActivityStep = z.infer<typeof ActivityStepSchema>;
 
+export const LostPartsSchema = z.object({
+  names: z.array(z.string()),
+  storageKeys: z.array(z.string()),
+  forms: z.number().int().nonnegative(),
+  buttons: z.number().int().nonnegative(),
+  /** How much smaller the whole document is, from 0 to 1. */
+  shrunkBy: z.number().min(0).max(1),
+});
+export type LostParts = z.infer<typeof LostPartsSchema>;
+
 export const GenerateStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('phase'),
@@ -322,6 +332,8 @@ export const GenerateStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('done'),
     hasHtml: z.boolean(),
     summary: z.string(),
+    /** Parts of the previous version that the edit dropped although nobody asked for it. */
+    lost: LostPartsSchema.optional(),
   }),
   z.object({
     type: z.literal('error'),

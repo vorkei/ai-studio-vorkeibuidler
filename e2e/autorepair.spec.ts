@@ -7,11 +7,12 @@ const GOOD = page1('<h1>Opravená appka</h1>');
 const BROKEN = page1('<h1>Rozbitá appka</h1><script>chybaFunkcia();</script>');
 const WORSE = page1('<h1>Horšia appka</h1><div style="width:3000px">x</div><script>inaChyba();</script>');
 
-const send = (html: string): StreamEvent[] => [
+const LOST = { names: [], storageKeys: ['ulohy'], forms: 0, buttons: 2, shrunkBy: 0 };
+const send = (html: string, lost?: typeof LOST): StreamEvent[] => [
   { type: 'phase', phase: 'code' },
   { type: 'text', delta: 'Appka je pripravená.' },
   { type: 'html', html },
-  { type: 'done', hasHtml: true, summary: 'ok' },
+  { type: 'done', hasHtml: true, summary: 'ok', ...(lost ? { lost } : {}) },
 ];
 
 type Repair = Sent & { autoRepair?: boolean; mode: string };
@@ -86,4 +87,29 @@ test('F5: Stop ends the automatic repair and keeps the first version', async ({ 
   await expect.poll(() => steps(page)).toContain('Zastavená, verzia ostáva bez zmeny.');
   expect((await state(page)).liveHtml).toBe(BROKEN);
   expect((await state(page)).snapshots).toHaveLength(1);
+});
+
+test('F5: a repair that drops a part of the app is not taken', async ({ page }) => {
+  await open(page, user('strata'), n => (n === 1 ? send(BROKEN) : send(GOOD, LOST)));
+  await page.locator('#homeInput').fill('Appka na úlohy');
+  await page.locator('#homeSend').click();
+  await expect.poll(() => steps(page), { timeout: 40_000 }).toContain('Oprava nepomohla, ostáva pôvodná verzia.');
+  expect((await state(page)).liveHtml).toBe(BROKEN);
+});
+
+test('F5: an edit that drops something says so, shows the difference and can be taken back', async ({ page }) => {
+  const EDITED = page1('<h1>Upravená appka</h1>');
+  await open(page, user('strazca'), n => (n === 1 ? send(GOOD) : send(EDITED, LOST)));
+  await page.locator('#homeInput').fill('Appka na úlohy');
+  await page.locator('#homeSend').click();
+  await expect.poll(() => steps(page), { timeout: 40_000 }).toContain('Bez chyby');
+  await expect(page.getByText('Po úprave chýba')).toHaveCount(0);
+  await page.evaluate(() => window.__store.getState().generate('Zmeň farbu nadpisu', undefined, [], 'code'));
+  await expect(page.getByText('Po úprave chýba: 2 tlačidlá, čítanie uložených dát.')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Porovnať', exact: true }).click();
+  await expect(page.getByText('Opravená appka').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Vrátiť predošlú' }).click();
+  await expect.poll(async () => (await state(page)).liveHtml).toBe(GOOD);
+  await expect(page.getByText('Po úprave chýba')).toHaveCount(0);
+  expect((await state(page)).snapshots).toHaveLength(2);
 });

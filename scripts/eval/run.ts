@@ -93,7 +93,7 @@ async function runOne(evalCase: (typeof CASES)[number], repeat: number): Promise
   for (const step of steps) {
     if (step !== 'create' && !previous) {
       const tokens = { input: 0, cached: 0, output: 0, thought: 0 };
-      const answer = { error: 'chýba verzia na úpravu', ms: 0, usd: 0, repairs: 0, tokens };
+      const answer = { error: 'chýba verzia na úpravu', ms: 0, usd: 0, repairs: 0, lostParts: false, tokens };
       rows.push({ ...row, step, answer, result: failedMeasurement('nebolo čo upraviť, tvorba sa nepodarila') });
       continue;
     }

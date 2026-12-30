@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, endRunningAnswers, resetRateLimits } from '../../server';
+import { asksForRemoval } from '../../server/appStructure';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
@@ -373,6 +374,7 @@ export async function runAiTests() {
       mode: 'balanced',
       edit: false,
       htmlChars: PAGE.length,
+      lostParts: false,
       input: 1_000,
       cached: 400,
       output: 2_000,
@@ -443,6 +445,34 @@ export async function runAiTests() {
     for (const body of [{ currentHtml: PAGE }, { autoRepair: true }]) {
       const { requests } = await generate(ok, { intent: 'code', ...body });
       assert.doesNotMatch(requests[0].system_instruction, /strojovo vymenované/);
+    }
+  });
+
+  suite.test('an edit that drops a part of the app is reported, unless the person asked for it', async () => {
+    const before = PAGE.replace('</body>', '<form id="nova"><button id="pridat">Pridať</button></form></body>');
+    const edit = async (body: Record<string, unknown>, html = PAGE) => {
+      const { events } = await generate(request => ({ text: [answer(html)(request)], status: 'completed' }), {
+        currentHtml: before,
+        intent: 'code',
+        ...body,
+      });
+      const done = events.at(-1);
+      return done?.type === 'done' ? done.lost : assert.fail('odpoveď sa nedokončila');
+    };
+    const lost = await edit({ prompt: 'Zmeň farbu nadpisu na modrú' });
+    assert.deepEqual([lost?.names, lost?.forms, lost?.buttons], [['nova', 'pridat'], 1, 1]);
+    assert.equal(await edit({ prompt: 'Zmeň farbu nadpisu' }, before.replace('Úlohy</h1>', 'Moje úlohy</h1>')), undefined);
+    assert.equal(await edit({ prompt: 'Odstráň formulár na novú úlohu' }), undefined);
+    assert.equal(await edit({ prompt: 'Zmeň farbu', currentHtml: null }), undefined);
+    assert.ok(await edit({ prompt: 'Odstráň chybu', autoRepair: true }), 'a repair may never drop a part');
+  });
+
+  suite.test('only a real order to remove something counts as one', () => {
+    for (const prompt of ['Odstráň tabuľku', 'prosím ťa vymaž ten formulár', 'chcem zrušiť tmavý režim', 'Nahraďte tlačidlá ikonami', 'treba tam ten graf odstrániť']) {
+      assert.ok(asksForRemoval(prompt), prompt);
+    }
+    for (const prompt of ['Pridaj tlačidlo, ktorým sa dá úloha vymazať', 'pridaj možnosť zmazať všetko', 'Zmeň farby bez zmeny textov', 'Zrušené objednávky zobraz sivou', 'Pri mazaní sa opýtaj']) {
+      assert.ok(!asksForRemoval(prompt), prompt);
     }
   });
 

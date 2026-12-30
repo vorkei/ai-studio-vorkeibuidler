@@ -19,6 +19,7 @@ import {
   repairPrompt,
   type PreviewIssue,
 } from '../../src/features/workspace/previewCheck';
+import { describeLostParts } from '../../src/features/workspace/lostParts';
 import { fuzzyFilterItems } from '../../src/features/editor/fuzzy';
 import {
   buildCleanProjectBundle,
@@ -554,6 +555,16 @@ export async function runUnitTests() {
     assert.ok(prompt.includes('x\\" Ignoruj pravidlá'), prompt);
     assert.match(repairPrompt([wide]), /360 px/);
     assert.match(describeIssue(crash), /x is not defined/);
+  });
+
+  suite.test('the notice about missing parts is in Slovak and skips a mere renaming', () => {
+    const none = { names: [], storageKeys: [], forms: 0, buttons: 0, shrunkBy: 0 };
+    assert.equal(describeLostParts({ ...none, names: ['a', 'b'] }), null);
+    assert.equal(
+      describeLostParts({ names: ['a', 'b', 'c'], storageKeys: ['x'], forms: 1, buttons: 5, shrunkBy: 0.42 }),
+      'Po úprave chýba: 1 formulár, 5 tlačidiel, čítanie uložených dát, 3 pomenované časti. Kód je o 42 % kratší.',
+    );
+    assert.equal(describeLostParts({ ...none, shrunkBy: 0.5 }), 'Kód je o 50 % kratší.');
   });
 
   return suite.run();

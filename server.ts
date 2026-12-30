@@ -25,6 +25,7 @@ import {
   type Admission,
 } from './server/usageLimits.ts';
 import { createOutputMarkers } from './server/generatedHtml.ts';
+import { htmlToProtect } from './server/appStructure.ts';
 import { runGeneration, type GenerationOutcome } from './server/generation.ts';
 import { buildModelRequest } from './server/modelRequest.ts';
 
@@ -118,12 +119,12 @@ function compressExceptStreams() {
 }
 
 /** What an answer cost and how it ended. Never what was asked, by whom, or what was made. */
-function logAnswer(data: GenerateRequestContract, { result, status, ms, htmlChars, cost, tokens }: GenerationOutcome) {
+function logAnswer(data: GenerateRequestContract, { result, status, ms, htmlChars, lostParts, cost, tokens }: GenerationOutcome) {
   const usd = Math.round(cost / 100) / 10_000;
   const edit = Boolean(data.currentHtml?.trim());
   console.log(
     '[api/generate]',
-    JSON.stringify({ result, status, ms, intent: data.intent, mode: data.mode, edit, htmlChars, ...tokens, usd }),
+    JSON.stringify({ result, status, ms, intent: data.intent, mode: data.mode, edit, htmlChars, lostParts, ...tokens, usd }),
   );
 }
 
@@ -291,6 +292,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       intent,
       markers,
       model,
+      protect: htmlToProtect(data),
       signal: abortController.signal,
       send: event => sendSse(res, event),
     });

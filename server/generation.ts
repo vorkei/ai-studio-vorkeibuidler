@@ -6,6 +6,7 @@ import {
   type SubmitIntent,
 } from '../shared/contracts/schemas.ts';
 import { findHtmlBoundary, readGeneratedHtml, type OutputMarkers } from './generatedHtml.ts';
+import { findLostParts } from './appStructure.ts';
 import { logError, makeError } from './http.ts';
 import type { ModelRequest } from './modelRequest.ts';
 import { createThoughtStreamTracker } from './thoughts.ts';
@@ -61,6 +62,8 @@ export interface GenerationOutcome {
   /** The last status Google sent; empty when it sent none. */
   status: string;
   htmlChars: number;
+  /** The edit dropped something that nobody asked to remove. */
+  lostParts: boolean;
   ms: number;
   /** Only what Google reported. */
   tokens: { input: number; cached: number; output: number; thought: number };
@@ -71,6 +74,8 @@ export interface GenerationInput {
   intent: SubmitIntent;
   markers: OutputMarkers;
   model: ModelRequest;
+  /** The version whose parts must not disappear; see `htmlToProtect`. */
+  protect: string | null;
   signal: AbortSignal;
   send: (event: GenerateStreamEvent) => void;
 }
@@ -88,6 +93,7 @@ export async function runGeneration({
   intent,
   markers,
   model,
+  protect,
   signal: stopSignal,
   send,
 }: GenerationInput): Promise<GenerationOutcome> {
@@ -100,6 +106,7 @@ export async function runGeneration({
   const startedAt = performance.now();
   let result: GenerationOutcome['result'] = 'failed';
   let htmlChars = 0;
+  let lostParts = false;
   // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
   // sends one for every part. A stream that just stops leaves this empty.
   let finalStatus = '';
@@ -108,6 +115,7 @@ export async function runGeneration({
     result: stopSignal.aborted ? 'stopped' : result,
     status: finalStatus,
     htmlChars,
+    lostParts,
     ms: Math.round(performance.now() - startedAt),
     tokens,
     cost: reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
@@ -303,9 +311,12 @@ export async function runGeneration({
     }
 
     result = 'ok';
+    const lost = protect && hasHtml ? findLostParts(protect, cleanedHtml) : null;
+    lostParts = lost !== null;
     send({
       type: 'done',
       hasHtml,
+      ...(lost ? { lost } : {}),
       summary: hasHtml
         ? 'Návrh aplikácie je pripravený v náhľade.'
         : intent === 'plan'

@@ -5,6 +5,7 @@ import {
   type GenerationMode,
 } from '../../shared/contracts';
 import { healthOf, improveVersion, REPAIRS_BY_MODE, type AppHealth } from '../features/workspace/autoRepair';
+import { describeLostParts } from '../features/workspace/lostParts';
 import { checkPreview, repairPrompt, type PreviewIssue } from '../features/workspace/previewCheck';
 import { errorKind } from '../../shared/errorKind';
 import { fetchWithIdToken } from '../services/auth';
@@ -81,7 +82,8 @@ async function requestRepair(
   for await (const event of readGenerateStream(response.body)) {
     if (event.type === 'html') page = event.html;
     else if (event.type === 'error') return null;
-    else if (event.type === 'done') return page;
+    // A repair that throws a part of the app away is no repair.
+    else if (event.type === 'done') return event.lost && describeLostParts(event.lost) ? null : page;
   }
   return null;
 }
@@ -141,6 +143,10 @@ export async function checkNewVersion(
     if (html !== snapshot.html) {
       current = store.getState().createSnapshot(snapshot.kind, 'Automatická oprava', html);
       store.getState().showVersion(current);
+      const { id } = current;
+      store.setState(({ lostParts }) =>
+        lostParts?.snapshotId === snapshot.id ? { lostParts: { ...lostParts, snapshotId: id } } : {},
+      );
     }
     if (attempts === 0) {
       const detail = !health.known
