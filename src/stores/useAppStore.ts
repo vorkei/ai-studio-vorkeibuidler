@@ -74,6 +74,7 @@ import {
   type SubmitIntent,
 } from '../../shared/contracts';
 import { fileToBase64, type ComposerAttachment } from '../features/chat/attachments';
+import { addWishes, conversationFor, decisionsMessage, decisionsOf } from '../features/chat/projectContext';
 import { type VfsFile } from '../lib/vfs/filesFor';
 import { nextSeq, sortMessages } from '../services/persistence/messageOrder';
 import { versionFiles, type VersionBody } from '../services/persistence/versionBody';
@@ -81,7 +82,7 @@ import { formatCount, now, uid } from '../lib/utils';
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   text: string;
   done?: boolean;
   /** Position in the conversation; messages from older versions of the app have none. */
@@ -195,6 +196,8 @@ export interface AppState {
   goHome: () => void;
   goEditor: () => void;
   newProject: () => void;
+  /** Keeps what holds for the whole project; AI gets it with every request. */
+  saveDecisions: (list: string) => void;
   addMsg: (role: Message['role'], text: string, extra?: Partial<Message>) => Message;
   log: (txt: string, cls?: string) => void;
   toast: (msg: string, kind?: string) => void;
@@ -644,6 +647,11 @@ export const useStore = create<AppState>((set, get) => ({
     return msg;
   },
 
+  saveDecisions: list => {
+    get().addMsg('system', decisionsMessage(list));
+    void get().persistNow();
+  },
+
   log: (txt, cls = 'info') => {
     set(state => ({
       console: [...state.console.slice(-99), { t: now(), txt, cls }],
@@ -667,7 +675,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().toast('Prílohy sa po obnovení stránky nezachovali. Pošli zadanie s nimi ešte raz.', 'warn');
       return;
     }
-    const previous = messages[messages.indexOf(question) - 1];
+    const previous = messages.slice(0, messages.indexOf(question)).findLast(m => m.role !== 'system');
     get().generate(question.text, known?.kind, known?.attachments, known?.intent, {
       retry: true,
       approvedPlan:
@@ -763,13 +771,14 @@ export const useStore = create<AppState>((set, get) => ({
     const generationMode = stateBefore.generationMode;
     const activeIntent: SubmitIntent = intentOverride ?? stateBefore.submitIntent;
     const currentHtml = stateBefore.liveHtml;
-    const history = stateBefore.messages
-      .filter(m => m !== question && !m.failed && m.done !== false && m.text.trim().length > 0)
-      .slice(-8)
-      .map(m => ({
-        role: m.role,
-        content: m.text,
-      }));
+    const history = conversationFor(
+      stateBefore.messages.filter(m => m !== question && !m.failed && m.done !== false && m.text.trim().length > 0),
+      Boolean(currentHtml),
+      BUILD_PLAN_PROMPT,
+    );
+    const longerList = options.retry ? null : addWishes(decisionsOf(stateBefore.messages), text);
+    if (longerList) get().addMsg('system', longerList);
+    const decisions = longerList ?? decisionsOf(stateBefore.messages);
 
     cancelCloudDraftTimer();
     discardOwnJournal(projectId);
@@ -939,6 +948,7 @@ export const useStore = create<AppState>((set, get) => ({
             intent: activeIntent,
             currentHtml: currentHtml ?? null,
             history,
+            ...(decisions ? { decisions } : {}),
             attachments: payloadAttachments,
           }),
           signal: controller.signal,

@@ -35,7 +35,7 @@ declare global {
 export const EMULATOR = /127\.0\.0\.1:8085/;
 export const page1 = (n: number | string) => `<!doctype html><html lang="sk"><body><h1>Verzia ${n}</h1></body></html>`;
 
-export type Sent = { prompt: string; currentHtml: string | null; approvedPlan?: string; history: Array<{ content: string }>; attachments: Array<{ textContent?: string }> };
+export type Sent = { prompt: string; decisions?: string; currentHtml: string | null; approvedPlan?: string; history: Array<{ content: string }>; attachments: Array<{ textContent?: string }> };
 export type StreamEvent = Record<string, unknown>;
 export const answer = (n: number): StreamEvent[] => [
   { type: 'phase', phase: 'code' },

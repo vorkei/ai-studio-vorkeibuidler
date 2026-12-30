@@ -9,6 +9,7 @@ import { GenerateRequestSchema, type GenerateRequestContract } from '../../share
 import { improveVersion, REPAIRS_BY_MODE, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
 import { describeLostParts } from '../../src/features/workspace/lostParts.ts';
 import { repairPrompt } from '../../src/features/workspace/previewCheck.ts';
+import { conversationFor } from '../../src/features/chat/projectContext.ts';
 import type { EvalCase, Step } from './cases.ts';
 import { REFERENCE_APPS } from './referenceApps.ts';
 
@@ -74,7 +75,11 @@ export const requestFor = ({ evalCase, step, previous, history }: Task): Generat
     mode: 'balanced',
     intent: 'code',
     currentHtml: previous,
-    history,
+    history: conversationFor(
+      history.map(({ role, content }) => ({ role, text: content })),
+      previous !== null,
+      '',
+    ),
   });
 
 /** One paid call. It is never called without the budget check in `liveSource`. */

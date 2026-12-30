@@ -20,7 +20,7 @@ export interface RecoveryChanges {
   }>;
   messages?: Array<{
     id: string;
-    role: 'user' | 'assistant';
+    role: 'user' | 'assistant' | 'system';
     text: string;
     done?: boolean;
     seq?: number;
@@ -64,7 +64,7 @@ export interface CheckpointSource {
   }>;
   messages: Array<{
     id: string;
-    role: 'user' | 'assistant';
+    role: 'user' | 'assistant' | 'system';
     text: string;
     done?: boolean;
     seq?: number;

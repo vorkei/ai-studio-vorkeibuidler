@@ -23,11 +23,12 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
 
   const sections: string[] = [];
   if (data.projectTitle?.trim()) sections.push(`Názov projektu: ${data.projectTitle.trim()}`);
+  if (data.decisions) sections.push(`Platné rozhodnutia projektu (pri rozpore platí nižší riadok):\n${data.decisions}`);
   if (data.history && data.history.length > 0) {
     sections.push(
       'Predchádzajúca konverzácia:\n' +
         data.history
-          .slice(-8)
+          .slice(-6)
           .map(turn => `${turn.role === 'user' ? 'Používateľ' : 'VORKEI'}: ${turn.content}`)
           .join('\n'),
     );

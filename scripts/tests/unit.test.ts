@@ -20,6 +20,13 @@ import {
   type PreviewIssue,
 } from '../../src/features/workspace/previewCheck';
 import { describeLostParts } from '../../src/features/workspace/lostParts';
+import {
+  addWishes,
+  conversationFor,
+  decisionsMessage,
+  decisionsOf,
+  lastingWishes,
+} from '../../src/features/chat/projectContext';
 import { fuzzyFilterItems } from '../../src/features/editor/fuzzy';
 import {
   buildCleanProjectBundle,
@@ -29,6 +36,7 @@ import {
 } from '../../src/services/export/projectExport';
 import { selectPersistenceScope } from '../../src/services/persistence/projectStore';
 import {
+  MAX_DECISIONS_LENGTH,
   MAX_ACTIVITY_DETAIL_LENGTH,
   MAX_ACTIVITY_STEPS_PER_MESSAGE,
   type ActivityStep,
@@ -565,6 +573,35 @@ export async function runUnitTests() {
       'Po úprave chýba: 1 formulár, 5 tlačidiel, čítanie uložených dát, 3 pomenované časti. Kód je o 42 % kratší.',
     );
     assert.equal(describeLostParts({ ...none, shrunkBy: 0.5 }), 'Kód je o 50 % kratší.');
+  });
+
+  suite.test('an edit sends the last three exchanges without the first request and a plan already built', () => {
+    const BUILD = 'Vytvor aplikáciu podľa schváleného plánu.';
+    const turn = (role: 'user' | 'assistant' | 'system', text: string) => ({ role, text });
+    const start = [turn('user', 'zadanie'), turn('assistant', 'plán'), turn('system', 'Ceny s DPH.'), turn('user', BUILD), turn('assistant', 'hotovo')];
+    const texts = (messages: Parameters<typeof conversationFor>[0], hasApp = true) =>
+      conversationFor(messages, hasApp, BUILD).map(item => item.content);
+    assert.deepEqual(texts(start), [BUILD, 'hotovo']);
+    assert.deepEqual(texts(start.slice(0, 2), false), ['zadanie', 'plán'], 'before the first version nothing is left out');
+    const long = [...start, ...[1, 2, 3, 4].flatMap(n => [turn('user', `u${n}`), turn('assistant', `a${n}`)])];
+    assert.deepEqual(texts(long), ['u2', 'a2', 'u3', 'a3', 'u4', 'a4']);
+    assert.deepEqual(texts([]), []);
+  });
+
+  suite.test('lasting wishes join the list of decisions, complaints and questions do not', () => {
+    assert.deepEqual(
+      lastingWishes('Pridaj filter. Nikdy nepoužívaj červenú farbu! Odteraz píš ceny s DPH.\nVždy zobraz aj telefón'),
+      ['Nikdy nepoužívaj červenú farbu!', 'Odteraz píš ceny s DPH.', 'Vždy zobraz aj telefón'],
+    );
+    for (const text of ['Vždy keď kliknem, spadne to.', 'Nikdy sa to neuloží', 'Prečo vždy zmizne menu?', 'Pridaj tlačidlo vždy viditeľné hore', 'Vždy sa to zasekne.']) {
+      assert.deepEqual(lastingWishes(text), [], text);
+    }
+    assert.equal(addWishes('Ceny s DPH.', 'Nikdy nepoužívaj červenú.'), 'Ceny s DPH.\nNikdy nepoužívaj červenú.');
+    assert.equal(addWishes('nikdy nepouživaj červenú.', 'Nikdy nepoužívaj červenú.'), null);
+    assert.equal(addWishes('x'.repeat(MAX_DECISIONS_LENGTH), 'Nikdy nepoužívaj červenú.'), null);
+    const saved = [{ role: 'system' as const, text: decisionsMessage(' a \n\n b ') }];
+    assert.equal(decisionsOf(saved), 'a\nb');
+    assert.equal(decisionsOf([...saved, { role: 'system', text: decisionsMessage(' ') }]), '');
   });
 
   return suite.run();

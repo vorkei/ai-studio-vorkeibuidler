@@ -188,7 +188,8 @@ test('F2.2: an answer that never finished keeps the old version and can be sent 
   await expect.poll(async () => (await state(page)).liveHtml, { timeout: 20_000 }).toBe(page1(4));
   expect((await state(page)).messages.map(m => m.text)).toEqual(['Základ', 'Odpoveď 1', 'Druhé zadanie', 'Odpoveď 4']);
   expect(seen.sent[3].prompt).toBe('Druhé zadanie');
-  expect(seen.sent[3].history.map(h => h.content)).toEqual(['Základ', 'Odpoveď 1']);
+  // Neither the unfinished answer nor the first request, which the app already shows.
+  expect(seen.sent[3].history).toEqual([]);
 });
 
 test('F2.5: a template always starts a new project', async ({ page }) => {

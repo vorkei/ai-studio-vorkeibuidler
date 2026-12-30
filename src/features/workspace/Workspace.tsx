@@ -26,6 +26,8 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 import type { VfsFile } from '../../lib/vfs/filesFor';
 import { rememberedPane, rememberPane, useBackToClose } from '../../lib/navigation';
 import { persistenceScope } from '../../services/persistence/db';
+import { DecisionsPanel } from '../chat/DecisionsPanel';
+import { decisionsOf } from '../chat/projectContext';
 import { BUILD_PLAN_PROMPT, useStore } from '../../stores/useAppStore';
 import {
   ChatComposer,
@@ -86,6 +88,8 @@ export function Workspace() {
   const tab = useStore(s => s.tab);
   const generating = useStore(s => s.generating);
   const streamingPhase = useStore(s => s.streamingPhase);
+  const decisions = useStore(s => decisionsOf(s.messages));
+  const saveDecisions = useStore(s => s.saveDecisions);
   const checkup = useStore(s => s.checkup);
   const lostParts = useStore(s => s.lostParts);
   const dismissLostParts = useStore(s => s.dismissLostParts);
@@ -812,6 +816,7 @@ export function Workspace() {
             initialSeenMessageIds={initialChatMeta.initialSeenMessageIds}
           >
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+              {(liveId || decisions) && <DecisionsPanel list={decisions} onSave={saveDecisions} />}
               {hasMoreMessages && (
                 <div className="px-3 pt-2.5 shrink-0 flex justify-center">
                   <button

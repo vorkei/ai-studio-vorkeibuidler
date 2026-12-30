@@ -564,6 +564,10 @@
               "auto"
             ]
           },
+          "decisions": {
+            "type": "string",
+            "maxLength": 3000
+          },
           "autoRepair": {
             "type": "boolean"
           },
