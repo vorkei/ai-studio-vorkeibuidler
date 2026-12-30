@@ -51,6 +51,7 @@ import {
   mergeWorkspaces,
   settleWithin,
 } from '../services/persistence/reconcile';
+import { readGenerateStream } from '../services/generateStream';
 import { fetchWithIdToken } from '../services/auth';
 import {
   detectKind,
@@ -59,7 +60,6 @@ import {
 } from '../lib/templates';
 import {
   ApiErrorResponseSchema,
-  GenerateStreamEventSchema,
   MAX_ACTIVITY_STEPS_PER_MESSAGE,
   MAX_CURRENT_HTML_BYTES,
   MAX_MESSAGE_CONTENT_LENGTH,
@@ -949,130 +949,97 @@ export const useStore = create<AppState>((set, get) => ({
           return;
         }
 
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
         let finished = false;
         let receivedError = false;
         // The page becomes a version only after the server confirms the whole answer.
         let page: { html: string; suggestedTitle?: string } | null = null;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!isStillActive()) {
-            await reader.cancel().catch(() => {});
-            return;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            const dataLines = frame
-              .split(/\r?\n/)
-              .filter(line => line.startsWith('data:'))
-              .map(line => line.slice(5).trimStart());
-            if (dataLines.length === 0) continue;
-
-            const jsonStr = dataLines.join('\n');
-            let parsedJson: unknown;
-            try {
-              parsedJson = JSON.parse(jsonStr);
-            } catch {
-              continue;
-            }
-
-            const eventParsed = GenerateStreamEventSchema.safeParse(parsedJson);
-            if (!eventParsed.success) continue;
-            const event = eventParsed.data;
-
-            if (event.type === 'phase') {
-              const phaseTs = Date.now();
-              set({ streamingPhase: event.phase });
-              if (event.phase === 'code') {
-                updateAssistantSteps(prev => {
-                  const closed = finalizeRunningSteps(prev, 'done', phaseTs);
-                  if (closed.some(s => s.id === 'phase_code') || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) {
-                    return closed;
-                  }
-                  return [
-                    ...closed,
-                    {
-                      id: 'phase_code',
-                      kind: 'phase',
-                      title: 'Generovanie kódu',
-                      detail: 'Tvorím kompletný HTML dokument…',
-                      status: 'running',
-                      startedAt: phaseTs,
-                    },
-                  ];
-                });
-                persistActivityForProject();
-              }
-            } else if (event.type === 'thought') {
-              updateAssistantSteps(prev =>
-                applyThoughtDeltaToSteps(prev, event.stepId, event.delta, Boolean(event.done)),
-              );
-              if (event.done) {
-                persistActivityForProject();
-              }
-            } else if (event.type === 'text') {
-              if (event.delta) {
-                updateAssistant(prev => prev + event.delta, false);
-              }
-            } else if (event.type === 'html') {
-              if (activeIntent === 'plan') {
-                // Defense in depth: never mutate preview or snapshots during plan mode.
-                continue;
-              }
-              page = { html: event.html, suggestedTitle: event.suggestedTitle };
-            } else if (event.type === 'done') {
-              if (event.hasHtml && !page && activeIntent !== 'plan') break;
-              finished = true;
-              const doneTs = Date.now();
-              const createdSnap = page ? get().createSnapshot(kind.kind, text, page.html) : null;
+        for await (const event of readGenerateStream(response.body)) {
+          if (!isStillActive()) return;
+          if (event.type === 'phase') {
+            const phaseTs = Date.now();
+            set({ streamingPhase: event.phase });
+            if (event.phase === 'code') {
               updateAssistantSteps(prev => {
-                const closed = finalizeRunningSteps(prev, 'done', doneTs);
-                if (!createdSnap || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+                const closed = finalizeRunningSteps(prev, 'done', phaseTs);
+                if (closed.some(s => s.id === 'phase_code') || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) {
+                  return closed;
+                }
                 return [
                   ...closed,
                   {
-                    id: `artifact_${createdSnap.id}`,
-                    kind: 'artifact',
-                    title: `Nová verzia v${createdSnap.v}`,
-                    detail: 'Uložené do histórie a otvorené v náhľade',
-                    status: 'done',
-                    startedAt: doneTs,
-                    endedAt: doneTs,
+                    id: 'phase_code',
+                    kind: 'phase',
+                    title: 'Generovanie kódu',
+                    detail: 'Tvorím kompletný HTML dokument…',
+                    status: 'running',
+                    startedAt: phaseTs,
                   },
                 ];
               });
-              if (createdSnap) {
-                const suggestedTitle = page?.suggestedTitle?.trim();
-                set(state => ({
-                  liveHtml: createdSnap.html,
-                  liveId: createdSnap.id,
-                  viewing: null,
-                  vfs: { ...state.vfs, [createdSnap.id]: versionFiles(createdSnap) },
-                  tab: 'preview',
-                  projectTitle:
-                    state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
-                }));
-              }
-              updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
-              set({ generating: false, streamingPhase: 'idle' });
               persistActivityForProject();
-              if (createdSnap) {
-                get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
-                get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
-              }
-              void get().persistNow();
-            } else if (event.type === 'error') {
-              receivedError = true;
-              failGeneration(event.error.message);
             }
+          } else if (event.type === 'thought') {
+            updateAssistantSteps(prev =>
+              applyThoughtDeltaToSteps(prev, event.stepId, event.delta, Boolean(event.done)),
+            );
+            if (event.done) {
+              persistActivityForProject();
+            }
+          } else if (event.type === 'text') {
+            if (event.delta) {
+              updateAssistant(prev => prev + event.delta, false);
+            }
+          } else if (event.type === 'html') {
+            if (activeIntent === 'plan') {
+              // Defense in depth: never mutate preview or snapshots during plan mode.
+              continue;
+            }
+            page = { html: event.html, suggestedTitle: event.suggestedTitle };
+          } else if (event.type === 'done') {
+            if (event.hasHtml && !page && activeIntent !== 'plan') break;
+            finished = true;
+            const doneTs = Date.now();
+            const createdSnap = page ? get().createSnapshot(kind.kind, text, page.html) : null;
+            updateAssistantSteps(prev => {
+              const closed = finalizeRunningSteps(prev, 'done', doneTs);
+              if (!createdSnap || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+              return [
+                ...closed,
+                {
+                  id: `artifact_${createdSnap.id}`,
+                  kind: 'artifact',
+                  title: `Nová verzia v${createdSnap.v}`,
+                  detail: 'Uložené do histórie a otvorené v náhľade',
+                  status: 'done',
+                  startedAt: doneTs,
+                  endedAt: doneTs,
+                },
+              ];
+            });
+            if (createdSnap) {
+              const suggestedTitle = page?.suggestedTitle?.trim();
+              set(state => ({
+                liveHtml: createdSnap.html,
+                liveId: createdSnap.id,
+                viewing: null,
+                vfs: { ...state.vfs, [createdSnap.id]: versionFiles(createdSnap) },
+                tab: 'preview',
+                projectTitle:
+                  state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
+              }));
+            }
+            updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
+            set({ generating: false, streamingPhase: 'idle' });
+            persistActivityForProject();
+            if (createdSnap) {
+              get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
+              get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
+            }
+            void get().persistNow();
+          } else if (event.type === 'error') {
+            receivedError = true;
+            failGeneration(event.error.message);
           }
         }
 
