@@ -20,11 +20,13 @@ for (const evalCase of CASES) {
   test(`F5 eval ${evalCase.id}: a working app passes, a broken one does not`, async () => {
     const first = app.build(false);
     expect(await lab.measure(evalCase, 'create', first, null)).toEqual(fine);
-    const broken = first.replace(app.spoil[0], () => app.spoil[1]);
-    expect(broken).not.toBe(first);
-    const result = await lab.measure(evalCase, 'create', broken, null);
-    expect(result.ok).toBe(false);
-    expect(result.action).toBeTruthy();
+    for (const [from, to] of [app.spoil, ...(app.alsoSpoil ?? [])]) {
+      const broken = first.replace(from, () => to);
+      expect(broken).not.toBe(first);
+      const result = await lab.measure(evalCase, 'create', broken, null);
+      expect(result.ok, `accepted: ${from} → ${to}`).toBe(false);
+      expect(result.action).toBeTruthy();
+    }
   });
 
   test(`F5 eval ${evalCase.id}: the second edit`, async () => {
@@ -32,6 +34,11 @@ for (const evalCase of CASES) {
     expect(await lab.measure(evalCase, 'edit2', edited, first)).toEqual(fine);
     // An answer that ignores the edit must not pass.
     expect((await lab.measure(evalCase, 'edit2', first, first)).ok).toBe(false);
+    if (!app.spoilEdited) return;
+    const [from, to] = app.spoilEdited;
+    const broken = edited.replace(from, () => to);
+    expect(broken).not.toBe(edited);
+    expect((await lab.measure(evalCase, 'edit2', broken, first)).action).toBeTruthy();
   });
 }
 

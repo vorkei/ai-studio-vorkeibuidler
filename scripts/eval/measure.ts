@@ -192,6 +192,13 @@ export class Lab {
     previous: string | null,
   ): Promise<string | null> {
     const page = await this.openApp(context, address, html);
+    // The preview in VORKEI does not show these windows, so an app that needs them does not work there.
+    let browserWindow: string | null = null;
+    page.on('dialog', dialog => {
+      browserWindow ??= dialog.type();
+      dialog.dismiss().catch(() => {});
+    });
+    const needsWindow = () => (browserWindow ? `appka otvára okno prehliadača ${browserWindow}(), ktoré náhľad nezobrazí` : null);
     try {
       const app = new App(page);
       const before = async (work: (app: App) => Promise<void>) => {
@@ -205,8 +212,10 @@ export class Lab {
       };
       const run = step === 'edit2' ? 'checkEdit2' : 'check';
       await evalCase[run]({ app, step, before });
-      return null;
+      return needsWindow();
     } catch (err) {
+      const window = needsWindow();
+      if (window) return window;
       if (err instanceof CheckFailed) return err.message;
       return `kontrola sa nedokončila: ${err instanceof Error ? err.message.split('\n')[0].slice(0, 200) : 'neznáma chyba'}`;
     } finally {
