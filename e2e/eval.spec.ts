@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { writeComparison } from '../scripts/eval/compare.ts';
 import { CASES } from '../scripts/eval/cases.ts';
 import { Lab } from '../scripts/eval/measure.ts';
 import { REFERENCE_APPS } from '../scripts/eval/referenceApps.ts';
@@ -32,3 +34,24 @@ for (const evalCase of CASES) {
     expect((await lab.measure(evalCase, 'edit2', first, first)).ok).toBe(false);
   });
 }
+
+test('F5 eval: the blind comparison hides which version is which until the end', async ({ page }, info) => {
+  const answers = { html: '', text: '', error: null, ms: 0, usd: 0, repairs: 0, lostParts: false, tokens: {} };
+  for (const name of ['pred', 'po']) {
+    fs.mkdirSync(info.outputPath(name, 'answers'), { recursive: true });
+    for (const id of ['kanban-1-create', 'pexeso-1-create']) {
+      const html = `<!doctype html><title>x</title><h1>verzia ${name}</h1><script>document.title = '</' + 'script>'</script>`;
+      fs.writeFileSync(info.outputPath(name, 'answers', `${id}.json`), JSON.stringify({ ...answers, html }));
+    }
+  }
+  const target = info.outputPath('porovnanie.html');
+  expect(writeComparison(info.outputPath('pred'), info.outputPath('po'), target)).toBe(2);
+  await page.setContent(fs.readFileSync(target, 'utf8'));
+  for (let i = 0; i < 2; i++) {
+    await expect(page.locator('#step')).toHaveText(`${i + 1} z 2`);
+    expect(await page.locator('body').innerText()).not.toMatch(/pred|po\b/);
+    const left = await page.locator('#left').getAttribute('srcdoc');
+    await page.locator(left?.includes('verzia po') ? '#a' : '#b').click();
+  }
+  await expect(page.locator('#result')).toHaveText('po: lepšia 2×, pred: lepšia 0×, rovnaké: 0×');
+});
