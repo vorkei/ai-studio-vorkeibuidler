@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./fonts/fonts.css";
 
 /*
  * The whole look of VORKEI. Components use only the utilities made from these tokens
@@ -6,7 +7,7 @@
  * Spacing is the default scale of Tailwind, one step is 4 px, and halves of a step are not used.
  */
 @theme {
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Plus Jakarta Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 
   --text-*: initial;

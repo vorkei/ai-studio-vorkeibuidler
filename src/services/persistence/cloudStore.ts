@@ -17,9 +17,10 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type DocumentReference,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { db } from '../../lib/firestore';
 import { handleFirestoreError, isQuotaExceededError, OperationType } from '../../lib/firestoreError';
 import type { AuthUser } from '../auth';
 import { validateAndAuthorizeDraft } from '../contracts/validatedClient';
@@ -109,6 +110,15 @@ function isNotFoundError(error: unknown): boolean {
 
 function isPermissionDeniedError(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'permission-denied';
+}
+
+/**
+ * Firestore sends a write under way once more after every renewal of the ID token (hourly) or of the connection.
+ * When the server took the first copy, the rules refuse the second one and a finished write looks refused.
+ * So a refusal alone says nothing: what is really in the cloud decides.
+ */
+async function refusedButGone(error: unknown, ref: DocumentReference): Promise<boolean> {
+  return isPermissionDeniedError(error) && !(await getDoc(ref)).exists();
 }
 
 function mapSnapshotDoc(
@@ -356,13 +366,17 @@ export async function upsertUserProfile(user: AuthUser): Promise<void> {
   try {
     const existing = await getDoc(ref);
     if (!existing.exists()) {
-      await setDoc(ref, {
+      const created = setDoc(ref, {
         uid: user.id,
         email,
         displayName,
         ...(photoURL ? { photoURL } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      });
+      await created.catch(async error => {
+        // See refusedButGone; here the finished write shows by the profile being there.
+        if (!isPermissionDeniedError(error) || !(await getDoc(ref)).exists()) throw error;
       });
     } else {
       const current = existing.data();
@@ -748,6 +762,7 @@ export async function saveCloudProjectBundle(
     snapshots: StoredSnapshot[];
     clearHomeDraft?: boolean;
   },
+  repeated = false,
 ): Promise<{ ok: true } | { ok: false; quotaExceeded?: boolean; deleted?: boolean; message: string }> {
   if (!isSafeDocId(uid) || !isSafeDocId(payload.projectId)) {
     return { ok: false, message: 'Neplatný identifikátor projektu alebo účtu.' };
@@ -963,6 +978,14 @@ export async function saveCloudProjectBundle(
     if (isNotFoundError(error) || isPermissionDeniedError(error)) {
       clearProjectSyncCache(uid, payload.projectId);
       if (await isDeletedCloudProject(uid, payload.projectId).catch(() => false)) return deletedElsewhere;
+      if (!repeated && isPermissionDeniedError(error)) {
+        // See refusedButGone: put the batch together again from what the cloud really has, usually nothing is left.
+        if (payload.clearHomeDraft) {
+          const draft = await getDoc(doc(db, 'users', uid, 'drafts', 'current')).catch(() => null);
+          if (draft) draftStateCache.set(uid, { exists: draft.exists(), signature: '' });
+        }
+        return saveCloudProjectBundle(uid, payload, true);
+      }
     }
     handleFirestoreError(error, OperationType.WRITE, projectPath);
   }
@@ -1016,9 +1039,14 @@ export async function deleteCloudSnapshot(
   const path = `users/${uid}/projects/${projectId}/snapshots/${snapshotId}`;
   try {
     const batch = writeBatch(db);
-    batch.delete(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId));
+    const version = doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId);
+    batch.delete(version);
     batch.delete(doc(db, 'users', uid, 'projects', projectId, 'snapshotBodies', snapshotId));
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (error) {
+      if (!(await refusedButGone(error, version))) throw error;
+    }
     syncedDocKeys.delete(syncedKey(uid, projectId, 'snap', snapshotId));
     const bodyKey = syncedKey(uid, projectId, 'body', snapshotId);
     syncedDocKeys.delete(bodyKey);
@@ -1042,7 +1070,11 @@ export async function saveCloudHomeDraft(
   try {
     if (!trimmed) {
       if (cached && !cached.exists) return;
-      await deleteDoc(ref);
+      try {
+        await deleteDoc(ref);
+      } catch (error) {
+        if (!(await refusedButGone(error, ref))) throw error;
+      }
       draftStateCache.set(uid, { exists: false, signature: '' });
       return;
     }
@@ -1206,7 +1238,7 @@ export async function deleteCloudProject(uid: string, projectId: string): Promis
     try {
       await deleteDoc(project);
     } catch (error) {
-      if (!isPermissionDeniedError(error) || (await getDoc(project)).exists()) throw error;
+      if (!(await refusedButGone(error, project))) throw error;
     }
     clearProjectSyncCache(uid, projectId);
   } catch (error) {

@@ -49,7 +49,7 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 4.5 Prehľad zmien pred exportom do GitHubu | hotovo, živý GitHub NEOVERENÝ | `npm run test:github`, `e2e/github.spec.ts` | `ff0f3e1` |
 | 4 Hotovo podľa zadania: od prihlásenia po verziu 1 pri 390 a 1 440 px | hotovo | `e2e/navigation.spec.ts` F4 done | `6a52b58` |
 | 4 Kontroly: prerušené mazanie projektu sa v cloude nedokončilo | opravené; zlyhávalo v 1 až 2 behoch z 5. Pravidlá odmietnu zmazať dokument, ktorý už neexistuje, a s ním celú dávku. Klient si po odmietnutí znova načíta, čo zostalo; `firestore.rules` sa nemenili | `e2e/critical.spec.ts` F2.10 „a deletion finishes…“ (pred opravou padal vždy), pôvodný test 24/24 | `fc0eff3` |
-| 5A Meranie kvality: 12 zadaní, vlastná kontrola hlavnej akcie, cenový strop | hotovo offline, živý beh čaká na súhlas | `npm run eval` 24/24, `e2e/eval.spec.ts` 24/24, `npm run test:eval` | `7a3498c` |
+| 5A Meranie kvality: 12 zadaní, vlastná kontrola hlavnej akcie, cenový strop | hotovo offline, živý beh používateľ 30. 12. 2026 odložil | `npm run eval` 24/24, `e2e/eval.spec.ts` 24/24, `npm run test:eval` | `7a3498c` |
 | 5B.1 Jedno zopakovanie pri 429, 5xx a výpadku siete, časové limity, záznam spotreby bez textu zadania | hotovo | `npm run test:ai` | `c603b76` |
 | 5B.2 Každá nová verzia sa sama skontroluje a opraví (Rýchly 0, Vyvážený 1, Detailný 2 opravy), horšia oprava sa zahodí, chyba kódu sa hlási s textom | hotovo | `npm run test:unit`, `e2e/autorepair.spec.ts` | `a3fdc40`, `7129e98` |
 | 5B.3 Upozornenie, keď úprava odstránila niečo, čo človek nežiadal; Porovnať a Vrátiť predošlú | hotovo | `npm run test:ai`, `e2e/autorepair.spec.ts` | `9245851` |
@@ -66,6 +66,12 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 6.5 Prihlásenie, domov s náhľadmi projektov, projekty, rám appky | hotovo | `e2e/design.spec.ts`, `navigation.spec.ts`, `signout.spec.ts` | `25eb7ed` |
 | 6.5 Chat s tlačidlom Zastaviť, export | hotovo | `e2e/autorepair.spec.ts`, `github.spec.ts`, `export.spec.ts` | `5614a79` |
 | 6.5 Pracovisko: posúvateľná šírka chatu, šírky appky, história na skrytie | hotovo | `e2e/comfort.spec.ts` | `5614827` |
+| 7.1 Aktualizácia čaká na dokončenie práce, oznam „Nová verzia je pripravená“ s tlačidlom Obnoviť; obnoví sa iba karta, ktorá o to požiadala | hotovo | `e2e/pwa.spec.ts`, `npm run test:pwa` | `5d0efc2`, `5f065f3` |
+| 7.2 Písma v appke (`latin`, `latin-ext`), žiadna požiadavka na Google Fonts | hotovo | `e2e/pwa.spec.ts`, `npm run test:pwa` | `0ce0529` |
+| 7.3 Ikony od používateľa, snímky, skratky, voľná orientácia, obrázok na zdieľanie; návod na inštaláciu až po prvej appke | hotovo, skutočná inštalácia NEOVERENÁ | `npm run test:pwa`, `test:server` | `c1f2e04`, `5d0efc2` |
+| 7.4 Prihlásenie bez Firestore, editora a exportu | hotovo | `e2e/pwa.spec.ts` | `3ea5c46` |
+| 7 Kontroly: uložený projekt sa po obnove prihlásenia ukázal ako neuložený, zmazaná verzia ako nezmazaná | opravené, dva testy predtým zlyhali | `e2e/critical.spec.ts` „sign-in was renewed“, 10 z 10 | `b901aa5` |
+| 7 Kontroly: limity pri veľa požiadavkách naraz skončili chybou | opravené, zlyhávalo asi 1× zo 6 | `npm run test:limits`, `e2e/server-store.spec.ts` 45 z 45 | `c5af4f7` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -92,7 +98,12 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Automatická kontrola** beží v prehliadači. Keď je karta v pozadí alebo sieť vypadne, výsledok sa berie ako neznámy a za opravu sa neplatí.
 - **Schválený plán** ide do prvej tvorby celý, nie skrátený na 6 000 znakov, aby sa z neho nič nestratilo.
 - **Veľké dáta:** zástupcu dostanú `data:` adresy od 400 znakov a súvislý base64 od 2 000 znakov. JSON a texty ostávajú, AI ich potrebuje vidieť.
-- **Fáza 7:** nové ikony od používateľa robí samostatná vetva `pwa-ikony`. Pred fázou 7 treba pozrieť, či je v `main`. Ak nie, zdroj je v súboroch projektu `claudeprojekt/pwa-ikony/vorkei-pwa.zip`.
+- **Ikony:** vetva `pwa-ikony` v repozitári nevznikla, ikony z `claudeprojekt/pwa-ikony/vorkei-pwa.zip` sú preto osadené tu. Samostatnú vetvu už netreba.
+- **Fáza 7, meranie** (4× spomalený procesor, 1,6 Mbit/s, odozva 150 ms): prvé vykreslenie 2 328 ms pred a asi 720 ms po, prihlásenie použiteľné 2 482 a asi 1 330 ms, prenesené 413 a 176 kB, posun rozloženia 0,000.
+- **Fáza 7, koniec:** `lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 143 z 143. Celý Playwright beží v CI.
+- **Obnova tokenu a zápisy:** Firestore po každej obnove prihlásenia (raz za hodinu) pošle rozbehnutý zápis znova. Keď server prvú kópiu už prijal, pravidlá druhú odmietnu. Po odmietnutí preto rozhoduje, čo v cloude naozaj je, nie samotná chyba. Nové zápisy musia rátať s tým istým.
+- **Transakcie servera** nad tým istým záznamom idú v jednom procese po sebe. Zatvorenú transakciu server zopakuje, najviac 5×.
+- **Firestore v prehliadači** je v `src/lib/firestore.ts`. Kód prihlasovacej obrazovky ho nesmie importovať, stráži to `e2e/pwa.spec.ts`.
 
 ## NEOVERENÉ
 
@@ -102,4 +113,5 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - Prístup servera do Firestore v produkcii (rola `roles/datastore.user`), správanie na Cloud Run, zobrazenie v ráme AI Studia.
 - Akýkoľvek vplyv krokov 5B na kvalitu a cenu. Merať sa dá až so živým modelom, kód „pred“ je `7a3498c`.
 - Vzhľad na skutočnom iPhone a Androide, čítačka obrazovky a skutočná virtuálna klávesnica (testy ju napodobňujú nižším oknom).
+- Inštalácia appky na skutočnom telefóne, tablete a počítači.
 - Presnosť odhadu ceny pri odpovediach zastavených uprostred.

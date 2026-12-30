@@ -14,7 +14,7 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
-import { productionProblems } from './server/config.ts';
+import { productionProblems, readPublicOrigin } from './server/config.ts';
 import { securityHeaders } from './server/securityHeaders.ts';
 import { logError, makeError, readJsonBody, requireUser } from './server/http.ts';
 import { getServerStore, serverStoreKind } from './server/store.ts';
@@ -323,6 +323,12 @@ app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ ...makeError('VALIDATION_ERROR', message, false), error: message });
 });
 
+/** Networks and chats show the picture of a shared link only when its address is whole. */
+function withPublicAddress(html: string): string {
+  const origin = readPublicOrigin();
+  return origin ? html.replace('property="og:image" content="/', `property="og:image" content="${origin}/`) : html;
+}
+
 /** Serves the built app. A missing file is a 404, any other address opens the app itself. */
 export function registerFallbackRoutes(site: Express, distDir: string): void {
   site.use(compressExceptStreams());
@@ -350,7 +356,7 @@ export function registerFallbackRoutes(site: Express, distDir: string): void {
       return;
     }
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    res.sendFile(indexFile);
+    res.type('html').send(withPublicAddress(fs.readFileSync(indexFile, 'utf8')));
   });
 }
 

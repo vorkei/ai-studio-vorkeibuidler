@@ -2,10 +2,12 @@ import { useId, useState } from 'react';
 import { ListChecks } from 'lucide-react';
 import { MAX_DECISIONS_LENGTH } from '../../../shared/contracts';
 import { Button, Textarea } from '../../components/ui';
+import { useHoldUpdate } from '../../services/appUpdate';
 
 /** What holds for the whole project. AI reads it with every request, so the person can see and change it. */
 export function DecisionsPanel({ list, onSave }: { list: string; onSave: (list: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  useHoldUpdate(draft !== null && draft !== list);
   const fieldId = useId();
   const count = list ? list.split('\n').length : 0;
 

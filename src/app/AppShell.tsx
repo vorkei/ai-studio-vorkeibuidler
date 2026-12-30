@@ -3,14 +3,15 @@ import { errorKind } from '../../shared/errorKind';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
 import { SignOutDialog } from '../components/SignOutDialog';
-import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
-import { Notice, Toasts, Wordmark } from '../components/ui';
+import { UpdateNotice } from '../components/UpdateNotice';
+import { Waiting } from '../components/Waiting';
+import { Toasts } from '../components/ui';
 import { LandingPage } from '../features/landing/LandingPage';
-import { testConnection } from '../lib/firebase';
+import { testConnection } from '../lib/firestore';
 import { stopNavigation } from '../lib/navigation';
 import { clearPreviewStorage } from '../features/workspace/previewStorage';
-import { subscribeAuthState, type AuthStatus } from '../services/auth';
+import type { AuthStatus } from '../services/auth';
 import {
   clearCloudSyncCacheForUser,
   saveCloudHomeDraft,
@@ -18,42 +19,27 @@ import {
 } from '../services/persistence/cloudStore';
 import { persistenceScope } from '../services/persistence/db';
 import { selectPersistenceScope } from '../services/persistence/projectStore';
-import { clearLegacySessionDraft } from '../services/persistence/recovery';
 import { finishPendingWipes } from '../services/persistence/accountWipe';
 import { followSignOutOfOtherTabs } from '../services/signOut';
 import { useOnline } from '../services/useOnline';
 import { finishDeletions, hasPendingCloudSync, useStore } from '../stores/useAppStore';
 import { openAddress, useNavigation } from './useNavigation';
 
-const Workspace = lazy(() =>
-  import('../features/workspace/Workspace').then(m => ({ default: m.Workspace })),
-);
-const EditorDashboard = lazy(() =>
-  import('../features/editor/EditorDashboard').then(m => ({ default: m.EditorDashboard })),
-);
-const ProjectLibrary = lazy(() =>
-  import('../components/ProjectLibrary').then(m => ({ default: m.ProjectLibrary })),
-);
+const loadWorkspace = () => import('../features/workspace/Workspace');
+const loadEditor = () => import('../features/editor/EditorDashboard');
+const loadLibrary = () => import('../components/ProjectLibrary');
+const Workspace = lazy(() => loadWorkspace().then(m => ({ default: m.Workspace })));
+const EditorDashboard = lazy(() => loadEditor().then(m => ({ default: m.EditorDashboard })));
+const ProjectLibrary = lazy(() => loadLibrary().then(m => ({ default: m.ProjectLibrary })));
 
-/** Every screen has exactly one h1, also the one that only waits. */
-function Waiting({ full = false, children }: { full?: boolean; children: string }) {
-  return (
-    <main className={`${full ? 'h-[100dvh]' : 'flex-1 min-h-0'} w-full bg-canvas text-ink flex flex-col items-center justify-center gap-2 px-6`}>
-      <h1>
-        <Wordmark className="text-title" />
-      </h1>
-      <p className="text-ui text-muted animate-breathe" role="status">
-        {children}
-      </p>
-    </main>
-  );
-}
-
-export function AppShell() {
+export function AppShell({ authState }: { authState: AuthStatus }) {
   const mode = useStore(s => s.mode);
   const manualSnapshot = useStore(s => s.manualSnapshot);
   const toasts = useStore(s => s.toasts);
-  const setLegacyKeyScrubbed = useStore(s => s.setLegacyKeyScrubbed);
+  // What a reload would lose or stop.
+  const unsaved = useStore(
+    s => s.generating || s.saveOpenEditor !== null || !['server', 'local'].includes(s.saveStatus),
+  );
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const openLibrary = useCallback(() => setLibraryOpen(true), []);
@@ -61,13 +47,13 @@ export function AppShell() {
   const wasOfflineRef = useRef(false);
   const syncingRef = useRef(false);
 
-  // Scrub legacy un-scoped sessionStorage key on startup without reading or showing its content.
+  // The other screens load while nothing else happens, so a later deployment cannot take them away.
   useEffect(() => {
-    const existed = clearLegacySessionDraft();
-    if (existed) {
-      setLegacyKeyScrubbed(true);
-    }
-  }, [setLegacyKeyScrubbed]);
+    const timer = window.setTimeout(() => {
+      for (const load of [loadWorkspace, loadEditor, loadLibrary]) load().catch(() => {});
+    }, 3_000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => followSignOutOfOtherTabs(), []);
 
@@ -76,23 +62,14 @@ export function AppShell() {
     void testConnection();
   }, []);
 
-  // Auth gate driven directly by Firebase Auth state listener.
-  const [authState, setAuthState] = useState<AuthStatus>({ state: 'checking' });
-
   useEffect(() => {
-    const unsubscribe = subscribeAuthState(status => {
-      setAuthState(status);
-      if (status.state === 'authenticated' && status.emailVerified) {
-        void upsertUserProfile(status.user).catch(err => {
-          console.warn('Profil sa nepodarilo zosynchronizovať:', errorKind(err));
-        });
-      }
-      if (status.state === 'anonymous') {
-        clearCloudSyncCacheForUser();
-      }
-    });
-    return () => unsubscribe();
-  }, []);
+    if (authState.state === 'authenticated' && authState.emailVerified) {
+      void upsertUserProfile(authState.user).catch(err => {
+        console.warn('Profil sa nepodarilo zosynchronizovať:', errorKind(err));
+      });
+    }
+    if (authState.state === 'anonymous') clearCloudSyncCacheForUser();
+  }, [authState]);
 
   // Switch persistence scope whenever the authenticated account changes.
   const mayOpenEditor = authState.state === 'disabled' || authState.state === 'authenticated';
@@ -226,19 +203,6 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [mode, libraryOpen, manualSnapshot]);
 
-  if (authState.state === 'unavailable') {
-    return (
-      <main className="h-[100dvh] w-full bg-canvas text-ink flex flex-col items-center justify-center gap-4 px-6">
-        <h1>
-          <Wordmark className="text-title" />
-        </h1>
-        <Notice tone="error" role="alert" className="max-w-md">
-          {authState.message ?? 'Služba prihlásenia je momentálne nedostupná.'}
-        </Notice>
-      </main>
-    );
-  }
-
   if (authState.state === 'checking' || (mayOpenEditor && readyAccount !== accountKey)) {
     return <Waiting full>Pripravujem pracovisko…</Waiting>;
   }
@@ -287,7 +251,7 @@ export function AppShell() {
       )}
 
       <Toasts items={toasts}>
-        <SWUpdateToast />
+        <UpdateNotice busy={unsaved} />
       </Toasts>
       <SignOutDialog />
     </div>

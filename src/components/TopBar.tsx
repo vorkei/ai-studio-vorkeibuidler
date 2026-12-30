@@ -5,7 +5,7 @@ import { useOnline } from '../services/useOnline';
 import { formatClockTime, formatRelativeTime } from '../lib/utils';
 import { getRecoveryOverwriteInfo, isRedundantRecovery, useStore } from '../stores/useAppStore';
 import { useSignOut } from '../stores/useSignOut';
-import { PWAInstallButton } from './PWAInstallButton';
+import { InstallApp } from './InstallApp';
 import { Button, Dialog, IconButton, Menu, Notice, Wordmark, type MenuAction } from './ui';
 
 interface TopBarProps {
@@ -185,7 +185,6 @@ export function TopBar({ onOpenProjects, accountInfo }: TopBarProps) {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <PWAInstallButton variant="topbar" />
           <Menu
             label="Účet a menu"
             open={st.settingsOpen}
@@ -278,6 +277,7 @@ export function TopBar({ onOpenProjects, accountInfo }: TopBarProps) {
           )}
         </div>
       )}
+      <InstallApp variant="offer" />
 
       <Dialog
         open={dialog === 'reload' && conflict}

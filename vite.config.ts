@@ -12,33 +12,26 @@ export const VORKEI_MANIFEST = {
   id: '/',
   name: 'VORKEI',
   short_name: 'VORKEI',
-  description: 'Pracovné prostredie na tvorbu, úpravu a export webových aplikácií s offline režimom.',
+  description: 'Pracovné prostredie na tvorbu, úpravu a export webových aplikácií s prácou bez internetu.',
   lang: 'sk',
   start_url: '/',
   scope: '/',
   display: 'standalone' as const,
-  orientation: 'portrait-primary' as const,
+  orientation: 'any' as const,
   theme_color: '#070708',
   background_color: '#070708',
-  icons: [
-    {
-      src: '/icons/icon-192.png',
-      sizes: '192x192',
-      type: 'image/png',
-      purpose: 'any',
-    },
-    {
-      src: '/icons/icon-512.png',
-      sizes: '512x512',
-      type: 'image/png',
-      purpose: 'any',
-    },
-    {
-      src: '/icons/icon-maskable-512.png',
-      sizes: '512x512',
-      type: 'image/png',
-      purpose: 'maskable',
-    },
+  icons: (['192', '512'] as const).flatMap(size => [
+    {src: `/icons/vorkei-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose: 'any' as const},
+    {src: `/icons/vorkei-maskable-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose: 'maskable' as const},
+  ]),
+  shortcuts: [
+    {name: 'Nový projekt', url: '/new', icons: [{src: '/icons/vorkei-192.png', sizes: '192x192', type: 'image/png'}]},
+    {name: 'Projekty', url: '/projects', icons: [{src: '/icons/vorkei-192.png', sizes: '192x192', type: 'image/png'}]},
+  ],
+  screenshots: [
+    {src: '/images/mobil-domov.png', sizes: '780x1688', type: 'image/png', form_factor: 'narrow' as const, label: 'Opíš nápad a pokračuj v posledných projektoch'},
+    {src: '/images/mobil-chat.png', sizes: '780x1688', type: 'image/png', form_factor: 'narrow' as const, label: 'Povedz, čo sa má v aplikácii zmeniť'},
+    {src: '/images/pocitac-pracovisko.png', sizes: '1440x900', type: 'image/png', form_factor: 'wide' as const, label: 'Chat a živý náhľad vedľa seba'},
   ],
 };
 
@@ -49,16 +42,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'prompt',
-        includeAssets: [
-          'icon.svg',
-          'icons/apple-touch-icon.png',
-          'icons/icon-192.png',
-          'icons/icon-512.png',
-          'icons/icon-maskable-512.png',
-        ],
+        // Registered in src/services/appUpdate.ts, so that no tab is ever reloaded without being asked.
+        injectRegister: false,
         manifest: VORKEI_MANIFEST,
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,png,woff2}'],
+          // Pictures for the shop window of the installation and for shared links.
+          globIgnores: ['images/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
@@ -74,35 +64,6 @@ export default defineConfig(() => {
               urlPattern:
                 /^https:\/\/(?:firestore|identitytoolkit|securetoken|firebaseinstallations|firebase)\.googleapis\.com\/.*/i,
               handler: 'NetworkOnly',
-            },
-            // Safe caching for public Google Fonts assets.
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
             },
           ],
         },
@@ -142,8 +103,14 @@ export default defineConfig(() => {
                 priority: 40,
               },
               {
+                // Signing in. Above the database, which would otherwise take the shared parts with it.
                 name: 'vendor-firebase',
-                test: /node_modules[\\/](@?firebase)[\\/]/,
+                test: /node_modules[\\/]@?firebase[\\/](?!firestore|webchannel-wrapper)/,
+                priority: 35,
+              },
+              {
+                name: 'vendor-firestore',
+                test: /node_modules[\\/]@?firebase[\\/](firestore|webchannel-wrapper)/,
                 priority: 30,
               },
               {

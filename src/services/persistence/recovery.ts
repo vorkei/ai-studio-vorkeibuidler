@@ -2,7 +2,6 @@ import type { ActivityStep } from '../../../shared/contracts/schemas';
 import { sanitizeActivitySteps } from './activityCache';
 import { persistenceScope } from './db';
 
-export const LEGACY_PROMPT_DRAFT_KEY = 'vorkei_prompt_draft';
 const RECOVERY_PREFIX = 'vorkei_recovery_journal::';
 
 export interface RecoveryChanges {
@@ -82,17 +81,6 @@ function journalKey(databaseName: string, projectId: string): string {
 
 function journalPrefix(databaseName: string): string {
   return `${RECOVERY_PREFIX}${databaseName}::`;
-}
-
-export function clearLegacySessionDraft(): boolean {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return false;
-    const existed = window.sessionStorage.getItem(LEGACY_PROMPT_DRAFT_KEY) !== null;
-    window.sessionStorage.removeItem(LEGACY_PROMPT_DRAFT_KEY);
-    return existed;
-  } catch {
-    return false;
-  }
 }
 
 export function isRecoveryOwnedByCurrentScope(record: Recovery | null | undefined): boolean {

@@ -99,6 +99,29 @@ export async function runServerTests() {
     });
   });
 
+  suite.test('F7: a shared link shows its picture under the whole address of the app', async () => {
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'vorkei-dist-'));
+    fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><meta property="og:image" content="/images/zdielanie.png" />');
+    const site = express();
+    registerFallbackRoutes(site, dist);
+    const before = process.env.APP_URL;
+    try {
+      await listen(site, async base => {
+        for (const [address, picture] of [
+          ['https://vorkei.test/', 'https://vorkei.test/images/zdielanie.png'],
+          ['MY_APP_URL', '/images/zdielanie.png'],
+        ]) {
+          process.env.APP_URL = address;
+          assert.ok((await request(`${base}/`)).body.toString().includes(`content="${picture}"`), address);
+        }
+      });
+    } finally {
+      if (before === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = before;
+      fs.rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
   suite.test('an unknown API route answers 404 as JSON with an error', async () => {
     await listen(app, async base => {
       for (const method of ['GET', 'POST', 'HEAD', 'DELETE']) {

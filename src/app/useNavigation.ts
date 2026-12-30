@@ -46,6 +46,11 @@ async function openProject(route: Extract<Route, { screen: 'project' }>): Promis
   await showVersion(route.version);
 }
 
+/** The home page appears a moment later than the state that opens it. */
+function focusIdea(): void {
+  window.setTimeout(() => document.getElementById('homeInput')?.focus(), 100);
+}
+
 /** Loads the work of the account and opens the screen from the address. */
 export async function openAddress(openLibrary: () => void): Promise<void> {
   const route = parseRoute(window.location.pathname);
@@ -64,6 +69,7 @@ export async function openAddress(openLibrary: () => void): Promise<void> {
   }
   useStore.getState().goHome();
   if (route.screen === 'projects') openLibrary();
+  if (route.screen === 'new') focusIdea();
 }
 
 /** Keeps the address and the screen the same in both directions. */
@@ -86,7 +92,10 @@ export function useNavigation(active: boolean, openLibrary: () => void): void {
         if (route.screen === 'project') await openProject(route);
         else if (route.screen === 'templates') useStore.getState().goEditor();
         else if (route.screen === 'projects') openLibrary();
-        else useStore.getState().goHome();
+        else {
+          useStore.getState().goHome();
+          if (route.screen === 'new') focusIdea();
+        }
       } finally {
         moving -= 1;
         if (moving === 0) follow(true);

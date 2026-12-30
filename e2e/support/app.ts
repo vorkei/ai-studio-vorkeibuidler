@@ -14,6 +14,7 @@ export type State = {
   generate: (text: string, a: undefined, b: unknown[], intent: string) => void;
   duplicateProject: () => Promise<boolean>;
   deleteProject: (id: string) => Promise<boolean>;
+  deleteSnapshot: (id: string) => Promise<boolean>;
   saveEditedCode: (html: string, note: string, files?: File[]) => void;
   restoreSnapshot: (id: string) => void;
   vfs: Record<string, File[]>;
@@ -64,8 +65,10 @@ export async function open(page: Page, user: string, respond: (n: number) => Str
 
 export async function signIn(page: Page, user: string) {
   await page.goto('/');
-  await page.waitForFunction(() => '__signIn' in window && '__store' in window);
+  await page.waitForFunction(() => '__signIn' in window);
   await page.evaluate(u => window.__signIn(u), user);
+  // The workspace loads only for a signed-in person.
+  await page.waitForFunction(() => '__store' in window);
   await expect(page.locator('#homeInput, #promptInput').first()).toBeVisible({ timeout: 20_000 });
 }
 

@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from 'react';
 import { ArrowUp, ChevronDown, ClipboardList, Code2, FileText, Paperclip, Plus, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import { useHoldUpdate } from '../../services/appUpdate';
 import { useStore } from '../../stores/useAppStore';
 import { Button, Dialog, IconButton, Menu, Notice } from '../../components/ui';
 import {
@@ -118,6 +119,8 @@ export const ChatComposer = memo(function ChatComposer({
   // Files are read asynchronously, so the limits are checked against the newest list.
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
+  // The text and the files are only here until they are sent.
+  useHoldUpdate(value.trim().length > 0 || attachments.length > 0);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);

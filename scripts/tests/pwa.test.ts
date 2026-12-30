@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { installPlatform } from '../../src/services/install';
 import { VORKEI_MANIFEST } from '../../vite.config';
 import { ROOT, createSuite, isDirectRun, readPngDimensions, readText } from './helpers';
 
@@ -11,7 +12,7 @@ export async function runPwaTests() {
     assert.equal(VORKEI_MANIFEST.name, 'VORKEI');
     assert.equal(VORKEI_MANIFEST.short_name, 'VORKEI');
     assert.equal(VORKEI_MANIFEST.display, 'standalone');
-    assert.equal(VORKEI_MANIFEST.orientation, 'portrait-primary');
+    assert.equal(VORKEI_MANIFEST.orientation, 'any');
     assert.equal(VORKEI_MANIFEST.lang, 'sk');
     assert.equal(VORKEI_MANIFEST.theme_color, '#070708');
     assert.equal(VORKEI_MANIFEST.background_color, '#070708');
@@ -19,10 +20,13 @@ export async function runPwaTests() {
 
   suite.test('All PNG icons exist and have exact required dimensions', () => {
     const expectedSizes: Array<[string, number, number]> = [
-      ['public/icons/icon-192.png', 192, 192],
-      ['public/icons/icon-512.png', 512, 512],
-      ['public/icons/icon-maskable-512.png', 512, 512],
-      ['public/icons/apple-touch-icon.png', 180, 180],
+      ['public/icons/vorkei-32.png', 32, 32],
+      ['public/icons/vorkei-180.png', 180, 180],
+      ['public/images/zdielanie.png', 1200, 630],
+      ...[...VORKEI_MANIFEST.icons, ...VORKEI_MANIFEST.screenshots].map(({ src, sizes }): [string, number, number] => {
+        const [w, h] = sizes.split('x').map(Number);
+        return [`public${src}`, w, h];
+      }),
     ];
     for (const [rel, w, h] of expectedSizes) {
       const full = path.resolve(ROOT, rel);
@@ -50,6 +54,36 @@ export async function runPwaTests() {
     assert.ok(html.includes('apple-touch-icon'), 'Missing apple-touch-icon link');
   });
 
+  suite.test('F7: fonts are part of the app and hold every Slovak letter', () => {
+    const css = readText('src/fonts/fonts.css');
+    for (const place of ['index.html', 'src/index.css', 'src/fonts/fonts.css', 'server/securityHeaders.ts', 'vite.config.ts']) {
+      assert.ok(!/fonts\.(googleapis|gstatic)/.test(readText(place)), `${place} still asks Google for fonts`);
+    }
+    const faces = css.split('@font-face').filter(face => face.includes('unicode-range'));
+    for (const family of ['Plus Jakarta Sans', 'JetBrains Mono']) {
+      const ranges = faces
+        .filter(face => face.includes(`"${family}"`))
+        .flatMap(face => [...face.matchAll(/U\+([0-9A-F]+)(?:-([0-9A-F]+))?/g)])
+        .map(([, from, to]) => [parseInt(from, 16), parseInt(to ?? from, 16)]);
+      for (const letter of 'áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ„“') {
+        const code = letter.codePointAt(0)!;
+        assert.ok(ranges.some(([from, to]) => code >= from && code <= to), `${family} has no „${letter}“`);
+      }
+    }
+  });
+
+  suite.test('F7: every device gets its own way to install', () => {
+    const iPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1';
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+    const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+    assert.equal(installPlatform(iPhone, 5), 'iphone');
+    assert.equal(installPlatform(mac, 5), 'ipad');
+    assert.equal(installPlatform(mac, 0), 'mac-safari');
+    assert.equal(installPlatform('Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36', 5), 'android');
+    assert.equal(installPlatform(chrome, 0), 'desktop');
+    assert.equal(installPlatform('Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 0), 'unsupported');
+  });
+
   suite.test('vite.config.ts enforces NetworkOnly rules for API, OAuth, SSE and Firebase', () => {
     const cfg = readText('vite.config.ts');
     assert.ok(cfg.includes("handler: 'NetworkOnly'"), 'Expected NetworkOnly caching policy');
@@ -75,6 +109,8 @@ export async function runPwaTests() {
     assert.equal(manifest.lang, 'sk');
 
     const sw = fs.readFileSync(distSw, 'utf8');
+    assert.ok(!sw.includes('/images/') && !sw.includes('"images/'), 'Pictures for the installation must not be downloaded by everybody');
+    assert.ok(!/self\.skipWaiting\(\)(?!\})/.test(sw.replace(/\{[^{}]*SKIP_WAITING[^{}]*\}/g, '')), 'A new version must wait for the person');
     assert.ok(sw.includes('NetworkOnly'), 'Expected NetworkOnly in generated dist/sw.js');
     assert.ok(sw.includes('/api/'), 'Expected /api/ guard in generated dist/sw.js');
     assert.ok(sw.includes('/auth/'), 'Expected /auth/ guard in generated dist/sw.js');
