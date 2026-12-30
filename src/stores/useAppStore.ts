@@ -161,7 +161,6 @@ export interface AppState {
   saveStatus: 'dirty' | 'saving' | 'local' | 'server' | 'error' | 'conflict';
   recovery: Recovery | null;
   autoRestoredDraft: { scopeName: string; savedAt: number; length: number } | null;
-  legacyKeyScrubbed: boolean;
   hasMoreMessages: boolean;
   hasMoreSnapshots: boolean;
   loadingOlderMessages: boolean;
@@ -191,7 +190,6 @@ export interface AppState {
   setPromptDraft: (text: string) => void;
   setSettingsOpen: (open: boolean) => void;
   setMobileSidebarOpen: (open: boolean) => void;
-  setLegacyKeyScrubbed: (scrubbed: boolean) => void;
 
   goHome: () => void;
   goEditor: () => void;
@@ -505,7 +503,6 @@ export const useStore = create<AppState>((set, get) => ({
   saveStatus: 'local',
   recovery: null,
   autoRestoredDraft: null,
-  legacyKeyScrubbed: false,
   hasMoreMessages: false,
   hasMoreSnapshots: false,
   loadingOlderMessages: false,
@@ -587,7 +584,6 @@ export const useStore = create<AppState>((set, get) => ({
   setSaveOpenEditor: saveOpenEditor => set({ saveOpenEditor }),
   setSettingsOpen: settingsOpen => set({ settingsOpen }),
   setMobileSidebarOpen: mobileSidebarOpen => set({ mobileSidebarOpen }),
-  setLegacyKeyScrubbed: legacyKeyScrubbed => set({ legacyKeyScrubbed }),
 
   goHome: () => {
     if (!closeEditor(get())) return;

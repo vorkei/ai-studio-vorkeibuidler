@@ -4,7 +4,6 @@ import { Button, IconButton, Menu, Notice, Segmented } from '../../components/ui
 import type { AppKind } from '../../lib/templates';
 import { formatClockTime, formatRelativeTime } from '../../lib/utils';
 import { useDailyUsage } from '../../services/dailyUsage';
-import { clearLegacySessionDraft } from '../../services/persistence/recovery';
 import { useOnline } from '../../services/useOnline';
 import { useStore } from '../../stores/useAppStore';
 import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
@@ -55,10 +54,6 @@ export function LandingPage({ onOpenProjects }: { onOpenProjects: () => void }) 
       setPendingTemplate(null);
     }
   }, [promptDraft]);
-
-  useEffect(() => {
-    clearLegacySessionDraft();
-  }, []);
 
   const submit = () => {
     const value = promptDraft.trim();

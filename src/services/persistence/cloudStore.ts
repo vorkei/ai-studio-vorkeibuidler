@@ -19,7 +19,7 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { db } from '../../lib/firestore';
 import { handleFirestoreError, isQuotaExceededError, OperationType } from '../../lib/firestoreError';
 import type { AuthUser } from '../auth';
 import { validateAndAuthorizeDraft } from '../contracts/validatedClient';

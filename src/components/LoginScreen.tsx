@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { signInWithGoogle } from '../services/auth';
 import { useOnline } from '../services/useOnline';
 import { TEMPLATE_PREVIEWS } from '../features/editor/templatePreviews';
-import { useStore } from '../stores/useAppStore';
 import { AppThumbnail } from './AppThumbnail';
-import { Button, Notice, Wordmark } from './ui';
+import { Button, Notice, Toasts, Wordmark } from './ui';
+import { UpdateNotice } from './UpdateNotice';
 
 const GOOGLE_LOGO = (
   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -28,29 +28,30 @@ const GOOGLE_LOGO = (
 );
 
 interface LoginScreenProps {
-  onAuthenticated?: () => void;
+  legacyDraftRemoved?: boolean;
+  /** Called when the person starts signing in, so the workspace can load meanwhile. */
+  onStart?: () => void;
 }
 
-export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
-  const legacyKeyScrubbed = useStore(s => s.legacyKeyScrubbed);
+export function LoginScreen({ legacyDraftRemoved = false, onStart }: LoginScreenProps) {
   const online = useOnline();
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleGoogleLogin = async () => {
+    onStart?.();
     setBusy(true);
     setErrorMessage(null);
     const result = await signInWithGoogle();
     setBusy(false);
-    if (!result.ok) {
-      setErrorMessage(result.message);
-      return;
-    }
-    onAuthenticated?.();
+    if (!result.ok) setErrorMessage(result.message);
   };
 
   return (
     <main className="h-dvh w-full overflow-y-auto bg-canvas text-ink px-5 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <Toasts items={[]}>
+        <UpdateNotice />
+      </Toasts>
       <div className="min-h-full max-w-6xl mx-auto grid content-center items-center gap-10 lg:gap-16 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="space-y-6 max-w-md">
           <Wordmark className="block text-title" />
@@ -63,7 +64,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
             </p>
           </div>
 
-          {legacyKeyScrubbed && (
+          {legacyDraftRemoved && (
             <Notice tone="ok" role="status">
               Staré nechránené koncepty z prehliadača boli bezpečne odstránené.
             </Notice>
