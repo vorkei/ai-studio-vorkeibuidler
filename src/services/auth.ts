@@ -98,6 +98,13 @@ export async function signInWithGoogle(): Promise<
         message: 'Prehliadač zablokoval vyskakovacie okno. Povoľte pop-up okná pre túto stránku.',
       };
     }
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        ok: false,
+        message:
+          'Na tejto adrese ešte prihlásenie nie je povolené. Ak appku spravuješ, pridaj ju vo Firebase medzi autorizované domény.',
+      };
+    }
     if (code === 'auth/network-request-failed') {
       return { ok: false, message: 'Chyba pripojenia. Skontrolujte internet a skúste znova.' };
     }
