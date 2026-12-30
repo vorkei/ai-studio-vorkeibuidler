@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { GitHubPreview } from '../../shared/contracts';
 
 export interface ExportPlan {
@@ -20,6 +21,12 @@ export function isNothingToExport({ preview, skipped }: ExportPlan): boolean {
 /** What the export will do, before it does anything. */
 export function GitHubChanges({ plan, onToggle }: { plan: ExportPlan; onToggle: (path: string) => void }) {
   const { preview, skipped } = plan;
+  const sectionRef = useRef<HTMLElement>(null);
+  // It appears below the visible part of the window, so it must not be missed.
+  useEffect(() => {
+    sectionRef.current?.focus({ preventScroll: true });
+    sectionRef.current?.scrollIntoView({ block: 'start' });
+  }, []);
   const groups = [
     { title: 'Pridané', color: 'var(--accent)', files: preview.added.map(path => ({ path, note: '' })) },
     {
@@ -35,8 +42,10 @@ export function GitHubChanges({ plan, onToggle }: { plan: ExportPlan; onToggle: 
 
   return (
     <section
+      ref={sectionRef}
+      tabIndex={-1}
       aria-label="Prehľad zmien v repozitári"
-      className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3 text-[12.5px] text-[var(--text)]"
+      className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3 scroll-mt-3 focus:outline-none text-[12.5px] text-[var(--text)]"
     >
       {groups.length === 0 ? (
         <p>V repozitári je už presne táto verzia.</p>

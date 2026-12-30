@@ -56,7 +56,8 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'Pozrieť zmeny' }).click();
 
     const overview = page.getByRole('region', { name: 'Prehľad zmien v repozitári' });
-    await expect(overview).toBeVisible();
+    await expect(overview.getByText('Zatiaľ sa nič nezmenilo.')).toBeInViewport();
+    await expect(overview).toBeFocused();
     expect(bodies.push).toEqual([]);
     expect(bodies.preview[0].branch).toBe('master');
     // The README of the person stays unless they choose otherwise.
