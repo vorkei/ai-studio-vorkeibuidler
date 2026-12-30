@@ -73,7 +73,7 @@ export function subscribeAuthState(callback: (status: AuthStatus) => void): () =
       console.error('Firebase Auth listener error:', errorKind(error));
       callback({
         state: 'unavailable',
-        message: 'Nepodarilo sa overiť prihlásenie. Obnovte stránku a skúste to znova.',
+        message: 'Nepodarilo sa overiť prihlásenie. Obnov stránku a skús to znova.',
       });
     },
   );
@@ -95,7 +95,7 @@ export async function signInWithGoogle(): Promise<
     if (code === 'auth/popup-blocked') {
       return {
         ok: false,
-        message: 'Prehliadač zablokoval vyskakovacie okno. Povoľte pop-up okná pre túto stránku.',
+        message: 'Prehliadač zablokoval vyskakovacie okno. Povoľ ho pre túto stránku a skús to znova.',
       };
     }
     if (code === 'auth/unauthorized-domain') {
@@ -106,9 +106,9 @@ export async function signInWithGoogle(): Promise<
       };
     }
     if (code === 'auth/network-request-failed') {
-      return { ok: false, message: 'Chyba pripojenia. Skontrolujte internet a skúste znova.' };
+      return { ok: false, message: 'Chyba pripojenia. Skontroluj internet a skús to znova.' };
     }
-    return { ok: false, message: 'Prihlásenie cez Google sa nepodarilo. Skúste to znova.' };
+    return { ok: false, message: 'Prihlásenie cez Google sa nepodarilo. Skús to znova.' };
   }
 }
 
