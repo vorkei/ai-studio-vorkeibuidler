@@ -453,3 +453,56 @@ test('F2.10: a project deleted without a connection disappears from the cloud la
   await reload(page);
   expect((await state(page)).projectId).not.toBe(projectId);
 });
+
+/**
+ * A new ID token makes Firestore send a write under way once more, also when the server has taken it already.
+ * The rules refuse the second copy. Tokens are renewed every hour, so a save can meet it at any time.
+ */
+async function renewTokenDuringWrite(page: Page, account: string, part: string, action: () => Promise<void>) {
+  let release = () => {};
+  const held = new Promise<void>(resolve => (release = resolve));
+  let waiting = () => {};
+  const renewing = new Promise<void>(resolve => (waiting = resolve));
+  let hit = false;
+  await page.route(/accounts:lookup/, async route => {
+    const response = await route.fetch();
+    waiting();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.route(/Firestore\/Write\/channel/, async route => {
+    const isWrite = !hit && decodeURIComponent(route.request().postData() ?? '').includes(part);
+    await route.continue();
+    if (!isWrite) return;
+    hit = true;
+    release();
+  });
+  const renewed = page.evaluate(async u => void (await window.__signIn(u)), account);
+  await renewing;
+  await action();
+  await renewed;
+  expect(hit).toBe(true);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
+test('a save that the server took just before the sign-in was renewed counts as saved', async ({ page }) => {
+  const account = user('token');
+  await open(page, account);
+  await generate(page, 'Prvá verzia');
+  await renewTokenDuringWrite(page, account, '/snapshotBodies/', () => generate(page, 'Druhá verzia'));
+  await generate(page, 'Tretia verzia');
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).snapshots).toHaveLength(3);
+});
+
+test('a version deleted just before the sign-in was renewed stays deleted', async ({ page }) => {
+  const account = user('tokdel');
+  await open(page, account);
+  await generate(page, 'Prvá verzia');
+  await generate(page, 'Druhá verzia');
+  const [oldest] = (await state(page)).snapshots.toSorted((a, b) => a.v - b.v);
+  await renewTokenDuringWrite(page, account, '"delete"', async () => {
+    expect(await page.evaluate(id => window.__store.getState().deleteSnapshot(id), oldest.id)).toBe(true);
+  });
+});
