@@ -3,6 +3,7 @@ import http from 'node:http';
 import { app, resetRateLimits } from '../../server';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
+import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
 import { createSuite, isDirectRun } from './helpers';
 
 /** One answer of the fake Gemini server. A missing `status` closes the connection without an end. */
@@ -11,10 +12,12 @@ interface Hop {
   status?: string;
   token?: string;
   httpStatus?: number;
+  usage?: Record<string, number>;
 }
 
 interface ModelRequest {
   system_instruction: string;
+  generation_config: { max_output_tokens?: number };
   input: Array<{ type: string; text?: string }>;
 }
 
@@ -37,6 +40,8 @@ const answer = (html: string) => (request: ModelRequest) => {
 async function generate(
   respond: (request: ModelRequest, hop: number) => Hop,
   body: Record<string, unknown> = {},
+  records = new Map<string, StoredDoc>(),
+  store: ServerStore = createMemoryStore(records),
 ): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number }> {
   const requests: ModelRequest[] = [];
   const model = http.createServer((req, res) => {
@@ -64,7 +69,7 @@ async function generate(
       if (hop.status) {
         send({
           event_type: 'interaction.completed',
-          interaction: { id, status: hop.status, ...(hop.token ? { continuation_token: hop.token } : {}) },
+          interaction: { id, status: hop.status, ...(hop.usage ? { usage: hop.usage } : {}), ...(hop.token ? { continuation_token: hop.token } : {}) },
         });
       }
       res.end();
@@ -82,6 +87,7 @@ async function generate(
   process.env['GEMINI_API_KEY'] = 'test';
   process.env['GOOGLE_GEMINI_BASE_URL'] = await listen(model);
   resetRateLimits();
+  setServerStore(store);
   setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
   try {
     const response = await fetch(`${await listen(api)}/api/generate`, {
@@ -246,6 +252,72 @@ export async function runAiTests() {
   suite.test('an endless text is refused instead of being cut', async () => {
     const { events } = await generate(() => ({ text: ['a'.repeat(40_001)], status: 'completed' }), { intent: 'plan' });
     assertRefused(events, 'dlhý text');
+  });
+
+  const spent = (records: Map<string, StoredDoc>) =>
+    Number([...records].find(([key]) => key.startsWith('cost:'))?.[1]['micros']);
+  const withEnv = async (env: Record<string, string>, fn: () => Promise<void>) => {
+    Object.assign(process.env, env);
+    try {
+      await fn();
+    } finally {
+      for (const name of Object.keys(env)) delete process.env[name];
+    }
+  };
+
+  suite.test('the daily limits stop a request before it reaches the model', async () => {
+    const plan = () => ({ text: ['Plán'], status: 'completed', usage: { total_input_tokens: 10 } });
+    await withEnv({ DAILY_REQUESTS_PER_ACCOUNT: '1' }, async () => {
+      const records = new Map<string, StoredDoc>();
+      assert.equal((await generate(plan, { intent: 'plan' }, records)).status, 200);
+      const second = await generate(plan, { intent: 'plan' }, records);
+      assert.equal(second.status, 429);
+      assert.equal(second.requests.length, 0);
+    });
+    await withEnv({ DAILY_COST_LIMIT_USD: '0.1' }, async () => {
+      const refused = await generate(plan, { intent: 'plan' });
+      assert.equal(refused.status, 429);
+      assert.equal(refused.requests.length, 0);
+    });
+  });
+
+  suite.test('the day is charged with the reported price of every part, and the output is bounded', async () => {
+    const records = new Map<string, StoredDoc>();
+    const { requests } = await generate(
+      (_request, hop) => ({
+        text: ['Plán'],
+        usage: { total_input_tokens: 1000, total_output_tokens: 100, total_thought_tokens: 100 },
+        ...(hop === 0 ? { status: 'requires_continuation', token: 't1' } : { status: 'completed' }),
+      }),
+      { intent: 'plan' },
+      records,
+    );
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].generation_config.max_output_tokens, 65_536);
+    assert.equal(spent(records), 2 * (1000 * 1.5 + 200 * 7.5));
+  });
+
+  suite.test('a call that Google refused is free, a broken one is charged by an estimate', async () => {
+    const refused = new Map<string, StoredDoc>();
+    const { events } = await generate(() => ({ httpStatus: 400 }), {}, refused);
+    assert.equal(events.at(-1)?.type, 'error');
+    assert.equal(spent(refused), 0);
+    const broken = new Map<string, StoredDoc>();
+    await generate(() => ({ text: ['Začiatok'] }), { intent: 'plan' }, broken);
+    assert.ok(spent(broken) > 0 && spent(broken) < 65_536 * 7.5);
+  });
+
+  suite.test('without the shared storage nothing is sent to the model', async () => {
+    const down = async () => {
+      throw new Error('storage down');
+    };
+    const { requests, status } = await generate(() => ({ text: [] }), {}, undefined, {
+      get: down,
+      set: down,
+      transact: down,
+    });
+    assert.equal(status, 503);
+    assert.equal(requests.length, 0);
   });
 
   return suite.run();

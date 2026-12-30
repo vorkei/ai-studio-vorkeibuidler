@@ -16,7 +16,17 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
-import { makeError, requireUser } from './server/http.ts';
+import { logError, makeError, requireUser } from './server/http.ts';
+import { getServerStore } from './server/store.ts';
+import {
+  MAX_OUTPUT_TOKENS,
+  createUsageLimits,
+  estimateReservation,
+  estimateStopped,
+  readUsageConfig,
+  usageCost,
+  type Admission,
+} from './server/usageLimits.ts';
 import { createOutputMarkers, formatOutputMarkers, readGeneratedHtml } from './server/generatedHtml.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -33,6 +43,10 @@ const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   deep: 'high',
 };
 
+/**
+ * A quick brake per address, in this process only. It runs before the sign-in check, so strangers
+ * cannot make the server write to the shared storage. The limits per account are in usageLimits.ts.
+ */
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 20;
 const rateBuckets = new Map<string, number[]>();
@@ -371,17 +385,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
   );
   if (!uid) return;
-  if (!checkRateLimit(`uid:${uid}`)) {
-    res.status(429).json(
-      makeError(
-        'RATE_LIMITED',
-        'Posielaš príliš veľa požiadaviek naraz. Počkaj chvíľu a skús to znova.',
-        true,
-      ),
-    );
-    return;
-  }
-
   const parsed = GenerateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     const fieldErrors = formatZodFieldErrors(parsed.error.issues);
@@ -466,6 +469,43 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     inputParts.push({ type: 'text', text: formatOutputMarkers(markers) });
   }
 
+  const systemInstruction = buildSystemInstruction(hasCurrentHtml, intent);
+  const inputChars = inputParts.reduce(
+    (sum, part) => sum + (part.type === 'text' ? part.text.length : 0),
+    systemInstruction.length,
+  );
+  const imageCount = inputParts.filter(part => part.type === 'image').length;
+
+  const usageConfig = readUsageConfig();
+  const usageLimits = createUsageLimits(getServerStore(), usageConfig);
+  let admission: Admission;
+  try {
+    admission = await usageLimits.admit(uid, estimateReservation(inputChars, imageCount));
+  } catch (err) {
+    logError('[api/generate] Úložisko limitov neodpovedá:', err);
+    res.status(503).json(
+      makeError('INTERNAL_ERROR', 'Tvorba s AI teraz nie je dostupná. Skús to o chvíľu znova.', true),
+    );
+    return;
+  }
+  if (!admission.ok) {
+    const messages = {
+      minute: 'Posielaš príliš veľa požiadaviek naraz. Počkaj chvíľu a skús to znova.',
+      day: `Dnešný limit ${usageConfig.perDay} požiadaviek na AI si už vyčerpal. Skús to znova zajtra.`,
+      cost: 'Dnešný spoločný limit tvorby s AI je vyčerpaný. Skús to znova zajtra.',
+    };
+    res.status(429).json(
+      makeError('RATE_LIMITED', messages[admission.reason], admission.reason === 'minute'),
+    );
+    return;
+  }
+  const { reservation } = admission;
+  if (res.destroyed) {
+    // The person left while the limits were being checked, so nothing is sent to Google.
+    await usageLimits.release(reservation).catch(err => logError('[api/generate]', err));
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -484,6 +524,13 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
   sendSse(res, { type: 'phase', phase: 'text' });
 
+  // What the call cost: finished parts report it, an unfinished part is estimated.
+  let reportedCost = 0;
+  let receivedChars = 0;
+  let partOpen = true;
+  let created = false;
+  let refusedByGoogle = false;
+
   try {
     const ai = new GoogleGenAI({
       apiKey,
@@ -493,10 +540,11 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     const stream = await ai.interactions.create({
       model: MODEL_NAME,
       input: inputParts,
-      system_instruction: buildSystemInstruction(hasCurrentHtml, intent),
+      system_instruction: systemInstruction,
       generation_config: {
         thinking_level: thinkingLevel,
         thinking_summaries: 'auto',
+        max_output_tokens: MAX_OUTPUT_TOKENS,
       },
       store: false,
       stream: true,
@@ -520,13 +568,22 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
       const thoughtEvents = thoughtTracker.handleEvent(event);
       for (const te of thoughtEvents) {
+        if (te.type === 'thought') receivedChars += te.delta.length;
         sendSse(res, te);
       }
 
       if (event.event_type === 'interaction.created') {
         finalStatus = '';
+        created = true;
+        partOpen = true;
       } else if (event.event_type === 'interaction.completed') {
         finalStatus = event.interaction.status;
+        const cost = usageCost(event.interaction.usage);
+        if (cost !== null) {
+          reportedCost += cost;
+          receivedChars = 0;
+          partOpen = false;
+        }
       } else if (event.event_type === 'error') {
         finalStatus = 'failed';
       }
@@ -536,6 +593,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           sendSse(res, closed);
         }
         const chunk = event.delta.text;
+        receivedChars += chunk.length;
 
         if (intent === 'plan') {
           if (suppressedPlanHtml) continue;
@@ -584,7 +642,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
 
     if (abortController.signal.aborted) {
-      if (!res.writableEnded) res.end();
       return;
     }
 
@@ -616,7 +673,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     const refuse = (reason: string, message: string) => {
       console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
       sendSse(res, { type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
-      res.end();
     };
     if (finalStatus !== 'completed') {
       refuse(
@@ -657,7 +713,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           true,
         ),
       });
-      res.end();
       return;
     }
 
@@ -670,16 +725,25 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           ? 'Plán je pripravený bez zmeny kódu.'
           : 'Odpoveď je dokončená bez novej verzie HTML.',
     });
-    res.end();
   } catch (err) {
     if (abortController.signal.aborted) {
-      if (!res.writableEnded) res.end();
       return;
     }
-    console.error('[api/generate] Chyba pri volaní Gemini API:', err);
+    logError('[api/generate] Chyba pri volaní Gemini API:', err);
+    refusedByGoogle = !created;
     sendSse(res, { type: 'error', error: classifyUpstreamError(err) });
-    if (!res.writableEnded) res.end();
   } finally {
+    try {
+      if (refusedByGoogle) await usageLimits.release(reservation);
+      else {
+        const unfinished = partOpen ? estimateStopped(inputChars, imageCount, receivedChars) : 0;
+        await usageLimits.settle(reservation, reportedCost + unfinished);
+      }
+    } catch (err) {
+      // The reserved price stays counted, so the daily limit still holds.
+      logError('[api/generate] Cena sa nedala zapísať:', err);
+    }
+    if (!res.writableEnded) res.end();
     res.off('close', handleDisconnect);
   }
 });

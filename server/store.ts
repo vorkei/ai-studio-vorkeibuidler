@@ -4,6 +4,11 @@ import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' 
 /** `expiresAt` (milliseconds) is required: an expired record counts as missing. */
 export type StoredDoc = { expiresAt: number } & Record<string, string | number | boolean | null | number[]>;
 
+export interface Decision<T> {
+  result: T;
+  writes?: Record<string, StoredDoc | null>;
+}
+
 export interface ServerStore {
   get(key: string): Promise<StoredDoc | null>;
   /** `null` deletes the record. */
@@ -12,10 +17,7 @@ export interface ServerStore {
    * Reads the records and applies the writes as one step, also between several running servers.
    * `decide` can run more than once, so it must not have side effects.
    */
-  transact<T>(
-    keys: string[],
-    decide: (docs: Array<StoredDoc | null>) => { result: T; writes?: Record<string, StoredDoc | null> },
-  ): Promise<T>;
+  transact<T>(keys: string[], decide: (docs: Array<StoredDoc | null>) => Decision<T>): Promise<T>;
 }
 
 /** For development and tests. Everything is lost on restart and nothing is shared between servers. */
@@ -52,7 +54,6 @@ export function createFirestoreStore(
   db = new Firestore({
     projectId: firebaseConfig.projectId,
     databaseId: firebaseConfig.firestoreDatabaseId,
-    preferRest: true,
   }),
 ): ServerStore {
   const ref = (key: string) => db.collection(SERVER_COLLECTION).doc(key);

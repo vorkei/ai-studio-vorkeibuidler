@@ -327,3 +327,15 @@ test.describe('vlastník môže pracovať', () => {
     }
   });
 });
+
+test('záznamy servera sú pre prehliadač zatvorené', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await context.firestore().doc('serverState/usage:x').set({ requests: 1, uid: 'u1' });
+  });
+  for (const db of [as('u1'), anonymous()]) {
+    await assertFails(getDoc(doc(db, 'serverState/usage:x')));
+    await assertFails(getDocs(collection(db, 'serverState')));
+    await assertFails(setDoc(doc(db, 'serverState/usage:x'), { requests: 0 }));
+    await assertFails(deleteDoc(doc(db, 'serverState/usage:x')));
+  }
+});

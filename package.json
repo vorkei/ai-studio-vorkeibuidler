@@ -24,6 +24,7 @@
     "test:firestore": "tsx scripts/tests/firestore.test.ts",
     "test:persistence": "tsx scripts/tests/persistence.test.ts",
     "test:api": "tsx scripts/tests/api.test.ts",
+    "test:limits": "tsx scripts/tests/limits.test.ts",
     "test:github": "tsx scripts/tests/github.test.ts",
     "test:ai": "tsx scripts/tests/ai.test.ts",
     "test:security": "tsx scripts/tests/security.test.ts",
