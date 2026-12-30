@@ -1,3 +1,4 @@
+import { errorKind } from '../../shared/errorKind';
 import { create } from 'zustand';
 import {
   applyThoughtDeltaToSteps,
@@ -556,7 +557,7 @@ export const useStore = create<AppState>((set, get) => ({
           projectTitle: draftProjectTitle,
           promptDraft,
         }).catch(err => {
-          console.warn('Synchronizácia Home konceptu do cloudu zlyhala:', err);
+          console.warn('Synchronizácia Home konceptu do cloudu zlyhala:', errorKind(err));
         });
       }, delayMs);
     }
@@ -1103,7 +1104,7 @@ export const useStore = create<AppState>((set, get) => ({
           }
           return;
         }
-        console.error('Chyba pri streamovaní /api/generate:', err);
+        console.error('Chyba pri streamovaní /api/generate:', errorKind(err));
         const offlineHint =
           typeof navigator !== 'undefined' && navigator.onLine === false
             ? 'Stratilo sa internetové pripojenie. Skontroluj sieť a skús to znova.'
@@ -1214,7 +1215,7 @@ export const useStore = create<AppState>((set, get) => ({
         set(state => withLoadedBody(state, id, body));
       })
       .catch(err => {
-        console.warn('Načítanie tela snímky zlyhalo:', err);
+        console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
         get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
       })
       .finally(() => {
@@ -1262,7 +1263,7 @@ export const useStore = create<AppState>((set, get) => ({
         applyRestore(body);
       })
       .catch(err => {
-        console.warn('Obnova tela snímky zlyhala:', err);
+        console.warn('Obnova tela snímky zlyhala:', errorKind(err));
         get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
       })
       .finally(() => {
@@ -1289,7 +1290,7 @@ export const useStore = create<AppState>((set, get) => ({
       set(state => withLoadedBody(state, id, body));
       return body.html;
     } catch (err) {
-      console.warn('Načítanie tela snímky zlyhalo:', err);
+      console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
       get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
       return null;
     } finally {
@@ -1310,7 +1311,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (scope.kind === 'account' && scope.userId) {
       // Targeted single-field update on compact metadata doc (never rewrites project or HTML body).
       void updateCloudSnapshotPin(scope.userId, get().projectId, id, nextPinned).catch(err => {
-        console.warn('Aktualizácia pripnutia v cloude zlyhala:', err);
+        console.warn('Aktualizácia pripnutia v cloude zlyhala:', errorKind(err));
         set(state => ({
           snapshots: state.snapshots.map(item => (item.id === id ? { ...item, pinned: !nextPinned } : item)),
         }));
@@ -1340,7 +1341,7 @@ export const useStore = create<AppState>((set, get) => ({
           get().toast('Popis verzie upravený', 'ok');
         })
         .catch(err => {
-          console.warn('Premenovanie verzie v cloude zlyhalo:', err);
+          console.warn('Premenovanie verzie v cloude zlyhalo:', errorKind(err));
           set(state => ({
             snapshots: state.snapshots.map(item =>
               item.id === id ? { ...item, prompt: prevPrompt } : item,
@@ -1387,7 +1388,7 @@ export const useStore = create<AppState>((set, get) => ({
         get().toast(`Verzia v${target.v} odstránená`, 'ok');
         return true;
       } catch (err) {
-        console.warn('Odstránenie verzie z cloudu zlyhalo:', err);
+        console.warn('Odstránenie verzie z cloudu zlyhalo:', errorKind(err));
         set({
           snapshots: prevSnapshots,
           vfs: prevVfs,
@@ -1610,7 +1611,7 @@ export const useStore = create<AppState>((set, get) => ({
           return;
         }
       } catch (err) {
-        console.warn('Cloud obnova zlyhala, prepínam na lokálny záložný režim:', err);
+        console.warn('Cloud obnova zlyhala, prepínam na lokálny záložný režim:', errorKind(err));
       }
     }
 
@@ -1896,7 +1897,7 @@ export const useStore = create<AppState>((set, get) => ({
           return !err;
         } catch (cloudErr) {
           cloudSyncPendingProjects.add(current.projectId);
-          console.warn('Cloud uloženie zlyhalo, kópia zostáva uložená lokálne:', cloudErr);
+          console.warn('Cloud uloženie zlyhalo, kópia zostáva uložená lokálne:', errorKind(cloudErr));
           if (active() && latest) {
             set({ saveStatus: err ? 'error' : 'local' });
             get().toast(
@@ -1972,7 +1973,7 @@ export const useStore = create<AppState>((set, get) => ({
         };
       });
     } catch (err) {
-      console.warn('Načítanie starších správ zlyhalo:', err);
+      console.warn('Načítanie starších správ zlyhalo:', errorKind(err));
       set({ loadingOlderMessages: false });
       get().toast('Staršie správy sa nepodarilo načítať.', 'warn');
     }
@@ -2000,7 +2001,7 @@ export const useStore = create<AppState>((set, get) => ({
         };
       });
     } catch (err) {
-      console.warn('Načítanie starších verzií zlyhalo:', err);
+      console.warn('Načítanie starších verzií zlyhalo:', errorKind(err));
       set({ loadingOlderSnapshots: false });
       get().toast('Staršie verzie sa nepodarilo načítať.', 'warn');
     }
@@ -2316,7 +2317,7 @@ export function finishDeletions(): Promise<void> {
         if (persistenceScope().epoch !== epoch) return;
         await removeLocalProject(id);
       } catch (err) {
-        console.warn('Vymazanie projektu v cloude sa zopakuje neskôr:', err);
+        console.warn('Vymazanie projektu v cloude sa zopakuje neskôr:', errorKind(err));
       }
     }
   });
@@ -2361,7 +2362,7 @@ async function syncOtherPendingProjects(
       if (result.ok) await markCloudSynced(id, cloudMeta, local.project.updatedAt);
       else if (result.deleted) await rememberDeletedElsewhere(id, meta.title);
     } catch (err) {
-      console.warn('Čakajúci projekt sa zatiaľ nepodarilo odoslať do cloudu:', err);
+      console.warn('Čakajúci projekt sa zatiaľ nepodarilo odoslať do cloudu:', errorKind(err));
     }
   }
 }

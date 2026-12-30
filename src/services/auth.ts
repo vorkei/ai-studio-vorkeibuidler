@@ -1,3 +1,4 @@
+import { errorKind } from '../../shared/errorKind';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -75,7 +76,7 @@ export function subscribeAuthState(callback: (status: AuthStatus) => void): () =
       });
     },
     error => {
-      console.error('Firebase Auth listener error:', error);
+      console.error('Firebase Auth listener error:', errorKind(error));
       callback({
         state: 'unavailable',
         message: 'Nepodarilo sa overiť prihlásenie. Obnovte stránku a skúste to znova.',

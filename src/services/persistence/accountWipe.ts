@@ -1,3 +1,4 @@
+import { errorKind } from '../../../shared/errorKind';
 import { deleteLocalDatabase } from './localDatabase';
 
 /** Accounts whose data must disappear from this browser. It survives a closed tab, so nothing stays half done. */
@@ -44,7 +45,7 @@ export async function finishPendingWipes(): Promise<void> {
   if (typeof window === 'undefined') return;
   for (const name of readPending()) {
     await wipeAccount(name).catch(err => {
-      console.warn('Dáta odhláseného účtu sa vymažú pri ďalšom spustení:', err instanceof Error ? err.name : '');
+      console.warn('Dáta odhláseného účtu sa vymažú pri ďalšom spustení:', errorKind(err));
     });
   }
 }

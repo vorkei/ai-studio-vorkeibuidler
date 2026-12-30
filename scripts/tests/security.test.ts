@@ -15,6 +15,7 @@ import {
   renderOAuthCallbackHtml,
   verifySessionCookieValue,
 } from '../../server/oauthHelpers';
+import { OperationType, handleFirestoreError, isQuotaExceededError } from '../../src/lib/firestoreError';
 import { sanitizeActivitySteps } from '../../src/services/persistence/activityCache';
 import { ROOT, collectFiles, createSuite, isDirectRun, readText } from './helpers';
 
@@ -206,6 +207,38 @@ export async function runSecurityTests() {
     assert.equal(isAllowedGenerateOrigin(undefined, 'localhost:3000', 'cross-site'), false);
     assert.equal(isAllowedGenerateOrigin('http://127.0.0.1:4123', '127.0.0.1:4123', 'same-origin'), true);
     assert.equal(isAllowedGenerateOrigin('javascript:alert(1)', 'localhost:3000'), false);
+  });
+
+  suite.test('logs and messages about the cloud carry only the kind of the error, never whose data it was', () => {
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+    let thrown: unknown;
+    try {
+      const error = Object.assign(new Error('Missing permissions for users/uid-tajne by osoba@example.com'), {
+        name: 'FirebaseError',
+        code: 'permission-denied',
+      });
+      handleFirestoreError(error, OperationType.GET, 'users/uid-tajne/projects/p1');
+    } catch (err) {
+      thrown = err;
+    } finally {
+      console.error = original;
+    }
+    const said = `${lines.join(' ')} ${String(thrown)}`;
+    assert.doesNotMatch(said, /tajne|osoba/);
+    assert.match(lines.join(' '), /get .*permission-denied/);
+    assert.equal((thrown as { code?: string }).code, 'permission-denied', 'volajúci stále rozozná druh chyby');
+
+    const quota = Object.assign(new Error('Quota exceeded.'), { code: 'resource-exhausted' });
+    assert.throws(() => handleFirestoreError(quota, OperationType.WRITE, 'users/u'), isQuotaExceededError);
+
+    // A whole error can hold a path with the account id, an e-mail or a token.
+    const wholeError = /console\.(?:error|warn|log|info)\([^;]*,\s*(?:err|error|cloudErr|e)\s*\)/;
+    for (const file of [...collectFiles(path.join(ROOT, 'src'), ['.ts', '.tsx']), ...collectFiles(path.join(ROOT, 'server'), ['.ts'])]) {
+      assert.doesNotMatch(readText(file), wholeError, `${file} vypisuje celú chybu`);
+    }
+    assert.doesNotMatch(readText('src/services/contracts/validatedClient.ts'), /console\.\w+\([^)]*ownerScope: /);
   });
 
   return suite.run();

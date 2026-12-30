@@ -1,3 +1,4 @@
+import { errorKind } from '../../shared/errorKind';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
@@ -79,7 +80,7 @@ export function AppShell() {
       setAuthState(status);
       if (status.state === 'authenticated' && status.emailVerified) {
         void upsertUserProfile(status.user).catch(err => {
-          console.warn('Profil sa nepodarilo zosynchronizovať:', err);
+          console.warn('Profil sa nepodarilo zosynchronizovať:', errorKind(err));
         });
       }
       if (status.state === 'anonymous') {
@@ -190,7 +191,7 @@ export function AppShell() {
           }
         }
       } catch (err) {
-        console.warn('Synchronizácia po obnovení pripojenia zlyhala:', err);
+        console.warn('Synchronizácia po obnovení pripojenia zlyhala:', errorKind(err));
       } finally {
         syncingRef.current = false;
       }

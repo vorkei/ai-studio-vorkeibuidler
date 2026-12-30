@@ -1,3 +1,4 @@
+import { errorKind } from '../../../shared/errorKind';
 import type { StoredFile, StoredProject, StoredSnapshot } from './db';
 
 /** Everything this device keeps about one project. */
@@ -206,7 +207,7 @@ function database(name: string): Promise<ProjectDatabase> {
         return next;
       } catch (err) {
         // Private mode, disabled storage or a failed move: the old copy is still complete.
-        console.warn('IndexedDB nie je dostupná, projekty ostávajú v localStorage:', err);
+        console.warn('IndexedDB nie je dostupná, projekty ostávajú v localStorage:', errorKind(err));
         return openLegacy(name);
       }
     })();
@@ -232,7 +233,7 @@ export async function editProject(name: string | null, id: string, edit: EditPro
     await (await database(name)).edit(id, edit);
     return true;
   } catch (err) {
-    console.warn('Zápis do lokálneho úložiska zlyhal:', err);
+    console.warn('Zápis do lokálneho úložiska zlyhal:', errorKind(err));
     return false;
   }
 }

@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import type { ApiErrorResponse } from '../shared/contracts/schemas.ts';
+import { errorKind } from '../shared/errorKind.ts';
 import { readBearerToken, verifyIdToken } from './firebaseAuth.ts';
 
 export function makeError(
@@ -39,9 +40,7 @@ export async function requireUser(req: Request, res: Response, signInMessage: st
  * e-mails, so they never reach the log.
  */
 export function logError(where: string, err: unknown): void {
-  const { name, status, code } = (err ?? {}) as { name?: unknown; status?: unknown; code?: unknown };
-  const parts = [name, status, code].filter(part => typeof part === 'string' || typeof part === 'number');
-  console.error(where, parts.join(' ') || 'neznáma chyba');
+  console.error(where, errorKind(err));
 }
 
 /** Reads a JSON body up to the limit; otherwise answers the request itself and returns false. */
