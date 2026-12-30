@@ -86,6 +86,8 @@ export function Workspace() {
   const goHome = useStore(s => s.goHome);
   const manualSnapshot = useStore(s => s.manualSnapshot);
   const saveEditedCode = useStore(s => s.saveEditedCode);
+  const setSaveOpenEditor = useStore(s => s.setSaveOpenEditor);
+  const retryGeneration = useStore(s => s.retryGeneration);
   const duplicateProject = useStore(s => s.duplicateProject);
   const setTab = useStore(s => s.setTab);
   const backToLive = useStore(s => s.backToLive);
@@ -113,7 +115,11 @@ export function Workspace() {
 
   const accountScope = persistenceScope().databaseName ?? 'locked';
   const isolationKey = `${accountScope}:${projectId}`;
-  const bridgeToken = useMemo(() => createBridgeToken(), [isolationKey]);
+  // A fresh token for every account and project, so an old preview can never talk to a new one.
+  const { bridgeToken } = useMemo(
+    () => ({ isolationKey, bridgeToken: createBridgeToken() }),
+    [isolationKey],
+  );
 
   const [mobilePane, setMobilePane] = useState<MobilePane>('chat');
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
@@ -209,8 +215,8 @@ export function Workspace() {
     return activeFiles.find(f => f.name === activeFileName)?.content ?? html ?? '';
   }, [activeFileName, codeDrafts, activeFiles, html]);
 
-  const commitCodeEdits = useCallback(() => {
-    if (!hasUnsavedCode) return;
+  const commitCodeEdits = useCallback((): boolean => {
+    if (!hasUnsavedCode) return true;
     const nextFiles: VfsFile[] = activeFiles.map(f => ({
       ...f,
       content: f.name in codeDrafts ? codeDrafts[f.name] : f.content,
@@ -224,7 +230,14 @@ export function Workspace() {
       setEditNote('');
       setPendingAction(null);
     }
+    return Boolean(created);
   }, [hasUnsavedCode, activeFiles, codeDrafts, html, editNote, saveEditedCode]);
+
+  useEffect(() => {
+    if (!hasUnsavedCode) return;
+    setSaveOpenEditor(commitCodeEdits);
+    return () => setSaveOpenEditor(null);
+  }, [hasUnsavedCode, commitCodeEdits, setSaveOpenEditor]);
 
   const discardCodeEdits = useCallback(() => {
     setCodeDrafts({});
@@ -796,6 +809,7 @@ export function Workspace() {
                 streamingPhase={streamingPhase}
                 previewCard={previewCardMeta}
                 onGenerateFromPlan={handleGenerateFromPlan}
+                onRetry={retryGeneration}
               />
               <ChatComposer
                 projectId={projectId}

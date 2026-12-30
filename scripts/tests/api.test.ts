@@ -6,7 +6,10 @@ import {
   createThoughtStreamTracker,
   extractThoughtSummaryText,
   resetRateLimits,
+  setTokenVerifier,
 } from '../../server';
+import { createFirebaseTokenVerifier } from '../../server/firebaseAuth';
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { createSuite, isDirectRun } from './helpers';
 
 async function withEphemeralServer<T>(fn: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -36,26 +39,98 @@ export async function runApiTests() {
   suite.test('buildSystemInstruction enforces strict behavior for plan, code and auto modes', () => {
     const planSys = buildSystemInstruction(true, 'plan');
     assert.ok(planSys.includes('REŽIM PLÁNOVANIA'));
-    assert.ok(planSys.includes('NIKDY nevypisuj oddeľovač <<<VORKEI_HTML>>>'));
+    assert.ok(planSys.includes('NIKDY nevypisuj oddeľovače'));
     assert.ok(planSys.includes('currentHtml'));
 
     const codeSys = buildSystemInstruction(false, 'code');
-    assert.ok(codeSys.includes('<<<VORKEI_HTML>>>'));
-    assert.ok(codeSys.includes('<<<VORKEI_END>>>'));
+    assert.ok(codeSys.includes('začiatočný oddeľovač'));
+    assert.ok(codeSys.includes('koncový oddeľovač'));
     assert.ok(!codeSys.includes('REŽIM PLÁNOVANIA'));
 
     const autoSys = buildSystemInstruction(true, 'auto');
     assert.ok(autoSys.includes('AUTOMATICKÝ REŽIM'));
-    assert.ok(autoSys.includes('<<<VORKEI_HTML>>>'));
+    assert.ok(autoSys.includes('začiatočný oddeľovač'));
     assert.ok(autoSys.includes('REŽIM ITERATÍVNEJ ÚPRAVY'));
   });
 
+  suite.test('POST /api/generate refuses callers without a valid Firebase ID token', async () => {
+    const project = 'vorkei-test';
+    const mine = await generateKeyPair('RS256');
+    const foreign = await generateKeyPair('RS256');
+    const jwk = { ...(await exportJWK(mine.publicKey)), kid: 'k1', alg: 'RS256' };
+    setTokenVerifier(createFirebaseTokenVerifier(project, createLocalJWKSet({ keys: [jwk] })));
+
+    const sign = (over: { aud?: string; exp?: number; verified?: boolean; key?: typeof mine.privateKey } = {}) => {
+      const at = Math.floor(Date.now() / 1000);
+      return new SignJWT({ email_verified: over.verified ?? true })
+        .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+        .setSubject('user-1')
+        .setAudience(over.aud ?? project)
+        .setIssuer(`https://securetoken.google.com/${over.aud ?? project}`)
+        .setIssuedAt(at - 7200)
+        .setExpirationTime(over.exp ?? at + 600)
+        .sign(over.key ?? mine.privateKey);
+    };
+    const hour = Math.floor(Date.now() / 1000) - 3600;
+    const cases: Array<[string, string | null, number]> = [
+      ['no token', null, 401],
+      ['garbage', 'abc', 401],
+      ['expired', await sign({ exp: hour }), 401],
+      ['another project', await sign({ aud: 'other' }), 401],
+      ['another signer', await sign({ key: foreign.privateKey }), 401],
+      ['unverified e-mail', await sign({ verified: false }), 401],
+      ['valid', await sign(), 400],
+    ];
+    const previousKey = process.env['GEMINI_API_KEY'];
+    delete process.env['GEMINI_API_KEY'];
+    try {
+      await withEphemeralServer(async baseUrl => {
+        const post = (token: string | null, prompt: string) =>
+          fetch(`${baseUrl}/api/generate`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ projectId: 'p1', prompt, intent: 'plan' }),
+          });
+        for (const [name, token, status] of cases) {
+          // An empty prompt shows that only the valid caller gets past sign-in to validation.
+          const res = await post(token, ' ');
+          assert.equal(res.status, status, name);
+          if (status === 401) {
+            assert.equal(((await res.json()) as { code: string }).code, 'UNAUTHORIZED', name);
+          }
+        }
+        assert.equal((await post(null, 'Vytvor appku')).status, 401);
+      });
+
+      setTokenVerifier(
+        createFirebaseTokenVerifier(project, async () => {
+          throw new TypeError('fetch failed');
+        }),
+      );
+      const token = await sign();
+      await withEphemeralServer(async baseUrl => {
+        const res = await fetch(`${baseUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ projectId: 'p1', prompt: 'x', intent: 'plan' }),
+        });
+        assert.equal(res.status, 503, 'key outage must not sign people out');
+      });
+    } finally {
+      if (previousKey !== undefined) process.env['GEMINI_API_KEY'] = previousKey;
+    }
+  });
+
   suite.test('POST /api/generate validates empty prompt, invalid intent, oversized HTML and malformed JSON', async () => {
+    setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
     await withEphemeralServer(async baseUrl => {
       // Empty prompt -> 400 VALIDATION_ERROR
       const emptyRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
         body: JSON.stringify({ projectId: 'p1', prompt: '   ', mode: 'fast', intent: 'plan' }),
       });
       assert.equal(emptyRes.status, 400);
@@ -70,7 +145,7 @@ export async function runApiTests() {
       // Foreign / null Origin and cross-site Sec-Fetch-Site -> 403 UNAUTHORIZED
       const evilOriginRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test', Origin: 'https://evil.example' },
         body: JSON.stringify({ projectId: 'p1', prompt: 'Vytvor appku', intent: 'plan' }),
       });
       assert.equal(evilOriginRes.status, 403);
@@ -80,14 +155,14 @@ export async function runApiTests() {
 
       const nullOriginRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: 'null' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test', Origin: 'null' },
         body: JSON.stringify({ projectId: 'p1', prompt: 'Vytvor appku', intent: 'plan' }),
       });
       assert.equal(nullOriginRes.status, 403);
 
       const crossSiteRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test', 'Sec-Fetch-Site': 'cross-site' },
         body: JSON.stringify({ projectId: 'p1', prompt: 'Vytvor appku', intent: 'plan' }),
       });
       assert.equal(crossSiteRes.status, 403);
@@ -95,7 +170,7 @@ export async function runApiTests() {
       // Matching same-host Origin passes origin guard and proceeds to validation
       const sameOriginRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test', Origin: baseUrl },
         body: JSON.stringify({ projectId: 'p1', prompt: '   ', intent: 'plan' }),
       });
       assert.equal(sameOriginRes.status, 400);
@@ -103,7 +178,7 @@ export async function runApiTests() {
       // Invalid intent -> 400 VALIDATION_ERROR
       const badIntentRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
         body: JSON.stringify({ projectId: 'p1', prompt: 'Vytvor appku', intent: 'hack' }),
       });
       assert.equal(badIntentRes.status, 400);
@@ -114,7 +189,7 @@ export async function runApiTests() {
       // Oversized currentHtml -> 413 PAYLOAD_TOO_LARGE
       const hugeRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
         body: JSON.stringify({
           projectId: 'p1',
           prompt: 'Uprav dizajn',
@@ -130,7 +205,7 @@ export async function runApiTests() {
       // Malformed JSON -> 400 VALIDATION_ERROR
       const badJsonRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
         body: '{invalid-json',
       });
       assert.equal(badJsonRes.status, 400);

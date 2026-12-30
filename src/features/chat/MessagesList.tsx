@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowDown, ClipboardList, Code2, Eye, Pencil } from 'lucide-react';
+import { ArrowDown, ClipboardList, Code2, Eye, Pencil, RotateCcw } from 'lucide-react';
 import type { Message } from '../../stores/useAppStore';
 import { useMessageList } from './ChatProvider';
 import { useDisableFade } from './DisableFadeProvider';
@@ -171,6 +171,7 @@ export interface MessagesListProps {
   emptyText?: string;
   previewCard?: EmbeddedPreviewMeta | null;
   onGenerateFromPlan?: (planText: string) => void;
+  onRetry?: () => void;
 }
 
 const JUMP_TO_END_THRESHOLD_PX = 80;
@@ -183,6 +184,7 @@ export function MessagesList({
   emptyText = 'Zatiaľ žiadne správy. Opíš, čo chceš vytvoriť alebo upraviť.',
   previewCard = null,
   onGenerateFromPlan,
+  onRetry,
 }: MessagesListProps) {
   const { listRef, distanceFromEnd, handleScroll, scrollToEnd } = useMessageList();
   const { markManySeen } = useDisableFade();
@@ -256,6 +258,8 @@ export function MessagesList({
     prevGeneratingRef.current = generating;
   }, [generating, messages, markManySeen]);
 
+  const lastMessage = messages[messages.length - 1];
+  const unanswered = !generating && (lastMessage?.role === 'user' || Boolean(lastMessage?.failed));
   const showJumpToEnd = messages.length > 0 && distanceFromEnd > JUMP_TO_END_THRESHOLD_PX;
 
   return (
@@ -294,6 +298,22 @@ export function MessagesList({
               />
             );
           })
+        )}
+
+        {unanswered && onRetry && (
+          <div className="flex flex-wrap items-center gap-2.5 px-1">
+            {lastMessage?.role === 'user' && (
+              <span className="text-[12.5px] text-[var(--muted)]">Na toto zadanie ešte neprišla odpoveď.</span>
+            )}
+            <button
+              type="button"
+              onClick={onRetry}
+              className="min-h-[44px] px-4 rounded-[999px] border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[13px] font-semibold text-[var(--text)] inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              Skúsiť znova
+            </button>
+          </div>
         )}
 
         {/* Embedded preview card matching reference prototype when a version is ready */}

@@ -276,7 +276,7 @@ function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^```/.test(lines[i]) &&
+      !lines[i].startsWith('```') &&
       !/^[-*]\s+/.test(lines[i]) &&
       !/^\d+\.\s+/.test(lines[i])
     ) {

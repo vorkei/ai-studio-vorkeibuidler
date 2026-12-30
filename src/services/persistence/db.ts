@@ -1,3 +1,5 @@
+import { clearProjects, listProjects, readProject } from './localDatabase';
+
 export type PersistenceScopeInput =
   | { kind: 'locked' }
   | { kind: 'pilot' }
@@ -18,6 +20,12 @@ export interface StoredProject {
   liveSnapshotId: string | null;
   publishedUrl: string | null;
   isPublic: boolean;
+  /** True while this device holds changes the cloud has not confirmed. */
+  cloudPending?: boolean;
+  /** Shared fields as they were at the last confirmed cloud save. */
+  cloudMeta?: { title: string; isPublic: boolean; liveSnapshotId: string | null };
+  /** Deleted on another device while this one still held unsent changes; never uploaded again. */
+  deletedElsewhere?: boolean;
   remoteRevision?: number;
   remoteSnapshotIds?: Record<string, string>;
   conversation?: Array<{
@@ -50,15 +58,6 @@ export interface StoredFile {
   revision: number;
 }
 
-interface ScopedDatabaseRecord {
-  projects: Record<string, StoredProject>;
-  snapshots: Record<string, StoredSnapshot[]>;
-  files: Record<string, StoredFile[]>;
-  meta: Record<string, unknown>;
-}
-
-const DB_PREFIX = 'vorkei_scoped_db::';
-
 let currentScope: PersistenceScope = {
   kind: 'locked',
   databaseName: null,
@@ -88,58 +87,16 @@ export function selectPersistenceScope(input: PersistenceScopeInput): boolean {
   return true;
 }
 
-function emptyDb(): ScopedDatabaseRecord {
-  return { projects: {}, snapshots: {}, files: {}, meta: {} };
-}
-
-export function readScopedDb(databaseName: string | null = currentScope.databaseName): ScopedDatabaseRecord {
-  if (!databaseName || typeof window === 'undefined') return emptyDb();
-  try {
-    const raw = window.localStorage.getItem(DB_PREFIX + databaseName);
-    if (!raw) return emptyDb();
-    const parsed = JSON.parse(raw) as Partial<ScopedDatabaseRecord>;
-    return {
-      projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-      snapshots: parsed.snapshots && typeof parsed.snapshots === 'object' ? parsed.snapshots : {},
-      files: parsed.files && typeof parsed.files === 'object' ? parsed.files : {},
-      meta: parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {},
-    };
-  } catch {
-    return emptyDb();
-  }
-}
-
-export function writeScopedDb(data: ScopedDatabaseRecord, databaseName: string | null = currentScope.databaseName): boolean {
-  if (!databaseName || typeof window === 'undefined') return false;
-  try {
-    window.localStorage.setItem(DB_PREFIX + databaseName, JSON.stringify(data));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function loadProjects(): Promise<StoredProject[]> {
-  if (!currentScope.databaseName) return [];
-  const db = readScopedDb(currentScope.databaseName);
-  return Object.values(db.projects).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const projects = await listProjects(currentScope.databaseName);
+  return projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-export async function loadSnapshot(snapshotId: string): Promise<StoredSnapshot | null> {
-  if (!currentScope.databaseName) return null;
-  const db = readScopedDb(currentScope.databaseName);
-  for (const list of Object.values(db.snapshots)) {
-    const found = list.find(item => item.id === snapshotId);
-    if (found) return found;
-  }
-  return null;
+export async function loadSnapshot(projectId: string, snapshotId: string): Promise<StoredSnapshot | null> {
+  const record = await readProject(currentScope.databaseName, projectId);
+  return record?.snapshots.find(item => item.id === snapshotId) ?? null;
 }
 
-export function clearCurrentAccountData(): void {
-  if (!currentScope.databaseName || typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(DB_PREFIX + currentScope.databaseName);
-  } catch {
-    /* ignore */
-  }
+export async function clearCurrentAccountData(): Promise<void> {
+  await clearProjects(currentScope.databaseName);
 }

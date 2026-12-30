@@ -66,6 +66,7 @@ export interface CheckpointSource {
     role: 'user' | 'assistant';
     text: string;
     done?: boolean;
+    failed?: boolean;
     intent?: 'plan' | 'code' | 'auto';
     steps?: ActivityStep[];
   }>;
@@ -179,7 +180,7 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
       ? {
           snapshots: state.snapshots.length > 0 ? state.snapshots : undefined,
           messages: state.messages.length > 0
-            ? state.messages.map(({ id, role, text, done, intent, steps }) => {
+            ? state.messages.filter(m => m.done !== false && !m.failed).map(({ id, role, text, done, intent, steps }) => {
                 const safeSteps = steps && steps.length > 0 ? sanitizeActivitySteps(steps) : [];
                 return {
                   id,

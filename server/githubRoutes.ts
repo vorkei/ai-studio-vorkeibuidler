@@ -71,7 +71,7 @@ async function githubRequest<T>(
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'VORKEI-App',
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
+      ...init?.headers,
     },
   });
 

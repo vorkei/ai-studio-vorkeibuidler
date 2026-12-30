@@ -2,7 +2,9 @@ import { runUnitTests } from './tests/unit.test';
 import { runContractsTests } from './tests/contracts.test';
 import { runPwaTests } from './tests/pwa.test';
 import { runFirestoreTests } from './tests/firestore.test';
+import { runPersistenceTests } from './tests/persistence.test';
 import { runApiTests } from './tests/api.test';
+import { runAiTests } from './tests/ai.test';
 import { runSecurityTests } from './tests/security.test';
 import { runLoadTests } from './tests/load.test';
 import { runUiTests } from './tests/ui.test';
@@ -15,7 +17,9 @@ async function main() {
     runContractsTests,
     runPwaTests,
     runFirestoreTests,
+    runPersistenceTests,
     runApiTests,
+    runAiTests,
     runSecurityTests,
     runLoadTests,
     runUiTests,

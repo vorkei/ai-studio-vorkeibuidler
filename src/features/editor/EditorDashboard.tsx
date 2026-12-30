@@ -29,7 +29,8 @@ const ITEMS: Array<{ kind: AppKind; icon: typeof Globe; prompt: string }> = [
 ];
 
 export function EditorDashboard() {
-  const generate = useStore(s => s.generate);
+  const generateInNewProject = useStore(s => s.generateInNewProject);
+  const setSaveOpenEditor = useStore(s => s.setSaveOpenEditor);
   const goHome = useStore(s => s.goHome);
   const setMode = useStore(s => s.setMode);
   const saveEditedCode = useStore(s => s.saveEditedCode);
@@ -70,6 +71,12 @@ export function EditorDashboard() {
     }
     return false;
   }, [hasUnsaved, codeDraft, editNote, saveEditedCode]);
+
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    setSaveOpenEditor(commitEdits);
+    return () => setSaveOpenEditor(null);
+  }, [hasUnsaved, commitEdits, setSaveOpenEditor]);
 
   const guardUnsaved = useCallback(
     (label: string, run: () => void) => {
@@ -229,7 +236,7 @@ export function EditorDashboard() {
                   <button
                     type="button"
                     onClick={() =>
-                      guardUnsaved(`použiť šablónu ${info.name}`, () => generate(item.prompt, item.kind))
+                      guardUnsaved(`použiť šablónu ${info.name}`, () => void generateInNewProject(item.prompt, item.kind))
                     }
                     className="min-h-[36px] px-4 rounded-[999px] bg-[var(--accent)] hover:opacity-92 text-[var(--accent-ink)] text-[12.5px] font-semibold whitespace-nowrap transition-opacity"
                   >
@@ -349,7 +356,7 @@ export function EditorDashboard() {
             const item = ITEMS.find(entry => entry.kind === kind);
             if (item) {
               guardUnsaved(`použiť šablónu ${KIND_INFO[item.kind].name}`, () =>
-                generate(item.prompt, item.kind),
+                void generateInNewProject(item.prompt, item.kind),
               );
             }
           }
