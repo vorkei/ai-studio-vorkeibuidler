@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { selectPersistenceScope, type StoredProject, type StoredSnapshot } from '../../src/services/persistence/db';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { loadProjects, selectPersistenceScope, type StoredProject, type StoredSnapshot } from '../../src/services/persistence/db';
 import {
   listPendingLocalProjects,
   markCloudSynced,
@@ -7,6 +8,7 @@ import {
   readLocalWorkspace,
   removeLocalProject,
 } from '../../src/services/persistence/projectStore';
+import { forgetOpenDatabases } from '../../src/services/persistence/localDatabase';
 import { completeSnapshotBodies, mergeWorkspaces, settleWithin } from '../../src/services/persistence/reconcile';
 import { createSuite, isDirectRun } from './helpers';
 
@@ -19,24 +21,51 @@ const project = (over: Partial<StoredProject> = {}): StoredProject => ({
   id: 'p1', title: 'T', createdAt: 1, updatedAt: 1, liveSnapshotId: null, publishedUrl: null, isPublic: false, ...over,
 });
 
-async function withLocalStorage(fn: () => Promise<void>): Promise<void> {
+interface Browser {
+  data: Map<string, string>;
+  /** Opens the storage again as a freshly loaded page would. */
+  reload: () => void;
+}
+
+/** Runs `fn` with a browser storage; without `indexedDB` it behaves like a private window that has none. */
+async function withBrowser(options: { indexedDB: boolean }, fn: (browser: Browser) => Promise<void>): Promise<void> {
   const data = new Map<string, string>();
-  const storage = {
+  const localStorage = {
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => void data.set(k, v),
     removeItem: (k: string) => void data.delete(k),
   };
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { value: { localStorage: storage }, configurable: true });
+  Object.defineProperty(globalThis, 'window', {
+    value: { localStorage, ...(options.indexedDB ? { indexedDB: new IDBFactory() } : {}) },
+    configurable: true,
+  });
+  forgetOpenDatabases();
+  const warn = console.warn;
+  console.warn = () => {};
   try {
     selectPersistenceScope({ kind: 'account', userId: 'u1' });
-    await fn();
+    await fn({ data, reload: forgetOpenDatabases });
   } finally {
+    console.warn = warn;
     selectPersistenceScope({ kind: 'locked' });
+    forgetOpenDatabases();
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else Reflect.deleteProperty(globalThis, 'window');
   }
 }
+
+const OLD_KEY = 'vorkei_scoped_db::vorkei-account-u1';
+const oldCopy = (count: number) =>
+  JSON.stringify({
+    projects: Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [`p${i}`, project({ id: `p${i}`, updatedAt: i + 1, cloudPending: true })]),
+    ),
+    snapshots: Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [`p${i}`, [{ ...snap('v1', 1, `ľščťž ${i}`), projectId: `p${i}` }]]),
+    ),
+    files: {},
+  });
 
 export async function runPersistenceTests() {
   const suite = createSuite('persistence');
@@ -97,20 +126,88 @@ export async function runPersistenceTests() {
     assert.equal(merged.remoteChanged, true);
   });
 
-  suite.test('local saves stay pending until the cloud confirms exactly that save', async () => {
-    await withLocalStorage(async () => {
-      const save = (updatedAt: number, snapshots: StoredSnapshot[]) =>
-        persistProjectState({ expectedVersion: null, project: project({ updatedAt }), snapshots, files: [] });
-      const meta = { title: 'T', isPublic: false, liveSnapshotId: null };
-      assert.equal(await save(10, [snap('v1', 1)]), null);
-      assert.equal(await save(20, [snap('v1', 1, ''), snap('v2', 2)]), null);
-      assert.equal(readLocalWorkspace('p1')!.snapshots[0].html, '<p>v1</p>', 'lazy body must not erase a stored one');
-      markCloudSynced('p1', meta, 10);
-      assert.equal(listPendingLocalProjects().length, 1, 'an older confirmation must not hide a newer edit');
-      markCloudSynced('p1', meta, 20);
-      assert.equal(listPendingLocalProjects().length, 0);
-      removeLocalProject('p1');
-      assert.equal(readLocalWorkspace('p1'), null);
+  for (const indexedDB of [true, false]) {
+    const where = indexedDB ? 'IndexedDB' : 'localStorage when IndexedDB is missing';
+    suite.test(`local saves in ${where} stay pending until the cloud confirms exactly that save`, async () => {
+      await withBrowser({ indexedDB }, async ({ data, reload }) => {
+        const save = (updatedAt: number, snapshots: StoredSnapshot[], expectedVersion: number | null = null) =>
+          persistProjectState({ expectedVersion, project: project({ updatedAt }), snapshots, files: [] });
+        const meta = { title: 'T', isPublic: false, liveSnapshotId: null };
+        assert.equal(await save(10, [snap('v1', 1)]), null);
+        assert.equal(await save(20, [snap('v1', 1, ''), snap('v2', 2)]), null);
+        assert.equal(data.has(OLD_KEY), !indexedDB);
+        reload();
+        const stored = await readLocalWorkspace('p1');
+        assert.equal(stored?.snapshots[0].html, '<p>v1</p>', 'lazy body must not erase a stored one');
+        await markCloudSynced('p1', meta, 10);
+        assert.equal((await listPendingLocalProjects()).length, 1, 'an older confirmation must not hide a newer edit');
+        await markCloudSynced('p1', meta, 20);
+        assert.equal((await listPendingLocalProjects()).length, 0);
+        assert.equal((await save(30, [snap('v3', 3)], 10))?.kind, 'conflict', 'another tab saved in the meantime');
+        assert.equal((await readLocalWorkspace('p1'))?.project.updatedAt, 20);
+        await removeLocalProject('p1');
+        assert.equal(await readLocalWorkspace('p1'), null);
+      });
+    });
+  }
+
+  suite.test('two tabs saving at once cannot both succeed from the same version', async () => {
+    await withBrowser({ indexedDB: true }, async () => {
+      const save = (updatedAt: number, expectedVersion: number | null) =>
+        persistProjectState({ expectedVersion, project: project({ updatedAt }), snapshots: [], files: [] });
+      await save(10, null);
+      const results = await Promise.all([save(20, 10), save(21, 10)]);
+      assert.deepEqual(results.map(r => r?.kind ?? 'ok'), ['ok', 'conflict']);
+    });
+  });
+
+  suite.test('accounts do not see each other', async () => {
+    await withBrowser({ indexedDB: true }, async () => {
+      await persistProjectState({ expectedVersion: null, project: project(), snapshots: [snap('v1', 1)], files: [] });
+      selectPersistenceScope({ kind: 'account', userId: 'u2' });
+      assert.deepEqual(await loadProjects(), []);
+      assert.equal(await readLocalWorkspace('p1'), null);
+    });
+  });
+
+  suite.test('old projects move out of localStorage, and an interrupted move can be repeated', async () => {
+    await withBrowser({ indexedDB: true }, async ({ data, reload }) => {
+      data.set(OLD_KEY, oldCopy(3));
+      // The page closes after the first project was written.
+      const put = IDBObjectStore.prototype.put;
+      let writes = 0;
+      IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+        writes += 1;
+        if (writes > 2) throw new DOMException('full', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+      try {
+        assert.equal((await listPendingLocalProjects()).length, 3, 'the old copy stays in use');
+        assert.equal(data.get(OLD_KEY), oldCopy(3), 'the old copy is complete');
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      for (let i = 0; i < 2; i++) {
+        reload();
+        assert.deepEqual((await loadProjects()).map(p => p.id), ['p2', 'p1', 'p0']);
+        assert.equal((await readLocalWorkspace('p2'))?.snapshots[0].html, 'ľščťž 2');
+        assert.equal(data.has(OLD_KEY), false);
+      }
+    });
+  });
+
+  suite.test('a newer copy in the new storage survives a repeated move', async () => {
+    await withBrowser({ indexedDB: true }, async ({ data, reload }) => {
+      await persistProjectState({
+        expectedVersion: null,
+        project: project({ id: 'p0', updatedAt: 99 }),
+        snapshots: [snap('new', 2)],
+        files: [],
+      });
+      data.set(OLD_KEY, oldCopy(1));
+      reload();
+      assert.equal((await readLocalWorkspace('p0'))?.snapshots[0].id, 'new');
+      assert.equal(data.has(OLD_KEY), false);
     });
   });
 

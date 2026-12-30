@@ -1279,7 +1279,7 @@ export const useStore = create<AppState>((set, get) => ({
         let cloudDraft = null;
 
         // Work this device has not synced yet must win over an older cloud copy.
-        const pendingLocal = listPendingLocalProjects();
+        const pendingLocal = await listPendingLocalProjects();
         if (!targetProjectId) {
           // Only read 1 latest project metadata doc on startup instead of 30.
           const [cloudPage, fetchedDraft] = await Promise.all([
@@ -1301,8 +1301,10 @@ export const useStore = create<AppState>((set, get) => ({
         }
 
         if (targetProjectId && pendingLocal.some(p => p.id === targetProjectId)) {
-          const local = readLocalWorkspace(targetProjectId);
-          const cloud = await loadCompleteCloudProject(uidForRead, targetProjectId);
+          const [local, cloud] = await Promise.all([
+            readLocalWorkspace(targetProjectId),
+            loadCompleteCloudProject(uidForRead, targetProjectId),
+          ]);
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
           if (local) {
             const merged = cloud.project
@@ -1362,14 +1364,17 @@ export const useStore = create<AppState>((set, get) => ({
             if (needsPush) {
               void get().persistNow();
             } else {
-              markCloudSynced(targetProjectId, toCloudMeta(meta.title, meta.isPublic, meta.liveSnapshotId), null);
+              await markCloudSynced(targetProjectId, toCloudMeta(meta.title, meta.isPublic, meta.liveSnapshotId), null);
             }
             return;
           }
         }
 
         if (targetProjectId) {
-          const bundle = await loadCloudProjectBundle(uidForRead, targetProjectId);
+          const [bundle, stored] = await Promise.all([
+            loadCloudProjectBundle(uidForRead, targetProjectId),
+            readLocalWorkspace(targetProjectId),
+          ]);
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
 
           if (bundle.project) {
@@ -1406,10 +1411,7 @@ export const useStore = create<AppState>((set, get) => ({
 
             set({
               // A local copy may be newer than the server time; taking the later one avoids a false conflict.
-              localVersion: Math.max(
-                bundle.project.updatedAt,
-                readLocalWorkspace(bundle.project.id)?.project.updatedAt ?? 0,
-              ),
+              localVersion: Math.max(bundle.project.updatedAt, stored?.project.updatedAt ?? 0),
               lastSavedAt: bundle.project.updatedAt,
               lastDraftSavedAt: autoRestorePureHomeDraft
                 ? recovery.savedAt
@@ -1729,14 +1731,14 @@ export const useStore = create<AppState>((set, get) => ({
             snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
           }, () => {
             if (persistenceScope().epoch !== st.workspaceEpoch) return;
-            markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
+            void markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
             // A running generation saves on its own when it ends.
             if (!active() || get().generating) return;
             // Settles the status, or uploads whatever was added while the slow save was running.
             void get().persistNow();
           });
           if (cloudResult.ok && persistenceScope().epoch === st.workspaceEpoch) {
-            markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
+            await markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
           }
           if (!active()) return false;
           if (cloudResult.ok) {
@@ -1985,8 +1987,8 @@ export const useStore = create<AppState>((set, get) => ({
         liveId: draft.changes.liveId ?? null,
         liveHtml: draft.changes.liveHtml ?? null,
         isPublic: draft.changes.isPublic ?? get().isPublic,
-        // The person chose this version, so it continues from whatever this device has stored.
-        localVersion: readLocalWorkspace(draft.projectId)?.project.updatedAt ?? null,
+        // The person chose this version, so its save must not stop at a conflict with the stored one.
+        localVersion: null,
         vfs: buildVfs(draft.changes.snapshots ?? []),
         saveStatus: 'dirty',
         viewing: null,
@@ -2095,7 +2097,7 @@ async function copyCurrentProject(
       }
     }
 
-    const stored = new Map((readLocalWorkspace(projectId)?.snapshots ?? []).map(s => [s.id, s.html]));
+    const stored = new Map(((await readLocalWorkspace(projectId))?.snapshots ?? []).map(s => [s.id, s.html]));
     const completed = await completeSnapshotBodies(get().snapshots, async id =>
       stored.get(id) || (userId ? loadCloudSnapshotBody(userId, projectId, id) : null),
     );
@@ -2164,10 +2166,10 @@ async function syncOtherPendingProjects(
   epoch: number,
   openedId: string | null,
 ): Promise<void> {
-  for (const { id } of listPendingLocalProjects()) {
+  for (const { id } of await listPendingLocalProjects()) {
     if (id === openedId) continue;
     try {
-      const local = readLocalWorkspace(id);
+      const local = await readLocalWorkspace(id);
       const cloud = await loadCompleteCloudProject(userId, id);
       if (persistenceScope().epoch !== epoch) return;
       // Opened or changed in the meantime: the normal save path takes over.
@@ -2188,11 +2190,11 @@ async function syncOtherPendingProjects(
           snapshots: merged?.snapshots ?? local.snapshots,
         },
         () => {
-          if (persistenceScope().epoch === epoch) markCloudSynced(id, cloudMeta, local.project.updatedAt);
+          if (persistenceScope().epoch === epoch) void markCloudSynced(id, cloudMeta, local.project.updatedAt);
         },
       );
       if (persistenceScope().epoch !== epoch) return;
-      if (result.ok) markCloudSynced(id, cloudMeta, local.project.updatedAt);
+      if (result.ok) await markCloudSynced(id, cloudMeta, local.project.updatedAt);
     } catch (err) {
       console.warn('Čakajúci projekt sa zatiaľ nepodarilo odoslať do cloudu:', err);
     }

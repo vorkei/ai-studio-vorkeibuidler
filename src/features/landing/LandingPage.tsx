@@ -124,7 +124,7 @@ export function LandingPage({
           list.slice(0, 4).map(async project => {
             if (!project.liveSnapshotId) return null;
             try {
-              const snapshot = await loadSnapshot(project.liveSnapshotId);
+              const snapshot = await loadSnapshot(project.id, project.liveSnapshotId);
               if (!snapshot || snapshot.projectId !== project.id) return null;
               const label = projectTypeLabel(snapshot.kind);
               return label ? { projectId: project.id, label } : null;

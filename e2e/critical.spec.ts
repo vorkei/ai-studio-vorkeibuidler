@@ -82,17 +82,35 @@ async function reload(page: Page) {
   await expect(page.locator('#homeInput, #promptInput').first()).toBeVisible({ timeout: 30_000 });
 }
 
+/** Leaves only the sign-in, so the next load has to read everything from the cloud. */
+async function wipeDevice(page: Page) {
+  await page.evaluate(async () => {
+    localStorage.clear();
+    const names = (await indexedDB.databases()).map(d => d.name ?? '').filter(n => n.startsWith('vorkei-'));
+    await Promise.all(
+      names.map(
+        name =>
+          new Promise<void>((resolve, reject) => {
+            const request = indexedDB.deleteDatabase(name);
+            request.onsuccess = () => resolve();
+            request.onerror = () => reject(request.error);
+          }),
+      ),
+    );
+  });
+}
+
 const user = (name: string) => `${name}${Date.now()}${Math.floor(Math.random() * 1e6)}`;
 
 test('K1: a duplicate keeps the content of every version', async ({ page }) => {
   await open(page, user('dup'));
   for (let i = 1; i <= 6; i++) await generate(page, `Zadanie ${i}`);
-  await page.evaluate(() => localStorage.clear());
+  await wipeDevice(page);
   await reload(page);
   const original = (await state(page)).projectId;
   expect(await page.evaluate(() => window.__store.getState().duplicateProject())).toBe(true);
   // Read the copy back from the cloud only.
-  await page.evaluate(() => localStorage.clear());
+  await wipeDevice(page);
   await reload(page);
   const copy = await state(page);
   expect(copy.projectId).not.toBe(original);
@@ -107,7 +125,7 @@ test('K1: no copy is made when old versions cannot be read', async ({ page }) =>
   await open(page, user('dupfail'));
   await generate(page, 'Prvé');
   await generate(page, 'Druhé');
-  await page.evaluate(() => localStorage.clear());
+  await wipeDevice(page);
   await reload(page);
   const before = await state(page);
   await page.context().setOffline(true);
@@ -129,7 +147,7 @@ test('K2: a full browser storage does not stop the cloud save', async ({ page })
   });
   await generate(page, 'Projekt pri plnom úložisku');
   const { projectId } = await state(page);
-  await page.evaluate(() => localStorage.clear());
+  await wipeDevice(page);
   await reload(page);
   const after = await state(page);
   expect(after.projectId).toBe(projectId);
@@ -152,7 +170,7 @@ test('K3: work done without a connection opens after reload and reaches the clou
   expect(restored.liveHtml).toBe(page1('bez spojenia B'));
   await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
   await generate(page, 'Ďalšia úprava');
-  await page.evaluate(() => localStorage.clear());
+  await wipeDevice(page);
   await reload(page);
   expect((await state(page)).snapshots.map(s => s.v)).toEqual([1, 2, 3, 4]);
 });
@@ -182,6 +200,22 @@ test('K3: changes from two devices are both kept', async ({ page, browser }) => 
     bodies.push(await page.evaluate(id => window.__store.getState().loadSnapshotBodyIfMissing(id), s.id));
   }
   expect(bodies).toEqual([page1(1), page1('zariadenie 2'), page1('zariadenie 1')]);
+});
+
+test('F2.9: work bigger than localStorage survives a reload without the cloud', async ({ page }) => {
+  await open(page, user('big'));
+  await generate(page, 'Základ');
+  await page.context().route(EMULATOR, r => r.abort());
+  for (let i = 0; i < 16; i++) {
+    await page.evaluate(n => window.__store.getState().saveEditedCode(`<p>${n}</p>${'ľ'.repeat(400_000)}`, 'veľké'), i);
+  }
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('local');
+  await page.evaluate(() => localStorage.clear());
+  await page.context().unroute(EMULATOR);
+  await reload(page);
+  const { snapshots } = await state(page);
+  expect(snapshots.map(s => s.v)).toEqual(Array.from({ length: 17 }, (_, i) => i + 1));
+  expect(snapshots.at(-1)?.html).toHaveLength(400_009);
 });
 
 test('K3: a deleted project does not come back', async ({ page }) => {

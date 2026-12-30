@@ -103,7 +103,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
         return;
       }
     }
-    removeLocalProject(id);
+    await removeLocalProject(id);
     if (useStore.getState().projectId === id) {
       useStore.getState().newProject();
       useStore.getState().goHome();
@@ -113,8 +113,8 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     useStore.getState().toast('Projekt bol vymazaný', 'ok');
   };
 
-  const handleWipeCurrentAccount = () => {
-    clearCurrentAccountData();
+  const handleWipeCurrentAccount = async () => {
+    await clearCurrentAccountData();
     clearAllRecoveryForCurrentScope();
     setConfirmWipe(false);
     useStore.getState().newProject();
@@ -319,7 +319,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
               </button>
               <button
                 type="button"
-                onClick={handleWipeCurrentAccount}
+                onClick={() => void handleWipeCurrentAccount()}
                 className="min-h-[38px] px-3 rounded-[10px] bg-[var(--danger)] text-[12.5px] font-semibold text-white"
               >
                 Potvrdiť vyčistenie
