@@ -5,6 +5,7 @@ import {
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
+import { encodeBranchRef, GITHUB_API_BASE, githubRequest } from './githubApi.ts';
 import { logError, makeError, readJsonBody, requireUser } from './http.ts';
 import {
   SESSION_COOKIE_NAME,
@@ -23,7 +24,6 @@ import {
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
-const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_SCOPE = 'repo read:user';
 /** The whole exported project in one request. */
 const MAX_PUSH_BODY_BYTES = 12 * 1024 * 1024;
@@ -43,52 +43,6 @@ const STATE_COOKIE_BASE = {
   partitioned: true,
   path: '/auth/callback',
 };
-
-function encodeBranchRef(branch: string): string {
-  return branch.split('/').map(encodeURIComponent).join('/');
-}
-
-async function githubRequest<T>(
-  token: string,
-  apiPath: string,
-  init?: RequestInit,
-): Promise<{ ok: boolean; status: number; data: T | null; errorText: string }> {
-  const response = await fetch(`${GITHUB_API_BASE}${apiPath}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'VORKEI-App',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-  });
-
-  if (response.status === 204) {
-    return { ok: true, status: 204, data: null, errorText: '' };
-  }
-
-  const rawText = await response.text();
-  let parsed: T | null = null;
-  if (rawText) {
-    try {
-      parsed = JSON.parse(rawText) as T;
-    } catch {
-      parsed = null;
-    }
-  }
-
-  if (!response.ok) {
-    const apiMsg =
-      parsed && typeof parsed === 'object' && 'message' in parsed && typeof (parsed as { message?: unknown }).message === 'string'
-        ? (parsed as { message: string }).message
-        : rawText.slice(0, 200);
-    return { ok: false, status: response.status, data: parsed, errorText: apiMsg };
-  }
-
-  return { ok: true, status: response.status, data: parsed, errorText: '' };
-}
 
 /** Cancels the token at GitHub, so that a copy of it is useless. The local record is deleted either way. */
 async function revokeGitHubToken(accessToken: string): Promise<void> {
