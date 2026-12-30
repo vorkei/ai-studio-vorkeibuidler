@@ -8,6 +8,7 @@ import { runServerTests } from './tests/server.test';
 import { runLimitsTests } from './tests/limits.test';
 import { runGitHubTests } from './tests/github.test';
 import { runAiTests } from './tests/ai.test';
+import { runEvalTests } from './tests/eval.test';
 import { runSecurityTests } from './tests/security.test';
 import { runLoadTests } from './tests/load.test';
 import { runUiTests } from './tests/ui.test';
@@ -26,6 +27,7 @@ async function main() {
     runLimitsTests,
     runGitHubTests,
     runAiTests,
+    runEvalTests,
     runSecurityTests,
     runLoadTests,
     runUiTests,

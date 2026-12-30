@@ -9,6 +9,7 @@ export const CONTRACT_VERSION = '1.0.0' as const;
  */
 /** What the person writes in one go. */
 export const MAX_PROMPT_LENGTH = 8_000;
+export const MAX_DECISIONS_LENGTH = 3_000;
 export const MAX_VERSION_NOTE_LENGTH = 8_000;
 /** An answer or a plan from AI, and any message kept in the conversation. */
 export const MAX_MESSAGE_CONTENT_LENGTH = 40_000;
@@ -252,6 +253,10 @@ export const GenerateRequestSchema = z.object({
     .optional(),
   mode: GenerationModeSchema.default('balanced'),
   intent: SubmitIntentSchema.default('auto'),
+  /** What holds for the whole project; the person sees and edits it. */
+  decisions: z.string().trim().max(MAX_DECISIONS_LENGTH).optional(),
+  /** Repairs only the faults listed in the prompt by the automatic check. */
+  autoRepair: z.boolean().optional(),
   currentHtml: z.string().max(MAX_CURRENT_HTML_BYTES, 'Aktuálne HTML presahuje limit 500 KB.').nullable().optional(),
   history: z.array(GenerateHistoryTurnSchema).max(20).optional(),
   attachments: z
@@ -296,6 +301,16 @@ export const ActivityStepSchema = z.object({
 });
 export type ActivityStep = z.infer<typeof ActivityStepSchema>;
 
+export const LostPartsSchema = z.object({
+  names: z.array(z.string()),
+  storageKeys: z.array(z.string()),
+  forms: z.number().int().nonnegative(),
+  buttons: z.number().int().nonnegative(),
+  /** How much smaller the whole document is, from 0 to 1. */
+  shrunkBy: z.number().min(0).max(1),
+});
+export type LostParts = z.infer<typeof LostPartsSchema>;
+
 export const GenerateStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('phase'),
@@ -320,6 +335,8 @@ export const GenerateStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('done'),
     hasHtml: z.boolean(),
     summary: z.string(),
+    /** Parts of the previous version that the edit dropped although nobody asked for it. */
+    lost: LostPartsSchema.optional(),
   }),
   z.object({
     type: z.literal('error'),

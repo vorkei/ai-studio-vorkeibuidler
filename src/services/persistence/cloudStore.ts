@@ -47,7 +47,7 @@ export type FirestoreCursor = QueryDocumentSnapshot<DocumentData>;
 
 export interface CloudMessageRecord {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   text: string;
   done: boolean;
   /** Position in the conversation; old messages use the time they were saved. */
@@ -147,7 +147,7 @@ function mapMessageDoc(
   rememberSyncedKey(syncedKey(uid, projectId, 'msg', id));
   return {
     id,
-    role: m.role === 'assistant' ? 'assistant' : 'user',
+    role: m.role === 'assistant' || m.role === 'system' ? m.role : 'user',
     text: String(m.content ?? ''),
     done: true,
     seq: typeof m.seq === 'number' ? m.seq : toMillis(m.createdAt),
@@ -621,7 +621,21 @@ export async function loadCloudProjectBundle(
     const msgSlice = hasMoreMessages
       ? messagesSnap.docs.slice(0, FIRESTORE_LIMITS.MESSAGES_PAGE)
       : messagesSnap.docs;
-    const messages = sortMessages(msgSlice.map(item => mapMessageDoc(uid, projectId, item)));
+    // The list of decisions has to be known even when it is older than the first page.
+    const older = hasMoreMessages
+      ? (
+          await getDocs(
+            query(
+              collection(db, 'users', uid, 'projects', projectId, 'messages'),
+              where('ownerId', '==', uid),
+              where('role', '==', 'system'),
+            ),
+          )
+        ).docs.filter(item => !msgSlice.some(known => known.id === item.id))
+      : [];
+    const messages = sortMessages(
+      [...msgSlice, ...older].map(item => mapMessageDoc(uid, projectId, item)),
+    );
 
     const hasMoreSnapshots = snapshotsSnap.docs.length > FIRESTORE_LIMITS.SNAPSHOTS_PAGE;
     const snapSlice = hasMoreSnapshots
@@ -674,7 +688,7 @@ export async function loadCompleteCloudProject(uid: string, projectId: string) {
     hasMoreSnapshots = page.hasMore;
   }
   // One save can put a question and its answer on two pages.
-  bundle.messages = sortMessages(bundle.messages);
+  bundle.messages = sortMessages([...new Map(bundle.messages.map(m => [m.id, m])).values()]);
   if (bundle.project) fullyKnownProjects.add(projectCacheKey(uid, projectId));
   return bundle;
 }

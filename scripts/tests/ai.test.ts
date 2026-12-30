@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, endRunningAnswers, resetRateLimits } from '../../server';
+import { detectAppType } from '../../shared/appTypes';
+import { asksForRemoval } from '../../server/appStructure';
+import { createOutputMarkers } from '../../server/generatedHtml';
+import { applyPatch } from '../../server/patch';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
@@ -18,7 +22,7 @@ interface Hop {
 
 interface ModelRequest {
   system_instruction: string;
-  generation_config: { max_output_tokens?: number };
+  generation_config: { max_output_tokens?: number; thinking_level?: string };
   input: Array<{ type: string; text?: string }>;
 }
 
@@ -315,6 +319,74 @@ export async function runAiTests() {
     assert.ok(spent(broken) > 0 && spent(broken) < 65_536 * 7.5);
   });
 
+  suite.test('a short outage is tried once more, never a refused key or a bad request', async () => {
+    const recovered = await generate((request, hop) =>
+      hop === 0 ? { httpStatus: 503 } : { text: [answer(PAGE)(request)], status: 'completed' },
+    );
+    assert.equal(recovered.requests.length, 2);
+    assert.ok(types(recovered.events).includes('html'));
+
+    for (const [httpStatus, calls] of [[503, 2], [429, 2], [400, 1], [403, 1]]) {
+      const { events, requests } = await generate(() => ({ httpStatus }));
+      assert.equal(requests.length, calls, `HTTP ${httpStatus}`);
+      const last = events.at(-1);
+      assert.ok(last?.type === 'error' && !types(events).includes('html'));
+      assert.equal(last.error.retryable, calls === 2, `HTTP ${httpStatus}`);
+    }
+  });
+
+  suite.test('a model that goes silent or never ends is stopped and the person is told', async () => {
+    for (const name of ['MODEL_SILENCE_MS', 'MODEL_TIMEOUT_MS']) {
+      await withEnv({ [name]: '200' }, async () => {
+        const { events } = await generate(request => ({
+          delayMs: 1_500,
+          text: [answer(PAGE)(request)],
+          status: 'completed',
+        }));
+        assertRefused(events, name);
+        const last = events.at(-1);
+        assert.ok(last?.type === 'error' && last.error.retryable && /včas/.test(last.error.message), name);
+      });
+    }
+  });
+
+  suite.test('the log says what an answer cost and how it ended, never what was asked', async () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (...parts: unknown[]) => void lines.push(parts.map(String).join(' '));
+    try {
+      await generate(
+        request => ({
+          text: [answer(PAGE)(request)],
+          status: 'completed',
+          usage: { total_input_tokens: 1_000, total_output_tokens: 2_000, total_thought_tokens: 500, total_cached_tokens: 400 },
+        }),
+        { prompt: 'Tajná receptúra na bryndzu', projectTitle: 'Dôverný názov' },
+      );
+    } finally {
+      console.log = original;
+    }
+    const line = lines.find(text => text.startsWith('[api/generate]'));
+    assert.ok(line, 'chýba záznam o odpovedi');
+    const { ms, ...record } = JSON.parse(line.slice('[api/generate] '.length)) as Record<string, unknown>;
+    assert.equal(typeof ms, 'number');
+    assert.deepEqual(record, {
+      result: 'ok',
+      status: 'completed',
+      intent: 'code',
+      mode: 'balanced',
+      edit: false,
+      htmlChars: PAGE.length,
+      lostParts: false,
+      input: 1_000,
+      cached: 400,
+      output: 2_000,
+      thought: 500,
+      usd: 0.0197,
+    });
+    assert.ok(!/bryndz|Dôverný|user-1/.test(lines.join('\n')));
+  });
+
   suite.test('a silent stream stays open and is never compressed', async () => {
     await withEnv({ SSE_HEARTBEAT_MS: '20' }, async () => {
       const { events, raw, encoding } = await generate(
@@ -366,6 +438,245 @@ export async function runAiTests() {
     });
     assert.equal(status, 503);
     assert.equal(requests.length, 0);
+  });
+
+  suite.test('an automatic repair gets its own narrow instruction, only when there is a page to repair', async () => {
+    const ok = (request: ModelRequest): Hop => ({ text: [answer(PAGE)(request)], status: 'completed' });
+    const repair = await generate(ok, { autoRepair: true, currentHtml: PAGE, intent: 'code' });
+    assert.match(repair.requests[0].system_instruction, /^Oprav výlučne strojovo vymenované chyby/);
+    assert.equal(repair.events.at(-1)?.type, 'done');
+    for (const body of [{ currentHtml: PAGE }, { autoRepair: true }]) {
+      const { requests } = await generate(ok, { intent: 'code', ...body });
+      assert.doesNotMatch(requests[0].system_instruction, /strojovo vymenované/);
+    }
+  });
+
+  suite.test('an edit that drops a part of the app is reported, unless the person asked for it', async () => {
+    const before = PAGE.replace('</body>', '<form id="nova"><button id="pridat">Pridať</button></form></body>');
+    const edit = async (body: Record<string, unknown>, html = PAGE) => {
+      const { events } = await generate(request => ({ text: [answer(html)(request)], status: 'completed' }), {
+        currentHtml: before,
+        intent: 'code',
+        ...body,
+      });
+      const done = events.at(-1);
+      return done?.type === 'done' ? done.lost : assert.fail('odpoveď sa nedokončila');
+    };
+    const lost = await edit({ prompt: 'Zmeň farbu nadpisu na modrú' });
+    assert.deepEqual([lost?.names, lost?.forms, lost?.buttons], [['nova', 'pridat'], 1, 1]);
+    assert.equal(await edit({ prompt: 'Zmeň farbu nadpisu' }, before.replace('Úlohy</h1>', 'Moje úlohy</h1>')), undefined);
+    assert.equal(await edit({ prompt: 'Odstráň formulár na novú úlohu' }), undefined);
+    assert.equal(await edit({ prompt: 'Zmeň farbu', currentHtml: null }), undefined);
+    assert.ok(await edit({ prompt: 'Odstráň chybu', autoRepair: true }), 'a repair may never drop a part');
+  });
+
+  suite.test('only a real order to remove something counts as one', () => {
+    for (const prompt of ['Odstráň tabuľku', 'prosím ťa vymaž ten formulár', 'chcem zrušiť tmavý režim', 'Nahraďte tlačidlá ikonami', 'treba tam ten graf odstrániť']) {
+      assert.ok(asksForRemoval(prompt), prompt);
+    }
+    for (const prompt of ['Pridaj tlačidlo, ktorým sa dá úloha vymazať', 'pridaj možnosť zmazať všetko', 'Zmeň farby bez zmeny textov', 'Zrušené objednávky zobraz sivou', 'Pri mazaní sa opýtaj']) {
+      assert.ok(!asksForRemoval(prompt), prompt);
+    }
+  });
+
+  suite.test('each kind of request gets its own fixed instruction and the output mode at the very end', async () => {
+    const seen = async (body: Record<string, unknown>) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), body);
+      return { system: requests[0].system_instruction, last: requests[0].input.at(-1)?.text ?? '' };
+    };
+    const create = await seen({ intent: 'code' });
+    const edit = await seen({ intent: 'code', currentHtml: PAGE });
+    const question = await seen({ intent: 'auto', currentHtml: PAGE });
+    const deep = await seen({ intent: 'code', mode: 'deep' });
+    const plan = await seen({ intent: 'plan', currentHtml: PAGE });
+    assert.match(create.system, /^Si skúsený frontend architekt a UX dizajnér/);
+    assert.match(edit.system, /^Uprav existujúcu aplikáciu najmenším možným zásahom/);
+    assert.match(plan.system, /REŽIM PLÁNOVANIA/);
+    assert.equal(question.system, edit.system, 'the same text, so the cache is shared');
+    assert.equal(deep.system, create.system);
+    assert.match(edit.last, /^Režim: CELÝ DOKUMENT/);
+    assert.match(question.last, /ak sa používateľ iba pýta/);
+    assert.match(deep.last, /Pred písaním si premysli/);
+    assert.doesNotMatch(plan.last, /oddeľovač/i);
+  });
+
+  suite.test('the input goes from the most stable part to the newest, so the cache can be used', async () => {
+    const ask = async (prompt: string, title: string) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        intent: 'code',
+        prompt,
+        projectTitle: title,
+        currentHtml: PAGE,
+        decisions: 'Ceny s DPH.',
+        history: [{ role: 'user', content: 'staršia správa' }, { role: 'assistant', content: 'hotovo' }],
+        attachments: [{ id: 'a', kind: 'text', name: 'cennik.txt', mimeType: 'text/plain', sizeBytes: 4, textContent: '10 €' }],
+      });
+      return requests[0].input.map(part => part.text ?? '');
+    };
+    const first = await ask('Pridaj filter', 'Salón');
+    const order = ['Ceny s DPH.', '<h1>Úlohy</h1>', 'staršia správa', '10 €', 'Pridaj filter', 'Režim:'];
+    assert.deepEqual(order.map(text => first.findIndex(part => part.includes(text))), [0, 1, 2, 3, 4, 5]);
+    const second = await ask('Zmeň písmo', 'Kaderníctvo');
+    assert.deepEqual(second.slice(0, 4), first.slice(0, 4), 'a new request and a new name change only the end');
+  });
+
+  suite.test('a new app of a known type gets what people expect from it, an unknown one gets nothing', async () => {
+    const types: Record<string, string | null> = {
+      'Web pre štúdio s ponukou služieb': 'saas',
+      'Kanban nástenka s 3 stĺpcami na správu úloh': 'kanban',
+      'CRM Dashboard s prehľadom': 'dashboard',
+      'Jednoduchý blog so zoznamom článkov': 'settings',
+      'Vytvor kalkulačku odvodov. Ulož aj zoznam úloh a graf.': 'calculator',
+      'Urob mi hru pexeso pre deti': 'game',
+      'Pokec s umelou inteligenciou': null,
+      'Appka pre moju firmu': null,
+    };
+    for (const [prompt, id] of Object.entries(types)) {
+      const type = detectAppType(prompt);
+      assert.equal(type?.id ?? null, id, prompt);
+      if (type) assert.ok(type.expects.length >= 4 && type.expects.length <= 8, prompt);
+    }
+    const asked = async (body: Record<string, unknown>) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        intent: 'code',
+        ...body,
+      });
+      return requests[0].input.some(part => part.text?.includes('zvyčajne čakajú'));
+    };
+    assert.ok(await asked({ prompt: 'Kanban nástenka' }));
+    assert.ok(!(await asked({ prompt: 'Kanban nástenka', currentHtml: PAGE })));
+    assert.ok(!(await asked({ prompt: 'Appka pre moju firmu' })));
+  });
+
+  suite.test('a small change of the look is thought over briefly, everything else as the mode says', async () => {
+    const level = async (prompt: string, body: Record<string, unknown> = {}) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        prompt,
+        currentHtml: PAGE,
+        ...body,
+      });
+      return requests[0].generation_config.thinking_level;
+    };
+    assert.equal(await level('Zmeň farbu nadpisu na modrú'), 'low');
+    assert.equal(await level('Zväčši písmo v tlačidlách'), 'low');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { mode: 'deep' }), 'high');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { autoRepair: true }), 'medium');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { currentHtml: null }), 'medium');
+    for (const prompt of ['Pridaj filter podľa farby', 'Pridaj tmavý režim s tlačidlom', 'Uprav výpočet', `Zmeň text. ${'x'.repeat(200)}`]) {
+      assert.equal(await level(prompt), 'medium', prompt);
+    }
+  });
+
+  const PICTURE = `data:image/png;base64,${'iVBORw0KGgo'.repeat(200)}`;
+  const LONG = PAGE.replace(
+    '</body>',
+    `<img src="${PICTURE}" alt="Logo"><p>Cena: 10 €</p><p>Cena: 10 €</p>\r\n` +
+      `${Array.from({ length: 900 }, (_, i) => `<p id="r${i}">Riadok číslo ${i} s textom</p>`).join('\r\n')}</body>`,
+  );
+  /** Writes changes in the shape that the request asks for. */
+  const patch =
+    (...changes: Array<[string, string]>) =>
+    (request: ModelRequest) => {
+      const { start, end } = markers(request);
+      const nonce = /VORKEI_HTML_(\w+)/.exec(start)?.[1];
+      const blocks = changes.map(
+        ([from, to]) => `<<<HLADAJ_${nonce}>>>\n${from}\n<<<NAHRAD_${nonce}>>>\n${to}\n<<<KONIEC_BLOKU_${nonce}>>>`,
+      );
+      return `Zmenil som to.\n${start}\n${blocks.join('\n')}\n${end}`;
+    };
+  const editLong = (answers: Array<(request: ModelRequest) => string>, body = {}, records?: Map<string, StoredDoc>) =>
+    generate(
+      (request, hop) => ({ text: [answers[hop](request)], status: 'completed' }),
+      { intent: 'code', prompt: 'Uprav prvý riadok', currentHtml: LONG, ...body },
+      records,
+    );
+  const pageOf = (events: GenerateStreamEvent[]) => events.find(event => event.type === 'html')?.html;
+  const wholeLong = LONG.replace(/\r\n/g, '\n');
+
+  suite.test('a big app is changed only in the named places and its pictures never travel', async () => {
+    const { events, requests } = await editLong([
+      patch(['<p id="r0">Riadok číslo 0 s textom</p>', '<p id="r0">Nový $& riadok</p>'], ['číslo 899 s textom</p>', 'posledný</p>']),
+    ]);
+    const sent = JSON.stringify(requests[0].input);
+    assert.ok(!sent.includes('iVBORw0KGgo') && sent.includes('VORKEI_DATA_'));
+    assert.equal(
+      pageOf(events),
+      wholeLong
+        .replace('Riadok číslo 0 s textom', () => 'Nový $& riadok')
+        .replace('číslo 899 s textom', 'posledný'),
+    );
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  suite.test('an ambiguous change is refused whole, asked for once more and counted in the limits', async () => {
+    const records = new Map<string, StoredDoc>();
+    const { events, requests } = await editLong(
+      [
+        patch(['Riadok číslo 5 s textom', 'Zmenený'], ['<p>Cena: 10 €</p>', '<p>Cena: 12 €</p>']),
+        patch(['alt="Logo"><p>Cena: 10 €</p>', 'alt="Logo"><p>Cena: 12 €</p>']),
+      ],
+      {},
+      records,
+    );
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].input.map(part => part.text).join('\n'), /úsek z bloku 2 je v HTML viackrát/);
+    assert.equal(pageOf(events), wholeLong.replace('Cena: 10 €', 'Cena: 12 €'), 'nothing of the first patch stays');
+    assert.equal(events.filter(event => event.type === 'text').length, 1, 'the sentence is not repeated');
+    const account = [...records].find(([key]) => key.startsWith('usage:'))?.[1];
+    assert.equal(account?.['requests'], 2);
+  });
+
+  suite.test('changes that cannot be placed twice in a row keep the old version', async () => {
+    const wrong = patch(['toto v appke nie je', 'x']);
+    const { events, requests } = await editLong([wrong, wrong]);
+    assert.equal(requests.length, 2);
+    assertRefused(events, 'druhý pokus');
+    await withEnv({ DAILY_REQUESTS_PER_ACCOUNT: '1' }, async () => {
+      const limited = await editLong([wrong, wrong]);
+      assert.equal(limited.requests.length, 1, 'no second call above the daily limit');
+      assertRefused(limited.events, 'limit');
+    });
+  });
+
+  suite.test('a picture that AI drops or damages is never lost', async () => {
+    const placeholder = (request: ModelRequest) =>
+      /VORKEI_DATA_[0-9a-f]+/.exec(request.input.map(part => part.text).join(''))?.[0] ?? '';
+    const drop = (request: ModelRequest) => patch([`<img src="${placeholder(request)}" alt="Logo">`, ''])(request);
+    const damage = (request: ModelRequest) =>
+      patch([`<img src="${placeholder(request)}"`, `<img src="${placeholder(request).slice(0, -2)}"`])(request);
+    for (const answerWith of [drop, damage]) {
+      assertRefused((await editLong([answerWith, answerWith])).events, answerWith.name);
+    }
+    const removed = await editLong([drop], { prompt: 'Odstráň logo' });
+    assert.equal(pageOf(removed.events), wholeLong.replace(`<img src="${PICTURE}" alt="Logo">`, ''));
+  });
+
+  suite.test('a rebuild and a small app are written whole, and a whole page is accepted instead of changes', async () => {
+    const rebuilt = await editLong([answer(PAGE)], { prompt: 'Prerob celý dizajn od začiatku' });
+    assert.match(rebuilt.requests[0].input.at(-1)?.text ?? '', /CELÝ DOKUMENT/);
+    const small = await editLong([answer(PAGE)], { currentHtml: PAGE });
+    assert.match(small.requests[0].input.at(-1)?.text ?? '', /CELÝ DOKUMENT/);
+    const whole = await editLong([answer(LONG.replace(PICTURE, 'cid:x'))], { prompt: 'Odstráň logo' });
+    assert.match(whole.requests[0].input.at(-1)?.text ?? '', /^Režim: ZMENY/);
+    assert.ok(pageOf(whole.events)?.includes('cid:x'));
+  });
+
+  suite.test('a patch is applied whole or not at all', () => {
+    const marks = createOutputMarkers();
+    const block = (from: string, to: string) => `${marks.search}\n${from}\n${marks.replace}\n${to}\n${marks.blockEnd}\n`;
+    const apply = (body: string) => applyPatch(PAGE, `${body}${marks.end}`, marks);
+    assert.deepEqual(apply(block('<h1>Úlohy</h1>', '<h1>Práca</h1>')), { ok: true, html: PAGE.replace('<h1>Úlohy', '<h1>Práca') });
+    const reasons: Record<string, string> = {
+      [block('<h1>Úlohy</h1>', 'a') + block('Úlohy</h1></body>', 'b')]: 'dva bloky menia to isté miesto',
+      [block('Úlohy', 'x')]: 'úsek z bloku 1 je v HTML viackrát',
+      [block('<h1>Úlohy</h1>', 'x') + block('nič', 'x')]: 'úsek z bloku 2 v HTML nie je',
+      [block('', 'x')]: 'blok 1 nič nehľadá',
+      [`text ${block('<h1>', 'x')}`]: 'odpoveď nemá predpísaný tvar',
+      '': 'odpoveď nemá predpísaný tvar',
+      [block('</h1>', '')]: 'značka <h1> nie je ukončená',
+    };
+    for (const [body, reason] of Object.entries(reasons)) assert.deepEqual(apply(body), { ok: false, reason });
+    assert.equal(applyPatch(PAGE, block('<h1>', 'x'), marks).ok, false);
   });
 
   return suite.run();

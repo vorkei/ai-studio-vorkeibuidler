@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowDown, ClipboardList, Code2, Eye, Pencil, RotateCcw } from 'lucide-react';
+import { ArrowDown, ClipboardList, Code2, Eye, ListChecks, Pencil, RotateCcw } from 'lucide-react';
 import type { Message } from '../../stores/useAppStore';
 import { useMessageList } from './ChatProvider';
 import { useDisableFade } from './DisableFadeProvider';
@@ -51,6 +51,15 @@ const MessageBubble = memo(
         : animateFadeIn
           ? 'v0-first-assistant-in'
           : '';
+
+    if (message.role === 'system') {
+      return (
+        <p className="flex items-center gap-1.5 px-1 text-[12px] text-[var(--muted)]">
+          <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          Rozhodnutia projektu sa zmenili
+        </p>
+      );
+    }
 
     if (message.role === 'user') {
       return (
@@ -257,7 +266,7 @@ export function MessagesList({
     prevGeneratingRef.current = generating;
   }, [generating, messages, markManySeen]);
 
-  const lastMessage = messages[messages.length - 1];
+  const lastMessage = messages.findLast(m => m.role !== 'system');
   const unanswered = !generating && (lastMessage?.role === 'user' || Boolean(lastMessage?.failed));
 
   // The end of the last answer, not the end of the list: below it is only empty space.

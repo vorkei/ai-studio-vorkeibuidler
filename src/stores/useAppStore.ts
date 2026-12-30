@@ -51,6 +51,10 @@ import {
   mergeWorkspaces,
   settleWithin,
 } from '../services/persistence/reconcile';
+import { describeLostParts } from '../features/workspace/lostParts';
+import type { PreviewIssue } from '../features/workspace/previewCheck';
+import { checkNewVersion } from './versionCheckup';
+import { readGenerateStream } from '../services/generateStream';
 import { fetchWithIdToken } from '../services/auth';
 import {
   detectKind,
@@ -59,7 +63,6 @@ import {
 } from '../lib/templates';
 import {
   ApiErrorResponseSchema,
-  GenerateStreamEventSchema,
   MAX_ACTIVITY_STEPS_PER_MESSAGE,
   MAX_CURRENT_HTML_BYTES,
   MAX_MESSAGE_CONTENT_LENGTH,
@@ -71,6 +74,7 @@ import {
   type SubmitIntent,
 } from '../../shared/contracts';
 import { fileToBase64, type ComposerAttachment } from '../features/chat/attachments';
+import { addWishes, conversationFor, decisionsMessage, decisionsOf } from '../features/chat/projectContext';
 import { type VfsFile } from '../lib/vfs/filesFor';
 import { nextSeq, sortMessages } from '../services/persistence/messageOrder';
 import { versionFiles, type VersionBody } from '../services/persistence/versionBody';
@@ -78,7 +82,7 @@ import { formatCount, now, uid } from '../lib/utils';
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   text: string;
   done?: boolean;
   /** Position in the conversation; messages from older versions of the app have none. */
@@ -165,6 +169,11 @@ export interface AppState {
   loadingSnapshotBodyId: string | null;
   /** Saves the text typed in an open code editor as a version; null when nothing is unsaved. */
   saveOpenEditor: (() => boolean) | null;
+  /** Faults that the automatic check found and AI did not repair. */
+  checkup: { snapshotId: string; issues: PreviewIssue[] } | null;
+  /** What the last edit dropped although nobody asked for it. */
+  lostParts: { snapshotId: string; previousId: string; sentence: string } | null;
+  dismissLostParts: () => void;
 
   /* UI menus & panels */
   settingsOpen: boolean;
@@ -187,6 +196,8 @@ export interface AppState {
   goHome: () => void;
   goEditor: () => void;
   newProject: () => void;
+  /** Keeps what holds for the whole project; AI gets it with every request. */
+  saveDecisions: (list: string) => void;
   addMsg: (role: Message['role'], text: string, extra?: Partial<Message>) => Message;
   log: (txt: string, cls?: string) => void;
   toast: (msg: string, kind?: string) => void;
@@ -211,6 +222,8 @@ export interface AppState {
   generateInNewProject: (prompt: string, kind?: AppKind, attachments?: ComposerAttachment[]) => Promise<void>;
   setSaveOpenEditor: (save: (() => boolean) | null) => void;
   createSnapshot: (kind: string, prompt: string, html: string) => Snapshot;
+  /** Makes a new version from AI the live one and opens it. */
+  showVersion: (snapshot: Snapshot) => void;
   manualSnapshot: () => void;
   saveEditedCode: (html: string, promptNote?: string, files?: VfsFile[]) => Snapshot | null;
   viewSnapshot: (id: string) => void;
@@ -274,6 +287,7 @@ function writeSavedSubmitIntent(intent: SubmitIntent): void {
 }
 
 let activeGenerationAbort: AbortController | null = null;
+let activeCheckup: AbortController | null = null;
 /** Parts of the last question that are not in the conversation; needed to send it again. */
 let lastRequest: {
   messageId: string;
@@ -498,6 +512,8 @@ export const useStore = create<AppState>((set, get) => ({
   loadingOlderSnapshots: false,
   loadingSnapshotBodyId: null,
   saveOpenEditor: null,
+  checkup: null,
+  lostParts: null,
 
   settingsOpen: false,
   mobileSidebarOpen: false,
@@ -587,11 +603,14 @@ export const useStore = create<AppState>((set, get) => ({
   newProject: () => {
     cancelCloudDraftTimer();
     resetCloudCursors();
+    activeCheckup?.abort();
     if (activeGenerationAbort) {
       activeGenerationAbort.abort();
       activeGenerationAbort = null;
     }
     set({
+      checkup: null,
+      lostParts: null,
       localVersion: null,
       lastSavedAt: null,
       lastDraftSavedAt: null,
@@ -628,6 +647,11 @@ export const useStore = create<AppState>((set, get) => ({
     return msg;
   },
 
+  saveDecisions: list => {
+    get().addMsg('system', decisionsMessage(list));
+    void get().persistNow();
+  },
+
   log: (txt, cls = 'info') => {
     set(state => ({
       console: [...state.console.slice(-99), { t: now(), txt, cls }],
@@ -651,7 +675,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().toast('Prílohy sa po obnovení stránky nezachovali. Pošli zadanie s nimi ešte raz.', 'warn');
       return;
     }
-    const previous = messages[messages.indexOf(question) - 1];
+    const previous = messages.slice(0, messages.indexOf(question)).findLast(m => m.role !== 'system');
     get().generate(question.text, known?.kind, known?.attachments, known?.intent, {
       retry: true,
       approvedPlan:
@@ -747,13 +771,14 @@ export const useStore = create<AppState>((set, get) => ({
     const generationMode = stateBefore.generationMode;
     const activeIntent: SubmitIntent = intentOverride ?? stateBefore.submitIntent;
     const currentHtml = stateBefore.liveHtml;
-    const history = stateBefore.messages
-      .filter(m => m !== question && !m.failed && m.done !== false && m.text.trim().length > 0)
-      .slice(-8)
-      .map(m => ({
-        role: m.role,
-        content: m.text,
-      }));
+    const history = conversationFor(
+      stateBefore.messages.filter(m => m !== question && !m.failed && m.done !== false && m.text.trim().length > 0),
+      Boolean(currentHtml),
+      BUILD_PLAN_PROMPT,
+    );
+    const longerList = options.retry ? null : addWishes(decisionsOf(stateBefore.messages), text);
+    if (longerList) get().addMsg('system', longerList);
+    const decisions = longerList ?? decisionsOf(stateBefore.messages);
 
     cancelCloudDraftTimer();
     discardOwnJournal(projectId);
@@ -764,6 +789,7 @@ export const useStore = create<AppState>((set, get) => ({
       clearHomeDraftOnNextSave = true;
     }
 
+    activeCheckup?.abort();
     if (activeGenerationAbort) {
       activeGenerationAbort.abort();
     }
@@ -922,6 +948,7 @@ export const useStore = create<AppState>((set, get) => ({
             intent: activeIntent,
             currentHtml: currentHtml ?? null,
             history,
+            ...(decisions ? { decisions } : {}),
             attachments: payloadAttachments,
           }),
           signal: controller.signal,
@@ -949,130 +976,101 @@ export const useStore = create<AppState>((set, get) => ({
           return;
         }
 
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
         let finished = false;
         let receivedError = false;
         // The page becomes a version only after the server confirms the whole answer.
         let page: { html: string; suggestedTitle?: string } | null = null;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!isStillActive()) {
-            await reader.cancel().catch(() => {});
-            return;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            const dataLines = frame
-              .split(/\r?\n/)
-              .filter(line => line.startsWith('data:'))
-              .map(line => line.slice(5).trimStart());
-            if (dataLines.length === 0) continue;
-
-            const jsonStr = dataLines.join('\n');
-            let parsedJson: unknown;
-            try {
-              parsedJson = JSON.parse(jsonStr);
-            } catch {
-              continue;
-            }
-
-            const eventParsed = GenerateStreamEventSchema.safeParse(parsedJson);
-            if (!eventParsed.success) continue;
-            const event = eventParsed.data;
-
-            if (event.type === 'phase') {
-              const phaseTs = Date.now();
-              set({ streamingPhase: event.phase });
-              if (event.phase === 'code') {
-                updateAssistantSteps(prev => {
-                  const closed = finalizeRunningSteps(prev, 'done', phaseTs);
-                  if (closed.some(s => s.id === 'phase_code') || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) {
-                    return closed;
-                  }
-                  return [
-                    ...closed,
-                    {
-                      id: 'phase_code',
-                      kind: 'phase',
-                      title: 'Generovanie kódu',
-                      detail: 'Tvorím kompletný HTML dokument…',
-                      status: 'running',
-                      startedAt: phaseTs,
-                    },
-                  ];
-                });
-                persistActivityForProject();
-              }
-            } else if (event.type === 'thought') {
-              updateAssistantSteps(prev =>
-                applyThoughtDeltaToSteps(prev, event.stepId, event.delta, Boolean(event.done)),
-              );
-              if (event.done) {
-                persistActivityForProject();
-              }
-            } else if (event.type === 'text') {
-              if (event.delta) {
-                updateAssistant(prev => prev + event.delta, false);
-              }
-            } else if (event.type === 'html') {
-              if (activeIntent === 'plan') {
-                // Defense in depth: never mutate preview or snapshots during plan mode.
-                continue;
-              }
-              page = { html: event.html, suggestedTitle: event.suggestedTitle };
-            } else if (event.type === 'done') {
-              if (event.hasHtml && !page && activeIntent !== 'plan') break;
-              finished = true;
-              const doneTs = Date.now();
-              const createdSnap = page ? get().createSnapshot(kind.kind, text, page.html) : null;
+        for await (const event of readGenerateStream(response.body)) {
+          if (!isStillActive()) return;
+          if (event.type === 'phase') {
+            const phaseTs = Date.now();
+            set({ streamingPhase: event.phase });
+            if (event.phase === 'code') {
               updateAssistantSteps(prev => {
-                const closed = finalizeRunningSteps(prev, 'done', doneTs);
-                if (!createdSnap || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+                const closed = finalizeRunningSteps(prev, 'done', phaseTs);
+                if (closed.some(s => s.id === 'phase_code') || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) {
+                  return closed;
+                }
                 return [
                   ...closed,
                   {
-                    id: `artifact_${createdSnap.id}`,
-                    kind: 'artifact',
-                    title: `Nová verzia v${createdSnap.v}`,
-                    detail: 'Uložené do histórie a otvorené v náhľade',
-                    status: 'done',
-                    startedAt: doneTs,
-                    endedAt: doneTs,
+                    id: 'phase_code',
+                    kind: 'phase',
+                    title: 'Generovanie kódu',
+                    detail: currentHtml ? 'Zapisujem zmeny do aplikácie…' : 'Tvorím kompletný HTML dokument…',
+                    status: 'running',
+                    startedAt: phaseTs,
                   },
                 ];
               });
-              if (createdSnap) {
-                const suggestedTitle = page?.suggestedTitle?.trim();
-                set(state => ({
-                  liveHtml: createdSnap.html,
-                  liveId: createdSnap.id,
-                  viewing: null,
-                  vfs: { ...state.vfs, [createdSnap.id]: versionFiles(createdSnap) },
-                  tab: 'preview',
-                  projectTitle:
-                    state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
-                }));
-              }
-              updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
-              set({ generating: false, streamingPhase: 'idle' });
               persistActivityForProject();
-              if (createdSnap) {
-                get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
-                get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
-              }
-              void get().persistNow();
-            } else if (event.type === 'error') {
-              receivedError = true;
-              failGeneration(event.error.message);
             }
+          } else if (event.type === 'thought') {
+            updateAssistantSteps(prev =>
+              applyThoughtDeltaToSteps(prev, event.stepId, event.delta, Boolean(event.done)),
+            );
+            if (event.done) {
+              persistActivityForProject();
+            }
+          } else if (event.type === 'text') {
+            if (event.delta) {
+              updateAssistant(prev => prev + event.delta, false);
+            }
+          } else if (event.type === 'html') {
+            if (activeIntent === 'plan') {
+              // Defense in depth: never mutate preview or snapshots during plan mode.
+              continue;
+            }
+            page = { html: event.html, suggestedTitle: event.suggestedTitle };
+          } else if (event.type === 'done') {
+            if (event.hasHtml && !page && activeIntent !== 'plan') break;
+            finished = true;
+            const doneTs = Date.now();
+            const createdSnap = page ? get().createSnapshot(kind.kind, text, page.html) : null;
+            updateAssistantSteps(prev => {
+              const closed = finalizeRunningSteps(prev, 'done', doneTs);
+              if (!createdSnap || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+              return [
+                ...closed,
+                {
+                  id: `artifact_${createdSnap.id}`,
+                  kind: 'artifact',
+                  title: `Nová verzia v${createdSnap.v}`,
+                  detail: 'Uložené do histórie a otvorené v náhľade',
+                  status: 'done',
+                  startedAt: doneTs,
+                  endedAt: doneTs,
+                },
+              ];
+            });
+            if (createdSnap) {
+              const suggestedTitle = page?.suggestedTitle?.trim();
+              get().showVersion(createdSnap);
+              const sentence = event.lost && stateBefore.liveId ? describeLostParts(event.lost) : null;
+              set({
+                lostParts:
+                  sentence && stateBefore.liveId
+                    ? { snapshotId: createdSnap.id, previousId: stateBefore.liveId, sentence }
+                    : null,
+              });
+              set(state => ({
+                projectTitle:
+                  state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
+              }));
+            }
+            updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
+            set({ generating: false, streamingPhase: 'idle' });
+            persistActivityForProject();
+            if (createdSnap) {
+              get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
+              get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
+            }
+            void get().persistNow();
+            if (createdSnap) startCheckup(createdSnap, assistantMsgId, generationMode);
+          } else if (event.type === 'error') {
+            receivedError = true;
+            failGeneration(event.error.message);
           }
         }
 
@@ -1141,6 +1139,17 @@ export const useStore = create<AppState>((set, get) => ({
     set({ snapshots: [...s.snapshots, snap] });
     return snap;
   },
+
+  dismissLostParts: () => set({ lostParts: null }),
+
+  showVersion: snapshot =>
+    set(state => ({
+      liveHtml: snapshot.html,
+      liveId: snapshot.id,
+      viewing: null,
+      vfs: { ...state.vfs, [snapshot.id]: versionFiles(snapshot) },
+      tab: 'preview',
+    })),
 
   manualSnapshot: () => {
     const s = get();
@@ -2299,6 +2308,40 @@ async function rememberDeletedElsewhere(projectId: string, title: string): Promi
   useStore
     .getState()
     .toast(`Projekt „${title}“ bol vymazaný na inom zariadení. Tvoju kópiu nájdeš v Moje projekty.`, 'warn');
+}
+
+/** Checks the new version in the background and lets AI repair what the check finds. */
+function startCheckup(snapshot: Snapshot, messageId: string, mode: GenerationMode): void {
+  activeCheckup?.abort();
+  const controller = new AbortController();
+  activeCheckup = controller;
+  const { epoch } = persistenceScope();
+  const { projectId } = useStore.getState();
+  void checkNewVersion(useStore, snapshot, messageId, mode, {
+    signal: controller,
+    isCurrent: () => {
+      const s = useStore.getState();
+      return (
+        !controller.signal.aborted &&
+        persistenceScope().epoch === epoch &&
+        s.projectId === projectId &&
+        s.liveId === snapshot.id &&
+        !s.saveOpenEditor
+      );
+    },
+    setBusy: busy => {
+      if (busy) {
+        activeGenerationAbort = busy;
+        useStore.setState({ generating: true, streamingPhase: 'code' });
+      } else if (activeGenerationAbort === controller) {
+        activeGenerationAbort = null;
+        useStore.setState({ generating: false, streamingPhase: 'idle' });
+      }
+    },
+  }).finally(() => {
+    const s = useStore.getState();
+    if (persistenceScope().epoch === epoch && s.projectId === projectId) saveProjectActivityMap(projectId, s.messages);
+  });
 }
 
 let deletionsRunning: Promise<void> | null = null;

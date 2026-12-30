@@ -121,7 +121,8 @@ function installStorage(
       return null;
     }
   };
-  const kept = read() ?? { local: initial, session: {} };
+  const reloaded = read();
+  const kept = reloaded ?? { local: initial, session: {} };
   let timer: ReturnType<typeof setTimeout> | null = null;
   const send = () => {
     timer = null;
@@ -136,6 +137,8 @@ function installStorage(
   addEventListener('pagehide', () => {
     if (timer) send();
   });
+  // The browser may drop a message sent while the page was closing, so a reloaded app says it again.
+  if (reloaded) send();
   for (const [name, storage] of [
     ['localStorage', create(kept.local, keep('local'))],
     ['sessionStorage', create(kept.session, keep('session'))],

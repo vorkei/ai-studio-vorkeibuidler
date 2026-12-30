@@ -10,7 +10,7 @@ import { injectPreviewStorage } from './previewStorage';
 
 export const PREVIEW_CHECK_WIDTHS = [360, 375, 390, 400, 412, 430, 480, 768, 1280] as const;
 
-const KINDS = ['empty', 'overflow', 'covered', 'unreachable'] as const;
+const KINDS = ['empty', 'overflow', 'covered', 'unreachable', 'crash'] as const;
 const COVERS = ['header', 'nav', 'footer', 'button', 'dialog', 'other'] as const;
 type Kind = (typeof KINDS)[number];
 type Cover = (typeof COVERS)[number];
@@ -21,7 +21,9 @@ export interface ProbeFinding {
   by?: Cover;
 }
 
-export interface PreviewIssue extends ProbeFinding {
+export interface PreviewIssue extends Omit<ProbeFinding, 'kind'> {
+  /** `frozen` never comes from the app itself: it is what VORKEI says when the app stops answering. */
+  kind: Kind | 'frozen';
   widths: number[];
 }
 
@@ -40,6 +42,7 @@ export interface PreviewCheckOptions {
 
 const MAX_FINDINGS = 50;
 const MAX_LABEL = 60;
+const MAX_CRASH_LABEL = 200;
 const HEIGHT = 844;
 
 function probe(token: string) {
@@ -66,13 +69,21 @@ function probe(token: string) {
     this.setAttribute('open', '');
   };
 
+  const crashes = new Set<string>();
+  const remember = (message: unknown) => {
+    const text = String(message || 'neznáma chyba').slice(0, 300);
+    // The browser reports this one when the frame changes its width; the app did nothing wrong.
+    if (crashes.size < 5 && !text.startsWith('ResizeObserver loop')) crashes.add(text);
+  };
   addEventListener(
     'error',
     event => {
       if (event.target instanceof HTMLScriptElement) networkFailed = true;
+      else if (event instanceof ErrorEvent) remember(event.message);
     },
     true,
   );
+  addEventListener('unhandledrejection', event => remember(event.reason?.message ?? event.reason));
 
   const visible = (element: Element) => {
     const box = element.getBoundingClientRect();
@@ -166,8 +177,11 @@ function probe(token: string) {
     element.contains(hit) || hit.closest('label')?.control === element;
 
   const measure = () => {
-    if (!hasContent()) return [{ kind: 'empty', label: '' }];
-    const found: Array<{ kind: string; label: string; by?: string }> = [];
+    const found: Array<{ kind: string; label: string; by?: string }> = Array.from(crashes, label => ({
+      kind: 'crash',
+      label,
+    }));
+    if (!hasContent()) return [...found, { kind: 'empty', label: '' }];
     if (root.scrollWidth > root.clientWidth + 1) found.push({ kind: 'overflow', label: '' });
 
     const dialog = all('dialog[open],[role=dialog],[role=alertdialog]').filter(visible).at(-1);
@@ -246,7 +260,10 @@ export function parseProbeReport(value: unknown): ProbeFinding[] | null {
     if (!KINDS.includes(kind as Kind) || typeof label !== 'string') return null;
     const finding: ProbeFinding = {
       kind: kind as Kind,
-      label: label.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, MAX_LABEL),
+      label: label
+        .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+        .trim()
+        .slice(0, kind === 'crash' ? MAX_CRASH_LABEL : MAX_LABEL),
     };
     if (finding.kind === 'covered') {
       finding.by = COVERS.includes(by as Cover) ? (by as Cover) : 'other';
@@ -268,6 +285,8 @@ const COVER_TEXT: Record<Cover, string> = {
 /** One concise Slovak sentence describing a detected layout issue. */
 export function describeIssue(issue: PreviewIssue): string {
   if (issue.kind === 'empty') return 'Appka sa otvorila, ale nič neukázala.';
+  if (issue.kind === 'frozen') return 'Appka po otvorení prestala odpovedať.';
+  if (issue.kind === 'crash') return `V kóde appky nastala chyba: ${issue.label}`;
   const phone = issue.widths.some(w => w < 600);
   const tablet = issue.widths.some(w => w >= 600 && w < 1024);
   const desktop = issue.widths.some(w => w >= 1024);
@@ -283,6 +302,7 @@ export function describeIssue(issue: PreviewIssue): string {
 /**
  * Generates an AI repair prompt intentionally excluding raw element labels
  * so text inside generated apps cannot inject instructions into the prompt.
+ * Only the message of a crash is quoted, because without it nobody can find the fault.
  */
 export function repairPrompt(issues: readonly PreviewIssue[]): string {
   const problems = new Map<string, number[]>();
@@ -290,19 +310,24 @@ export function repairPrompt(issues: readonly PreviewIssue[]): string {
     const text =
       issue.kind === 'empty'
         ? 'appka po otvorení neukáže žiadny obsah'
-        : issue.kind === 'overflow'
-          ? 'stránka je širšia než displej a posúva sa do strany'
-          : issue.kind === 'unreachable'
-            ? 'nadpis alebo ovládací prvok je odrezaný a nedá sa k nemu dostať'
-            : `${COVER_TEXT[issue.by ?? 'other']} zakrýva nadpis alebo ovládací prvok`;
-    problems.set(text, [...(problems.get(text) ?? []), ...issue.widths]);
+        : issue.kind === 'frozen'
+          ? 'appka po otvorení prestane odpovedať, pravdepodobne pre nekonečný cyklus'
+          : issue.kind === 'crash'
+            ? `chyba v kóde, hlásenie prehliadača: ${JSON.stringify(issue.label)}`
+            : issue.kind === 'overflow'
+              ? 'stránka je širšia než displej a posúva sa do strany'
+              : issue.kind === 'unreachable'
+                ? 'nadpis alebo ovládací prvok je odrezaný a nedá sa k nemu dostať'
+                : `${COVER_TEXT[issue.by ?? 'other']} zakrýva nadpis alebo ovládací prvok`;
+    problems.set(text, [...(problems.get(text) ?? []), ...(issue.kind === 'crash' ? [] : issue.widths)]);
   }
   const lines = [...problems].map(([text, widths]) => {
+    if (widths.length === 0) return `- ${text}`;
     const low = Math.min(...widths);
     const high = Math.max(...widths);
     return `- ${text} (šírka ${low === high ? low : `${low} až ${high}`} px)`;
   });
-  return `Oprav zobrazenie úvodnej obrazovky:\n${lines.join('\n')}\nFunkcie, texty a uložené dáta nemeň.`;
+  return `Oprav tieto chyby, ktoré našla automatická kontrola:\n${lines.join('\n')}\nFunkcie, texty a uložené dáta nemeň.`;
 }
 
 function withProbe(html: string, token: string): string {

@@ -1,6 +1,6 @@
 interface Ordered {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   seq?: number;
 }
 

@@ -49,6 +49,17 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 4.5 Prehľad zmien pred exportom do GitHubu | hotovo, živý GitHub NEOVERENÝ | `npm run test:github`, `e2e/github.spec.ts` | `ff0f3e1` |
 | 4 Hotovo podľa zadania: od prihlásenia po verziu 1 pri 390 a 1 440 px | hotovo | `e2e/navigation.spec.ts` F4 done | `6a52b58` |
 | 4 Kontroly: prerušené mazanie projektu sa v cloude nedokončilo | opravené; zlyhávalo v 1 až 2 behoch z 5. Pravidlá odmietnu zmazať dokument, ktorý už neexistuje, a s ním celú dávku. Klient si po odmietnutí znova načíta, čo zostalo; `firestore.rules` sa nemenili | `e2e/critical.spec.ts` F2.10 „a deletion finishes…“ (pred opravou padal vždy), pôvodný test 24/24 | `fc0eff3` |
+| 5A Meranie kvality: 12 zadaní, vlastná kontrola hlavnej akcie, cenový strop | hotovo offline, živý beh čaká na súhlas | `npm run eval` 24/24, `e2e/eval.spec.ts` 24/24, `npm run test:eval` | `7a3498c` |
+| 5B.1 Jedno zopakovanie pri 429, 5xx a výpadku siete, časové limity, záznam spotreby bez textu zadania | hotovo | `npm run test:ai` | `c603b76` |
+| 5B.2 Každá nová verzia sa sama skontroluje a opraví (Rýchly 0, Vyvážený 1, Detailný 2 opravy), horšia oprava sa zahodí, chyba kódu sa hlási s textom | hotovo | `npm run test:unit`, `e2e/autorepair.spec.ts` | `a3fdc40`, `7129e98` |
+| 5B.3 Upozornenie, keď úprava odstránila niečo, čo človek nežiadal; Porovnať a Vrátiť predošlú | hotovo | `npm run test:ai`, `e2e/autorepair.spec.ts` | `9245851` |
+| 5B.4 Posledné 3 výmeny bez pôvodného zadania a zoznam rozhodnutí projektu (3 000 znakov) | hotovo | `npm run test:unit`, `e2e/decisions.spec.ts` | `60ddfe6` |
+| 5B.5 Poradie vstupu od najstálejšej časti | hotovo; skutočný zásah cache NEOVERENÝ | `npm run test:ai` | `7d7cf87` |
+| 5B.6 Nové systémové pokyny podľa prílohy zadania | hotovo; vplyv na kvalitu NEOVERENÝ | `npm run test:ai`, `test:api` | `d9dd3f9` |
+| 5B.7 Očakávania podľa typu aplikácie, pri neistote nič | hotovo; vplyv na kvalitu NEOVERENÝ | `npm run test:ai` | `7c35dbc` |
+| 5B.8 Od 30 000 znakov iba bloky hľadaj/nahraď, všetky alebo žiadny, jedno zopakovanie v limite; veľké vložené dáta sa neposielajú | hotovo; hranica čaká na meranie | `npm run test:ai` | `3fa5e2b` |
+| 5B.9 Malá úprava vzhľadu s krátkym premýšľaním, otázka bez kódu, opravy v limitoch | hotovo | `npm run test:ai` | `8768b3d`, `d9dd3f9` |
+| 5 Kontroly: posledná zmena dát appky sa stratila, keď sa appka v náhľade hneď obnovila | opravené, zlyhávalo 2× z 12 | `e2e/preview.spec.ts` F4.2, 30 z 30 | `d65f2fd` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -58,6 +69,7 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **`string.size()` v pravidlách:** v emulátore počíta znaky, nie bajty. Produkcia je NEOVERENÁ, preto majú pravidlá trojnásobok znakových limitov a platia v oboch prípadoch.
 - **Poradie nasadenia:** najprv `firestore.rules`, potom klient. Nový klient so starými pravidlami by do cloudu neuložil.
 - **Fáza 3, koniec:** `npm run lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 99 z 99, Playwright 56 z 56.
+- **Fáza 4, koniec:** CI na `da0f65f` prešlo celé (`check` aj `browser`), `npm test` 107 z 107.
 - **Limity AI:** 20 požiadaviek za minútu a 50 za deň na účet, 10 USD za deň pre všetkých. Deň sa mení o polnoci UTC. Cena sa počíta podľa cenníka `gemini-helium` (30. 12. 2026: vstup 1,50 USD, výstup vrátane premýšľania 7,50 USD za milión tokenov), pri zastavenej odpovedi je to odhad.
 - **Úložisko servera:** kolekcia `serverState`, klientom zatvorená. Keď nie je dostupná, `/api/generate` odpovie 503 namiesto neobmedzeného míňania.
 - **Prílohy:** 10 súborov, 5 MB obrázok, 200 KB text, spolu 12 MB, teda 16 MB v base64. Cloud Run prijme najviac 32 MiB.
@@ -66,6 +78,10 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Formuláre v náhľade:** `sandbox="allow-scripts"` zahodil každé odoslanie formulára bez toho, aby o ňom appka vedela. Pribudlo `allow-forms`, nikdy nie `allow-same-origin`. Formulár, ktorý appka neobslúži sama, sa v náhľade neodošle nikam.
 - **Export do existujúceho repozitára:** bez videného prehľadu ho server odmietne (409), rovnako keď sa repozitár medzitým zmenil. Na zmazanie sa ponúkajú iba súbory z `.vorkei-manifest.json`, ktoré odvtedy nikto neupravil. Prepísaný cudzí súbor ostáva cudzím. README človeka sa samo neprepíše.
 - **Vypršanie prihlásenia** zariadenie nečistí, čistí iba odhlásenie, ktoré spustil človek.
+- **Zoznam rozhodnutí** je obyčajná správa s rolou `system`, ktorú `firestore.rules` už povoľujú. Platí najnovšia. Pravidlá sa preto nemenili. Vety ako „Nikdy nepoužívaj červenú“ sa pridajú samy, človek ich vidí a upraví.
+- **Automatická kontrola** beží v prehliadači. Keď je karta v pozadí alebo sieť vypadne, výsledok sa berie ako neznámy a za opravu sa neplatí.
+- **Schválený plán** ide do prvej tvorby celý, nie skrátený na 6 000 znakov, aby sa z neho nič nestratilo.
+- **Veľké dáta:** zástupcu dostanú `data:` adresy od 400 znakov a súvislý base64 od 2 000 znakov. JSON a texty ostávajú, AI ich potrebuje vidieť.
 - **Fáza 7:** nové ikony od používateľa robí samostatná vetva `pwa-ikony`. Pred fázou 7 treba pozrieť, či je v `main`. Ak nie, zdroj je v súboroch projektu `claudeprojekt/pwa-ikony/vorkei-pwa.zip`.
 
 ## NEOVERENÉ
@@ -74,4 +90,5 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - Skutočné prihlásenie cez Google a živé Gemini.
 - Pravidlá a appka v produkcii.
 - Prístup servera do Firestore v produkcii (rola `roles/datastore.user`), správanie na Cloud Run, zobrazenie v ráme AI Studia.
+- Akýkoľvek vplyv krokov 5B na kvalitu a cenu. Merať sa dá až so živým modelom, kód „pred“ je `7a3498c`.
 - Presnosť odhadu ceny pri odpovediach zastavených uprostred.

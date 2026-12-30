@@ -32,7 +32,7 @@ export interface StoredProject {
   remoteSnapshotIds?: Record<string, string>;
   conversation?: Array<{
     id?: string;
-    role: 'user' | 'assistant';
+    role: 'user' | 'assistant' | 'system';
     content: string;
     seq?: number;
     intent?: 'plan' | 'code' | 'auto';

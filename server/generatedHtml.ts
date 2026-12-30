@@ -5,17 +5,55 @@ import { defaultTreeAdapter, parse as parseHtml, type DefaultTreeAdapterTypes } 
 export interface OutputMarkers {
   start: string;
   end: string;
+  /** The three parts of one change in a patch. */
+  search: string;
+  replace: string;
+  blockEnd: string;
 }
 
 /** Unpredictable for every request, so neither a prompt nor a generated page can contain them. */
 export function createOutputMarkers(): OutputMarkers {
   const nonce = crypto.randomBytes(8).toString('hex');
-  return { start: `<<<VORKEI_HTML_${nonce}>>>`, end: `<<<VORKEI_END_${nonce}>>>` };
+  return {
+    start: `<<<VORKEI_HTML_${nonce}>>>`,
+    end: `<<<VORKEI_END_${nonce}>>>`,
+    search: `<<<HLADAJ_${nonce}>>>`,
+    replace: `<<<NAHRAD_${nonce}>>>`,
+    blockEnd: `<<<KONIEC_BLOKU_${nonce}>>>`,
+  };
 }
 
 /** Goes at the very end of the user's message; the system instruction stays identical and cacheable. */
 export function formatOutputMarkers(markers: OutputMarkers): string {
   return `Začiatočný oddeľovač: ${markers.start}\nKoncový oddeľovač: ${markers.end}`;
+}
+
+const FALLBACK_HTML_PATTERNS: RegExp[] = [
+  /```html\s*\n?\s*<!doctype\s+html/i,
+  /```html\s*\n?\s*<html[\s>]/i,
+  /<!doctype\s+html/i,
+  /<html[\s>]/i,
+];
+
+/** Where the page starts: at the marker, or at the document itself when the model left the marker out. */
+export function findHtmlBoundary(
+  buffer: string,
+  startMarker: string,
+  firstBlock?: string,
+): { markerIndex: number; skipLength: number } | null {
+  const explicit = buffer.indexOf(startMarker);
+  if (explicit !== -1) {
+    return { markerIndex: explicit, skipLength: startMarker.length };
+  }
+  const block = firstBlock ? buffer.indexOf(firstBlock) : -1;
+  if (block !== -1) return { markerIndex: block, skipLength: 0 };
+  for (const pattern of FALLBACK_HTML_PATTERNS) {
+    const match = pattern.exec(buffer);
+    if (match) {
+      return { markerIndex: match.index, skipLength: 0 };
+    }
+  }
+  return null;
 }
 
 export type HtmlCheck = { ok: true; html: string } | { ok: false; reason: string };
@@ -94,7 +132,12 @@ export function readGeneratedHtml(raw: string, endMarker: string): HtmlCheck {
     .slice(start)
     .trim()
     .replace(/\s*```$/, '');
-  if (!/<\/html\s*>$/i.test(html)) return { ok: false, reason: 'chýba koniec </html>' };
+  return checkDocument(html);
+}
+
+/** Accepts only one whole, well-formed document. */
+export function checkDocument(html: string): HtmlCheck {
+  if (!/<\/html\s*>\s*$/i.test(html)) return { ok: false, reason: 'chýba koniec </html>' };
   const reason = findDefect(html);
   return reason ? { ok: false, reason } : { ok: true, html };
 }
