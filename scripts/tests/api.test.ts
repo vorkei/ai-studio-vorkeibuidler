@@ -39,17 +39,17 @@ export async function runApiTests() {
   suite.test('buildSystemInstruction enforces strict behavior for plan, code and auto modes', () => {
     const planSys = buildSystemInstruction(true, 'plan');
     assert.ok(planSys.includes('REŽIM PLÁNOVANIA'));
-    assert.ok(planSys.includes('NIKDY nevypisuj oddeľovač <<<VORKEI_HTML>>>'));
+    assert.ok(planSys.includes('NIKDY nevypisuj oddeľovače'));
     assert.ok(planSys.includes('currentHtml'));
 
     const codeSys = buildSystemInstruction(false, 'code');
-    assert.ok(codeSys.includes('<<<VORKEI_HTML>>>'));
-    assert.ok(codeSys.includes('<<<VORKEI_END>>>'));
+    assert.ok(codeSys.includes('začiatočný oddeľovač'));
+    assert.ok(codeSys.includes('koncový oddeľovač'));
     assert.ok(!codeSys.includes('REŽIM PLÁNOVANIA'));
 
     const autoSys = buildSystemInstruction(true, 'auto');
     assert.ok(autoSys.includes('AUTOMATICKÝ REŽIM'));
-    assert.ok(autoSys.includes('<<<VORKEI_HTML>>>'));
+    assert.ok(autoSys.includes('začiatočný oddeľovač'));
     assert.ok(autoSys.includes('REŽIM ITERATÍVNEJ ÚPRAVY'));
   });
 

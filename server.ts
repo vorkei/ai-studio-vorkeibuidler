@@ -20,6 +20,7 @@ import {
   readBearerToken,
   type TokenVerifier,
 } from './server/firebaseAuth.ts';
+import { createOutputMarkers, formatOutputMarkers, readGeneratedHtml } from './server/generatedHtml.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,8 +28,6 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const HTML_START_MARKER = '<<<VORKEI_HTML>>>';
-const HTML_END_MARKER = '<<<VORKEI_END>>>';
 const MODEL_NAME = 'gemini-helium';
 
 const firebaseConfig = JSON.parse(
@@ -200,30 +199,6 @@ export function createThoughtStreamTracker(maxChars = MAX_ACTIVITY_DETAIL_LENGTH
   };
 }
 
-function cleanGeneratedHtml(raw: string): string {
-  let out = raw.trim();
-  const endIdx = out.indexOf(HTML_END_MARKER);
-  if (endIdx !== -1) {
-    out = out.slice(0, endIdx).trim();
-  }
-  // Strip accidental markdown code fences wrapping HTML.
-  out = out.replace(/^```(?:html|htm)?\s*/i, '');
-  out = out.replace(/\s*```$/i, '');
-  out = out.trim();
-  const doctypeIdx = out.search(/<!doctype\s+html/i);
-  const htmlIdx = out.search(/<html[\s>]/i);
-  const startIdx = doctypeIdx !== -1 ? doctypeIdx : htmlIdx;
-  if (startIdx > 0) {
-    out = out.slice(startIdx).trim();
-  }
-  return out;
-}
-
-function looksLikeStandaloneHtml(html: string): boolean {
-  if (!html || html.length < 40) return false;
-  return /<!doctype\s+html|<html[\s>]|<body[\s>]/i.test(html);
-}
-
 function extractTitle(html: string): string | undefined {
   const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
   if (!match) return undefined;
@@ -241,7 +216,7 @@ export function buildSystemInstruction(hasCurrentHtml: boolean, intent: SubmitIn
       '- Tvojou jedinou úlohou je pripraviť stručný, jasný a akčný plán riešenia priamo do chatu.',
       '- Popíš: (1) cieľ úpravy alebo novej obrazovky, (2) navrhované rozloženie / sekcie, (3) kľúčové interaktívne prvky a (4) konkrétne kroky realizácie.',
       '- Použi prehľadné odrážky alebo krátke sekcie v markdown formáte.',
-      `- NIKDY nevypisuj oddeľovač ${HTML_START_MARKER}, ${HTML_END_MARKER}, kompletné HTML dokumenty (<!doctype html>, <html>) ani dlhé bloky kódu.`,
+      '- NIKDY nevypisuj oddeľovače, kompletné HTML dokumenty (<!doctype html>, <html>) ani dlhé bloky kódu.',
       '- Ak je požiadavka nejasná, navrhni rozumné predvolené riešenie a uveď 1–2 voliteľné doplňujúce otázky na koniec.',
     ];
     if (hasCurrentHtml) {
@@ -268,9 +243,9 @@ export function buildSystemInstruction(hasCurrentHtml: boolean, intent: SubmitIn
   base.push(
     'Formát výstupu pre generovanie alebo úpravu kódu je prísne dvojfázový:',
     `1. Najprv napíš stručné, prirodzené vysvetlenie pre používateľa (1 až 3 krátke vety, bez HTML značiek a bez markdown kódových blokov).`,
-    `2. Potom na novom riadku vypíš presný oddeľovač ${HTML_START_MARKER}.`,
+    '2. Potom na novom riadku vypíš presný začiatočný oddeľovač, ktorý je na konci správy používateľa.',
     '3. Hneď za oddeľovačom vypíš kompletný, samostatne funkčný HTML dokument začínajúci <!doctype html> až po </html>.',
-    `4. Na úplný koniec vypíš ${HTML_END_MARKER}.`,
+    '4. Na úplný koniec na samostatnom riadku vypíš presný koncový oddeľovač z konca správy používateľa.',
     'Pravidlá pre vygenerované HTML:',
     '- Vlož všetko CSS do <style> a všetok JavaScript do <script> (žiadne neexistujúce lokálne súbory ani rozbité externé obrázky).',
     '- Dizajn musí byť čistý, responzívny (mobil od 360px, tablet aj desktop), kontrastný a prístupný (bez horizontálneho pretekania).',
@@ -332,10 +307,13 @@ const FALLBACK_HTML_PATTERNS: RegExp[] = [
   /<html[\s>]/i,
 ];
 
-function findHtmlBoundary(buffer: string): { markerIndex: number; skipLength: number } | null {
-  const explicit = buffer.indexOf(HTML_START_MARKER);
+function findHtmlBoundary(
+  buffer: string,
+  startMarker: string,
+): { markerIndex: number; skipLength: number } | null {
+  const explicit = buffer.indexOf(startMarker);
   if (explicit !== -1) {
-    return { markerIndex: explicit, skipLength: HTML_START_MARKER.length };
+    return { markerIndex: explicit, skipLength: startMarker.length };
   }
   for (const pattern of FALLBACK_HTML_PATTERNS) {
     const match = pattern.exec(buffer);
@@ -518,6 +496,11 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
   }
 
+  const markers = createOutputMarkers();
+  if (intent !== 'plan') {
+    inputParts.push({ type: 'text', text: formatOutputMarkers(markers) });
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -560,9 +543,12 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     let htmlBuffer = '';
     let emittedTextLength = 0;
     let suppressedPlanHtml = false;
+    // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
+    // sends one for every part. A stream that just stops leaves this empty.
+    let finalStatus = '';
 
     // Hold back enough trailing chars so partial markers never leak into assistant chat text.
-    const HOLD_BACK_CHARS = HTML_START_MARKER.length + 16;
+    const HOLD_BACK_CHARS = markers.start.length + 16;
 
     for await (const event of stream) {
       if (abortController.signal.aborted) break;
@@ -570,6 +556,14 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       const thoughtEvents = thoughtTracker.handleEvent(event);
       for (const te of thoughtEvents) {
         sendSse(res, te);
+      }
+
+      if (event.event_type === 'interaction.created') {
+        finalStatus = '';
+      } else if (event.event_type === 'interaction.completed') {
+        finalStatus = event.interaction.status;
+      } else if (event.event_type === 'error') {
+        finalStatus = 'failed';
       }
 
       if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
@@ -581,7 +575,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
         if (intent === 'plan') {
           if (suppressedPlanHtml) continue;
           textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer);
+          const boundary = findHtmlBoundary(textBuffer, markers.start);
           if (boundary) {
             const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
             if (before.length > 0) {
@@ -601,7 +595,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
         if (phase === 'text') {
           textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer);
+          const boundary = findHtmlBoundary(textBuffer, markers.start);
           if (boundary) {
             const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
             if (before.length > 0) {
@@ -634,7 +628,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
 
     if (phase === 'text' && textBuffer.length > 0) {
-      const boundary = findHtmlBoundary(textBuffer);
+      const boundary = findHtmlBoundary(textBuffer, markers.start);
       if (boundary) {
         const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
         if (before.length > 0) {
@@ -654,8 +648,28 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       }
     }
 
-    const cleanedHtml = intent !== 'plan' && phase === 'code' ? cleanGeneratedHtml(htmlBuffer) : '';
-    const hasHtml = intent !== 'plan' && looksLikeStandaloneHtml(cleanedHtml);
+    const refuse = (reason: string, message: string) => {
+      console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
+      sendSse(res, { type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
+      res.end();
+    };
+    if (finalStatus !== 'completed') {
+      refuse(
+        finalStatus || 'spojenie sa skončilo bez výsledku',
+        finalStatus === 'incomplete'
+          ? 'Odpoveď bola príliš dlhá a AI ju nedokončila. Skús zadanie zjednodušiť alebo rozdeliť.'
+          : 'AI odpoveď nedokončila. Skús to znova.',
+      );
+      return;
+    }
+
+    const generated = phase === 'code' ? readGeneratedHtml(htmlBuffer, markers.end) : null;
+    if (generated && !generated.ok) {
+      refuse(generated.reason, 'AI vrátila neúplnú alebo chybnú stránku. Skús to znova.');
+      return;
+    }
+    const cleanedHtml = generated?.html ?? '';
+    const hasHtml = cleanedHtml !== '';
 
     if (hasHtml) {
       const suggestedTitle = extractTitle(cleanedHtml);
