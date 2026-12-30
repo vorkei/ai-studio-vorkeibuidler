@@ -1017,6 +1017,202 @@
         ],
         "additionalProperties": false
       },
+      "GitHubPreview": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newBranch": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "foreign": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "foreign"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "head",
+          "newBranch",
+          "added",
+          "changed",
+          "deleted",
+          "kept",
+          "unchanged"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubPreviewResponseEnvelope": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "head": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "newBranch": {
+                    "type": "boolean"
+                  },
+                  "added": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "changed": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "foreign": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "foreign"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "deleted": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kept": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "unchanged": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "head",
+                  "newBranch",
+                  "added",
+                  "changed",
+                  "deleted",
+                  "kept",
+                  "unchanged"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "ok",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "OWNER_SCOPE_MISMATCH",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNAUTHORIZED",
+                  "RATE_LIMITED",
+                  "NETWORK_ERROR",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "fieldErrors": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "GitHubPushRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1080,6 +1276,26 @@
                 "content"
               ],
               "additionalProperties": false
+            }
+          },
+          "expectedHead": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deletions": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
             }
           }
         },
@@ -1404,6 +1620,33 @@
                   "items": {
                     "$ref": "#/components/schemas/GitHubRepo"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/preview": {
+      "post": {
+        "summary": "Prehľad zmien, ktoré by export spravil v existujúcom repozitári",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubPushRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pridané, zmenené a mazané súbory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubPreviewResponseEnvelope"
                 }
               }
             }

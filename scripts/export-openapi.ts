@@ -11,6 +11,7 @@ import {
   GenerateRequestSchema,
   GenerateStreamEventSchema,
   GenerationModeSchema,
+  GitHubPreviewSchema,
   GitHubPushRequestSchema,
   GitHubPushResultSchema,
   GitHubRepoSchema,
@@ -46,6 +47,8 @@ const openApiDoc = {
       DailyUsageResponseEnvelope: toSchema(createApiResponseSchema(DailyUsageSchema)),
       GitHubStatus: toSchema(GitHubStatusSchema),
       GitHubRepo: toSchema(GitHubRepoSchema),
+      GitHubPreview: toSchema(GitHubPreviewSchema),
+      GitHubPreviewResponseEnvelope: toSchema(createApiResponseSchema(GitHubPreviewSchema)),
       GitHubPushRequest: toSchema(GitHubPushRequestSchema),
       GitHubPushResult: toSchema(GitHubPushResultSchema),
       GitHubPushResponseEnvelope: toSchema(createApiResponseSchema(GitHubPushResultSchema)),
@@ -187,6 +190,29 @@ const openApiDoc = {
                   type: 'array',
                   items: { $ref: '#/components/schemas/GitHubRepo' },
                 },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/github/preview': {
+      post: {
+        summary: 'Prehľad zmien, ktoré by export spravil v existujúcom repozitári',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/GitHubPushRequest' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Pridané, zmenené a mazané súbory',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/GitHubPreviewResponseEnvelope' },
               },
             },
           },

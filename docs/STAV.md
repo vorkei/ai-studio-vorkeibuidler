@@ -41,6 +41,14 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 3.8 Súbory a logy bez osobných údajov | hotovo | `npm run test:security` | `69c72f8`, `8d4ad8b` |
 | 3.9 Jeden limit príloh | hotovo | `npm run test:contracts`, `e2e/attachments.spec.ts` | `4b8392a` |
 | Navyše: export verzie načítanej z cloudu | hotovo | `e2e/export.spec.ts` | `4e96aab` |
+| 4.1 Prepínač „Vytvoriť“ / „Najprv plán“ | hotovo | `e2e/navigation.spec.ts` F4.1 | `6a52b58` |
+| 4.2 `localStorage` v náhľade | hotovo | `e2e/preview.spec.ts`, `npm run test:unit` | `6f60872` |
+| Navyše: formuláre v náhľade | hotovo | `e2e/preview.spec.ts` (pred opravou zlyhal) | `d48c34c` |
+| 4.3 Adresy a Späť | hotovo | `e2e/navigation.spec.ts` F4.3 | `6a52b58` |
+| 4.4 Pravdivé rozhranie, denný zostatok zo servera | hotovo | `e2e/navigation.spec.ts` F4.4, `npm run test:limits` | `159246d`, `6a52b58` |
+| 4.5 Prehľad zmien pred exportom do GitHubu | hotovo, živý GitHub NEOVERENÝ | `npm run test:github`, `e2e/github.spec.ts` | `ff0f3e1` |
+| 4 Hotovo podľa zadania: od prihlásenia po verziu 1 pri 390 a 1 440 px | hotovo | `e2e/navigation.spec.ts` F4 done | `6a52b58` |
+| 4 Kontroly: prerušené mazanie projektu sa v cloude nedokončilo | opravené; zlyhávalo v 1 až 2 behoch z 5. Pravidlá odmietnu zmazať dokument, ktorý už neexistuje, a s ním celú dávku. Klient si po odmietnutí znova načíta, čo zostalo; `firestore.rules` sa nemenili | `e2e/critical.spec.ts` F2.10 „a deletion finishes…“ (pred opravou padal vždy), pôvodný test 24/24 | `fc0eff3` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -54,11 +62,15 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Úložisko servera:** kolekcia `serverState`, klientom zatvorená. Keď nie je dostupná, `/api/generate` odpovie 503 namiesto neobmedzeného míňania.
 - **Prílohy:** 10 súborov, 5 MB obrázok, 200 KB text, spolu 12 MB, teda 16 MB v base64. Cloud Run prijme najviac 32 MiB.
 - **CSP** len hlási (`Report-Only`), vynútené je iba `frame-ancestors`.
+- **`localStorage` v náhľade:** náhrada v pamäti, najviac 100 kľúčov a 2 MiB na projekt. Ostáva pri obnovení náhľadu aj pri novej verzii, po zatvorení karty alebo odhlásení zmizne. Do exportu nejde.
+- **Formuláre v náhľade:** `sandbox="allow-scripts"` zahodil každé odoslanie formulára bez toho, aby o ňom appka vedela. Pribudlo `allow-forms`, nikdy nie `allow-same-origin`. Formulár, ktorý appka neobslúži sama, sa v náhľade neodošle nikam.
+- **Export do existujúceho repozitára:** bez videného prehľadu ho server odmietne (409), rovnako keď sa repozitár medzitým zmenil. Na zmazanie sa ponúkajú iba súbory z `.vorkei-manifest.json`, ktoré odvtedy nikto neupravil. Prepísaný cudzí súbor ostáva cudzím. README človeka sa samo neprepíše.
 - **Vypršanie prihlásenia** zariadenie nečistí, čistí iba odhlásenie, ktoré spustil človek.
 - **Fáza 7:** nové ikony od používateľa robí samostatná vetva `pwa-ikony`. Pred fázou 7 treba pozrieť, či je v `main`. Ak nie, zdroj je v súboroch projektu `claudeprojekt/pwa-ikony/vorkei-pwa.zip`.
 
 ## NEOVERENÉ
 
+- Export do skutočného GitHub repozitára (testy bežia proti náhrade v pamäti).
 - Skutočné prihlásenie cez Google a živé Gemini.
 - Pravidlá a appka v produkcii.
 - Prístup servera do Firestore v produkcii (rola `roles/datastore.user`), správanie na Cloud Run, zobrazenie v ráme AI Studia.

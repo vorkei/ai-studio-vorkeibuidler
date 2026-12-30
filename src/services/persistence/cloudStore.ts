@@ -1117,12 +1117,21 @@ export async function loadCloudHomeDraft(uid: string): Promise<CloudHomeDraft | 
   }
 }
 
+/** How many times a refused batch is put together again before the deletion gives up. */
+const DELETE_REFUSALS_MAX = 5;
+
+/**
+ * The rules refuse to delete what no longer exists, and one such document stops its whole batch. That happens
+ * when an earlier interrupted deletion, another tab or another device was faster, so a refused batch is
+ * put together again from what is really left.
+ */
 async function deleteSubcollectionInBatches(
   uid: string,
   projectId: string,
   subcollectionName: 'messages' | 'snapshots' | 'snapshotBodies',
 ): Promise<void> {
   const colRef = collection(db, 'users', uid, 'projects', projectId, subcollectionName);
+  let refusals = 0;
   while (true) {
     const snap = await getDocs(
       query(colRef, where('ownerId', '==', uid), limit(FIRESTORE_LIMITS.DELETE_CHUNK_DOCS)),
@@ -1130,7 +1139,13 @@ async function deleteSubcollectionInBatches(
     if (snap.empty) break;
     const batch = writeBatch(db);
     snap.docs.forEach(item => batch.delete(item.ref));
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (error) {
+      refusals += 1;
+      if (!isPermissionDeniedError(error) || refusals >= DELETE_REFUSALS_MAX) throw error;
+      continue;
+    }
     if (snap.docs.length < FIRESTORE_LIMITS.DELETE_CHUNK_DOCS) break;
   }
 }
@@ -1173,7 +1188,12 @@ export async function deleteCloudProject(uid: string, projectId: string): Promis
       deleteSubcollectionInBatches(uid, projectId, 'snapshots'),
       deleteSubcollectionInBatches(uid, projectId, 'snapshotBodies'),
     ]);
-    await deleteDoc(doc(db, 'users', uid, 'projects', projectId));
+    const project = doc(db, 'users', uid, 'projects', projectId);
+    try {
+      await deleteDoc(project);
+    } catch (error) {
+      if (!isPermissionDeniedError(error) || (await getDoc(project)).exists()) throw error;
+    }
     clearProjectSyncCache(uid, projectId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);

@@ -330,6 +330,9 @@ export type GenerateStreamEvent = z.infer<typeof GenerateStreamEventSchema>;
 
 export const MAX_GITHUB_FILES = 50;
 export const MAX_GITHUB_FILE_BYTES = 1_000_000;
+export const MAX_GITHUB_DELETIONS = 200;
+/** The list of files that VORKEI created in a repository; only these it may offer to delete. */
+export const GITHUB_MANIFEST_PATH = '.vorkei-manifest.json';
 
 function isSafeRepoPath(filePath: string): boolean {
   if (!filePath || filePath.startsWith('/') || filePath.includes('\\') || filePath.includes('\0')) {
@@ -376,15 +379,17 @@ export const GitHubRepoSchema = z.object({
 });
 export type GitHubRepo = z.infer<typeof GitHubRepoSchema>;
 
+export const GitHubPathSchema = z
+  .string()
+  .trim()
+  .min(1, 'Cesta súboru nesmie byť prázdna.')
+  .max(240, 'Cesta súboru je príliš dlhá.')
+  .refine(isSafeRepoPath, {
+    message: 'Cesta súboru obsahuje neplatné znaky alebo relatívny skok (..).',
+  });
+
 export const GitHubFileSchema = z.object({
-  path: z
-    .string()
-    .trim()
-    .min(1, 'Cesta súboru nesmie byť prázdna.')
-    .max(240, 'Cesta súboru je príliš dlhá.')
-    .refine(isSafeRepoPath, {
-      message: 'Cesta súboru obsahuje neplatné znaky alebo relatívny skok (..).',
-    }),
+  path: GitHubPathSchema,
   content: z
     .string()
     .max(MAX_GITHUB_FILE_BYTES, 'Súbor presahuje maximálnu povolenú veľkosť 1 MB.'),
@@ -426,6 +431,10 @@ export const GitHubPushRequestSchema = z
       .array(GitHubFileSchema)
       .min(1, 'Export musí obsahovať aspoň jeden súbor.')
       .max(MAX_GITHUB_FILES, `Export môže obsahovať najviac ${MAX_GITHUB_FILES} súborov.`),
+    /** `head` from the overview the person has seen. An existing repository is not changed without it. */
+    expectedHead: z.string().max(64).nullable().optional(),
+    /** Files the person agreed to delete. */
+    deletions: z.array(GitHubPathSchema).max(MAX_GITHUB_DELETIONS).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.mode === 'existing' && (!data.owner || !data.owner.trim())) {
@@ -437,6 +446,21 @@ export const GitHubPushRequestSchema = z
     }
   });
 export type GitHubPushRequest = z.infer<typeof GitHubPushRequestSchema>;
+
+/** What an export would do to the repository. */
+export const GitHubPreviewSchema = z.object({
+  /** The commit this overview belongs to; null for an empty repository. */
+  head: z.string().nullable(),
+  newBranch: z.boolean(),
+  added: z.array(z.string()),
+  /** `foreign`: VORKEI did not write what is in the repository now. */
+  changed: z.array(z.object({ path: z.string(), foreign: z.boolean() })),
+  deleted: z.array(z.string()),
+  /** Created by VORKEI and not in this version, but edited by somebody else, so they stay. */
+  kept: z.array(z.string()),
+  unchanged: z.number().int().nonnegative(),
+});
+export type GitHubPreview = z.infer<typeof GitHubPreviewSchema>;
 
 export const GitHubPushResultSchema = z.object({
   repoFullName: z.string().min(1),

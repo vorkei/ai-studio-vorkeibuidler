@@ -1,3 +1,4 @@
+import { clearPreviewStorage } from '../features/workspace/previewStorage';
 import { sendRemainingWork, useStore } from '../stores/useAppStore';
 import { fetchWithIdToken, signOutAccount } from './auth';
 import { buildCleanProjectBundle, slugifyProjectName, triggerBrowserDownload } from './export/projectExport';
@@ -194,6 +195,7 @@ function forgetAccountInMemory(): void {
   useStore.getState().newProject();
   useStore.getState().setMode('home');
   clearCloudSyncCacheForUser();
+  clearPreviewStorage();
 }
 
 /** Signs out and deletes everything this browser keeps about the account. */

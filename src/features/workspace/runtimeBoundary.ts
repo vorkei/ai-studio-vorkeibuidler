@@ -4,6 +4,8 @@
  * čistý panel s bezpečným 1-klik prepojením na AI opravu v chate.
  */
 
+import { insertFirst } from './previewDocument';
+
 export const RUNTIME_CRASH_MESSAGE_TYPE = 'VORKEI_RUNTIME_CRASH_REPAIR' as const;
 export const RUNTIME_ERROR_DETECTED_TYPE = 'VORKEI_RUNTIME_ERROR_DETECTED' as const;
 
@@ -331,9 +333,5 @@ export function injectRuntimeBoundary(html: string, token: string): string {
   if (!html) return html;
   if (html.includes('id="__vorkei_runtime_boundary"')) return html;
   const script = getRuntimeBoundaryScript(token);
-  if (html.includes('<head>')) return html.replace('<head>', '<head>' + script);
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, match => match + script);
-  if (html.includes('<body>')) return html.replace('<body>', '<body>' + script);
-  if (html.includes('</body>')) return html.replace('</body>', script + '</body>');
-  return script + html;
+  return insertFirst(html, script);
 }

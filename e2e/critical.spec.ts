@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   EMULATOR,
+  cloudHasProject,
+  deleteFromCloud,
   answer,
   generate,
   open,
@@ -409,6 +411,26 @@ test('F2.10: a device with an old copy does not bring a deleted project back', a
   expect((await state(page)).liveHtml).toBe(page1('offline práca'));
 });
 
+test('F2.10: a deletion finishes even when a part of the project disappears under it', async ({ page }) => {
+  await open(page, user('partly'));
+  await generate(page, 'Na zmazanie');
+  const { projectId } = await state(page);
+  await expect.poll(() => cloudHasProject(projectId)).toBe(true);
+  // An earlier interrupted attempt lands between reading the messages and deleting them.
+  let removed = '';
+  await page.route(/Firestore\/Write/, async route => {
+    const name = /"delete":"([^"]+\/messages\/[^"]+)"/.exec(decodeURIComponent(route.request().postData() ?? ''))?.[1];
+    if (name && !removed) {
+      removed = name;
+      await deleteFromCloud(name);
+    }
+    await route.continue();
+  });
+  await page.evaluate(id => window.__store.getState().deleteProject(id), projectId);
+  expect(removed).toContain(projectId);
+  await expect.poll(() => cloudHasProject(projectId)).toBe(false);
+});
+
 test('F2.10: a project deleted without a connection disappears from the cloud later', async ({ page }) => {
   await open(page, user('later'));
   await generate(page, 'Na zmazanie');
@@ -425,7 +447,7 @@ test('F2.10: a project deleted without a connection disappears from the cloud la
   await page.context().setOffline(false);
   await reload(page);
   expect((await state(page)).projectId).not.toBe(projectId);
-  await page.waitForTimeout(1_500);
+  await expect.poll(() => cloudHasProject(projectId), { timeout: 10_000 }).toBe(false);
   await wipeDevice(page);
   await reload(page);
   expect((await state(page)).projectId).not.toBe(projectId);
