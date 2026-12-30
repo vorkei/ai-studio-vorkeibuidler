@@ -114,3 +114,15 @@ export async function signOutAccount(): Promise<void> {
   await signOut(auth);
   window.dispatchEvent(new CustomEvent(AUTH_CHANGED_EVENT));
 }
+
+/** Calls our API as the signed-in account and refreshes an expired ID token once. */
+export async function fetchWithIdToken(url: string, init: RequestInit): Promise<Response> {
+  const send = async (forceRefresh: boolean) => {
+    const headers = new Headers(init.headers);
+    const token = await auth.currentUser?.getIdToken(forceRefresh);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
+  const response = await send(false);
+  return response.status === 401 && auth.currentUser ? send(true) : response;
+}

@@ -163,6 +163,8 @@ const CACHE_LIMITS = {
 const syncedDocKeys = new Set<string>();
 const syncedProjectIds = new Set<string>();
 const syncedProjectMeta = new Map<string, string>();
+/** Projects whose complete list of message and version ids is already in `syncedDocKeys`. */
+const fullyKnownProjects = new Set<string>();
 const snapshotBodyCache = new Map<string, string>();
 const recentProjectsCache = new Map<
   string,
@@ -272,6 +274,7 @@ function clearProjectSyncCache(uid: string, projectId: string): void {
   const pKey = projectCacheKey(uid, projectId);
   syncedProjectIds.delete(pKey);
   syncedProjectMeta.delete(pKey);
+  fullyKnownProjects.delete(pKey);
   invalidateRecentProjects(uid);
   const prefix = `${uid}:${projectId}:`;
   for (const key of syncedDocKeys) {
@@ -287,6 +290,7 @@ export function clearCloudSyncCacheForUser(uid?: string): void {
     syncedDocKeys.clear();
     syncedProjectIds.clear();
     syncedProjectMeta.clear();
+    fullyKnownProjects.clear();
     snapshotBodyCache.clear();
     recentProjectsCache.clear();
     syncedProfileFingerprints.clear();
@@ -605,6 +609,10 @@ export async function loadCloudProjectBundle(
       : snapshotsSnap.docs;
     const snapshots = snapSlice.map(item => mapSnapshotDoc(uid, projectId, item)).reverse();
 
+    if (!hasMoreMessages && !hasMoreSnapshots) {
+      fullyKnownProjects.add(projectCacheKey(uid, projectId));
+    }
+
     // Fetch HTML body ONLY for the active live snapshot (unless already inline on a legacy doc).
     const activeTargetId =
       project.liveSnapshotId ?? (snapshots.length > 0 ? snapshots[snapshots.length - 1].id : null);
@@ -630,6 +638,35 @@ export async function loadCloudProjectBundle(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, projectPath);
   }
+}
+
+/** Loads a project with its complete message and version history (bodies stay lazy). */
+export async function loadCompleteCloudProject(uid: string, projectId: string) {
+  const bundle = await loadCloudProjectBundle(uid, projectId);
+  let { messagesCursor, snapshotsCursor, hasMoreMessages, hasMoreSnapshots } = bundle;
+  while (hasMoreMessages && messagesCursor) {
+    const page = await loadOlderCloudMessages(uid, projectId, messagesCursor, 100);
+    bundle.messages.unshift(...page.messages);
+    messagesCursor = page.lastDoc;
+    hasMoreMessages = page.hasMore;
+  }
+  while (hasMoreSnapshots && snapshotsCursor) {
+    const page = await loadOlderCloudSnapshots(uid, projectId, snapshotsCursor, 50);
+    bundle.snapshots.unshift(...page.snapshots);
+    snapshotsCursor = page.lastDoc;
+    hasMoreSnapshots = page.hasMore;
+  }
+  if (bundle.project) fullyKnownProjects.add(projectCacheKey(uid, projectId));
+  return bundle;
+}
+
+/** The shared fields exactly as `saveCloudProjectBundle` stores them. */
+export function toCloudMeta(title: string, isPublic: boolean, liveSnapshotId: string | null) {
+  return {
+    title: clampString(title.trim() || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX),
+    isPublic: Boolean(isPublic),
+    liveSnapshotId: liveSnapshotId && isSafeDocId(liveSnapshotId) ? liveSnapshotId : null,
+  };
 }
 
 interface PendingBatchOp {
@@ -691,9 +728,23 @@ export async function saveCloudProjectBundle(
       }
     }
 
-    const title = clampString(payload.title.trim() || 'Nový projekt', FIRESTORE_LIMITS.TITLE_MAX);
-    const liveSnapId =
-      payload.liveSnapshotId && isSafeDocId(payload.liveSnapshotId) ? payload.liveSnapshotId : null;
+    if (!projectExists) {
+      fullyKnownProjects.add(pCacheKey);
+    } else if (
+      !fullyKnownProjects.has(pCacheKey) &&
+      (payload.messages.some(m => !syncedDocKeys.has(syncedKey(uid, payload.projectId, 'msg', m.id))) ||
+        payload.snapshots.some(s => !syncedDocKeys.has(syncedKey(uid, payload.projectId, 'snap', s.id))))
+    ) {
+      // Rewriting an existing immutable doc is refused by the rules and would fail the whole batch,
+      // so learn which ids the cloud already has first.
+      await loadCompleteCloudProject(uid, payload.projectId);
+    }
+
+    const { title, liveSnapshotId: liveSnapId } = toCloudMeta(
+      payload.title,
+      payload.isPublic,
+      payload.liveSnapshotId,
+    );
     const nextMetaSig = projectMetaSignature(title, Boolean(payload.isPublic), liveSnapId);
     const metadataChanged = !projectExists || syncedProjectMeta.get(pCacheKey) !== nextMetaSig;
     const ops: PendingBatchOp[] = [];
@@ -747,7 +798,8 @@ export async function saveCloudProjectBundle(
       const metaKey = syncedKey(uid, payload.projectId, 'snap', snap.id);
       const bodyKey = syncedKey(uid, payload.projectId, 'body', snap.id);
 
-      if (!syncedDocKeys.has(metaKey)) {
+      const metaInCloud = syncedDocKeys.has(metaKey);
+      if (!metaInCloud) {
         const prompt = clampString(snap.prompt.trim() || 'Návrh projektu', FIRESTORE_LIMITS.PROMPT_MAX);
         const kind = clampString(snap.kind.trim() || 'saas', 64);
         const time = clampString(snap.time.trim() || '00:00', 32);
@@ -768,6 +820,11 @@ export async function saveCloudProjectBundle(
               createdAt: serverTimestamp(),
             }),
         });
+      }
+
+      // Metadata came from the cloud but the body was never opened here: check before writing it again.
+      if (metaInCloud && snap.html && !syncedDocKeys.has(bodyKey)) {
+        await loadCloudSnapshotBody(uid, payload.projectId, snap.id);
       }
 
       if (!syncedDocKeys.has(bodyKey) && snap.html) {
@@ -832,8 +889,7 @@ export async function saveCloudProjectBundle(
       };
     }
     if (isNotFoundError(error)) {
-      syncedProjectIds.delete(pCacheKey);
-      syncedProjectMeta.delete(pCacheKey);
+      clearProjectSyncCache(uid, payload.projectId);
     }
     handleFirestoreError(error, OperationType.WRITE, projectPath);
   }

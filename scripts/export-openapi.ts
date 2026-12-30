@@ -124,6 +124,14 @@ const openApiDoc = {
               },
             },
           },
+          '401': {
+            description: 'Chýba platný Firebase ID token v hlavičke Authorization',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorResponse' },
+              },
+            },
+          },
         },
       },
     },

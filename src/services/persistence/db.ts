@@ -18,6 +18,10 @@ export interface StoredProject {
   liveSnapshotId: string | null;
   publishedUrl: string | null;
   isPublic: boolean;
+  /** True while this device holds changes the cloud has not confirmed. */
+  cloudPending?: boolean;
+  /** Shared fields as they were at the last confirmed cloud save. */
+  cloudMeta?: { title: string; isPublic: boolean; liveSnapshotId: string | null };
   remoteRevision?: number;
   remoteSnapshotIds?: Record<string, string>;
   conversation?: Array<{

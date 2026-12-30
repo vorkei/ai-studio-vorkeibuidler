@@ -15,6 +15,11 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
+import {
+  createFirebaseTokenVerifier,
+  readBearerToken,
+  type TokenVerifier,
+} from './server/firebaseAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +30,16 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const HTML_START_MARKER = '<<<VORKEI_HTML>>>';
 const HTML_END_MARKER = '<<<VORKEI_END>>>';
 const MODEL_NAME = 'gemini-helium';
+
+const firebaseConfig = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8'),
+) as { projectId: string };
+let verifyIdToken: TokenVerifier = createFirebaseTokenVerifier(firebaseConfig.projectId);
+
+/** Replaces the Google-backed verifier; used only by the test suite. */
+export function setTokenVerifier(verifier: TokenVerifier): void {
+  verifyIdToken = verifier;
+}
 
 const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   fast: 'low',
@@ -385,6 +400,38 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
   if (!checkRateLimit(clientIp)) {
+    res.status(429).json(
+      makeError(
+        'RATE_LIMITED',
+        'Posielaš príliš veľa požiadaviek naraz. Počkaj chvíľu a skús to znova.',
+        true,
+      ),
+    );
+    return;
+  }
+
+  // Only signed-in accounts may spend AI credit.
+  const token = readBearerToken(req.get('authorization'));
+  const identity = token ? await verifyIdToken(token) : null;
+  if (!identity?.ok) {
+    if (identity?.reason === 'unavailable') {
+      res.status(503).json(
+        makeError('INTERNAL_ERROR', 'Prihlásenie sa teraz nedá overiť. Skús to o chvíľu znova.', true),
+      );
+      return;
+    }
+    res.status(401).json(
+      makeError(
+        'UNAUTHORIZED',
+        identity?.reason === 'unverified_email'
+          ? 'Najprv si over e-mail svojho účtu.'
+          : 'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
+        false,
+      ),
+    );
+    return;
+  }
+  if (!checkRateLimit(`uid:${identity.uid}`)) {
     res.status(429).json(
       makeError(
         'RATE_LIMITED',

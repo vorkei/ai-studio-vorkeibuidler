@@ -17,8 +17,11 @@ import {
   persistenceScope,
 } from '../services/persistence/db';
 import {
+  listPendingLocalProjects,
+  markCloudSynced,
   nextRevision,
   persistProjectState,
+  readLocalWorkspace,
   restoreWorkspace,
 } from '../services/persistence/projectStore';
 import {
@@ -27,14 +30,22 @@ import {
   loadCloudProjectBundle,
   loadCloudProjects,
   loadCloudSnapshotBody,
+  loadCompleteCloudProject,
   loadOlderCloudMessages,
   loadOlderCloudSnapshots,
   saveCloudHomeDraft,
   saveCloudProjectBundle,
+  toCloudMeta,
   updateCloudSnapshotPin,
   updateCloudSnapshotPrompt,
   type FirestoreCursor,
 } from '../services/persistence/cloudStore';
+import {
+  completeSnapshotBodies,
+  mergeWorkspaces,
+  settleWithin,
+} from '../services/persistence/reconcile';
+import { fetchWithIdToken } from '../services/auth';
 import {
   detectKind,
   KIND_INFO,
@@ -238,6 +249,65 @@ let clearHomeDraftOnNextSave = false;
 let checkpointFailureWarned = false;
 let truncationWarned = false;
 const cloudSyncPendingProjects = new Set<string>();
+
+/** A cloud save that takes longer than this continues in the background. */
+const CLOUD_SAVE_TIMEOUT_MS = 12_000;
+/** Local part of the latest save; the next save waits for this, never for the network. */
+const localWrites = new Map<string, Promise<void>>();
+const cloudSavesInFlight = new Map<string, Promise<unknown>>();
+let copyInProgress = false;
+
+class CloudDeferredError extends Error {}
+
+type CloudBundle = Parameters<typeof saveCloudProjectBundle>[1];
+type CloudSaveResult = Awaited<ReturnType<typeof saveCloudProjectBundle>>;
+
+/** Saves to the cloud without ever blocking local saves on a slow or missing connection. */
+async function saveToCloud(
+  userId: string,
+  bundle: CloudBundle,
+  onLateSuccess: () => void,
+): Promise<CloudSaveResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new CloudDeferredError('Zariadenie je bez pripojenia.');
+  }
+  const key = `${userId}:${bundle.projectId}`;
+  // One save per project at a time: two parallel batches would write the same immutable documents.
+  for (let running = cloudSavesInFlight.get(key); running; running = cloudSavesInFlight.get(key)) {
+    if (!(await settleWithin(running.catch(() => {}), CLOUD_SAVE_TIMEOUT_MS)).done) {
+      throw new CloudDeferredError('Predchádzajúce ukladanie do cloudu ešte beží.');
+    }
+  }
+  const job = saveCloudProjectBundle(userId, bundle);
+  cloudSavesInFlight.set(key, job);
+  const release = () => {
+    if (cloudSavesInFlight.get(key) === job) cloudSavesInFlight.delete(key);
+  };
+  job.then(release, release);
+  const result = await settleWithin(job, CLOUD_SAVE_TIMEOUT_MS);
+  if (result.done) return result.value;
+  job.then(late => {
+    if (late.ok) onLateSuccess();
+  }).catch(() => {});
+  throw new CloudDeferredError('Cloud neodpovedal včas.');
+}
+
+/** Rebuilds the file tree of each version that has a body. */
+function buildVfs(snapshots: Snapshot[]): Record<string, VfsFile[]> {
+  const vfs: Record<string, VfsFile[]> = {};
+  for (const snapshot of snapshots) {
+    if (snapshot.sourceFiles) {
+      try {
+        const parsed: unknown = JSON.parse(snapshot.sourceFiles);
+        if (Array.isArray(parsed)) vfs[snapshot.id] = parsed as VfsFile[];
+      } catch {
+        /* fall back to the version body */
+      }
+    }
+    if (!vfs[snapshot.id] && snapshot.html) vfs[snapshot.id] = filesFor(snapshot);
+  }
+  return vfs;
+}
 
 export function hasPendingCloudSync(projectId?: string): boolean {
   if (projectId) return cloudSyncPendingProjects.has(projectId);
@@ -683,7 +753,7 @@ export const useStore = create<AppState>((set, get) => ({
           }
         }
 
-        const response = await fetch('/api/generate', {
+        const response = await fetchWithIdToken('/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1208,6 +1278,8 @@ export const useStore = create<AppState>((set, get) => ({
         let targetProjectId = requestedId ?? null;
         let cloudDraft = null;
 
+        // Work this device has not synced yet must win over an older cloud copy.
+        const pendingLocal = listPendingLocalProjects();
         if (!targetProjectId) {
           // Only read 1 latest project metadata doc on startup instead of 30.
           const [cloudPage, fetchedDraft] = await Promise.all([
@@ -1216,7 +1288,84 @@ export const useStore = create<AppState>((set, get) => ({
           ]);
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
           cloudDraft = fetchedDraft;
-          targetProjectId = cloudPage.projects[0]?.id ?? null;
+          const latestCloud = cloudPage.projects[0] ?? null;
+          const latestPending = pendingLocal[0] ?? null;
+          targetProjectId =
+            latestPending && (!latestCloud || latestPending.updatedAt >= latestCloud.updatedAt)
+              ? latestPending.id
+              : (latestCloud?.id ?? null);
+        }
+
+        if (pendingLocal.length > 0) {
+          void syncOtherPendingProjects(uidForRead, epoch, targetProjectId);
+        }
+
+        if (targetProjectId && pendingLocal.some(p => p.id === targetProjectId)) {
+          const local = readLocalWorkspace(targetProjectId);
+          const cloud = await loadCompleteCloudProject(uidForRead, targetProjectId);
+          if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+          if (local) {
+            const merged = cloud.project
+              ? mergeWorkspaces(local, { ...cloud, project: cloud.project })
+              : null;
+            const snaps: Snapshot[] = (merged?.snapshots ?? local.snapshots).map(s => ({ ...s }));
+            const meta = merged?.meta ?? local.project;
+            const live = snaps.find(s => s.id === meta.liveSnapshotId) ?? snaps[snaps.length - 1];
+            if (live && !live.html) {
+              live.html = (await loadCloudSnapshotBody(uidForRead, targetProjectId, live.id)) ?? '';
+              if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
+            }
+            const vfs = buildVfs(snaps);
+            if (live && live.id === local.project.liveSnapshotId && local.files.length) {
+              vfs[live.id] = local.files.map(f => ({ name: f.path, content: f.content, modified: false }));
+            }
+            resetCloudCursors();
+            const needsPush = !merged || merged.needsPush;
+            set({
+              localVersion: Math.max(cloud.project?.updatedAt ?? 0, local.project.updatedAt),
+              lastSavedAt: local.project.updatedAt,
+              lastDraftSavedAt: null,
+              saveStatus: needsPush ? 'dirty' : 'server',
+              recovery: unsavedRecovery(targetProjectId, snaps, merged?.messages ?? []),
+              autoRestoredDraft: null,
+              hasMoreMessages: false,
+              hasMoreSnapshots: false,
+              loadingOlderMessages: false,
+              loadingOlderSnapshots: false,
+              loadingSnapshotBodyId: null,
+              promptDraft: requestedId === projectId ? get().promptDraft : '',
+              messages: attachCachedActivity(
+                targetProjectId,
+                merged?.messages ??
+                  (local.project.conversation ?? []).map(turn => ({
+                    id: turn.id || uid(),
+                    role: turn.role,
+                    text: turn.content,
+                    done: true,
+                    ...(turn.intent ? { intent: turn.intent } : {}),
+                  })),
+              ),
+              workspaceEpoch: epoch,
+              snapshots: snaps,
+              liveId: live?.id ?? null,
+              liveHtml: live?.html ?? null,
+              viewing: null,
+              projectTitle: meta.title,
+              isPublic: meta.isPublic,
+              vfs,
+              projectId: targetProjectId,
+            });
+            get().setMode(live ? 'work' : 'home');
+            if (merged?.remoteChanged) {
+              get().toast('Spojil som zmeny z dvoch zariadení. Všetky verzie sú v histórii.', 'ok');
+            }
+            if (needsPush) {
+              void get().persistNow();
+            } else {
+              markCloudSynced(targetProjectId, toCloudMeta(meta.title, meta.isPublic, meta.liveSnapshotId), null);
+            }
+            return;
+          }
         }
 
         if (targetProjectId) {
@@ -1256,7 +1405,11 @@ export const useStore = create<AppState>((set, get) => ({
               isPureHomePromptDraft(recovery);
 
             set({
-              localVersion: bundle.project.updatedAt,
+              // A local copy may be newer than the server time; taking the later one avoids a false conflict.
+              localVersion: Math.max(
+                bundle.project.updatedAt,
+                readLocalWorkspace(bundle.project.id)?.project.updatedAt ?? 0,
+              ),
               lastSavedAt: bundle.project.updatedAt,
               lastDraftSavedAt: autoRestorePureHomeDraft
                 ? recovery.savedAt
@@ -1485,7 +1638,12 @@ export const useStore = create<AppState>((set, get) => ({
     const active = () => get().projectId === st.projectId && persistenceScope().epoch === st.workspaceEpoch;
     if (!active()) return false;
 
-    const previous = pendingWrites.get(st.projectId);
+    const previousLocal = localWrites.get(st.projectId);
+    let localDone = () => {};
+    const localWrite = new Promise<void>(resolve => {
+      localDone = resolve;
+    });
+    localWrites.set(st.projectId, localWrite);
     set({ saveStatus: 'saving' });
     const initialCheckpointOk = checkpoint(st, true);
     if (!initialCheckpointOk && !checkpointFailureWarned) {
@@ -1497,7 +1655,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     const write = async (): Promise<boolean> => {
-      if (previous) await previous;
+      if (previousLocal) await previousLocal;
       if (!active()) return false;
 
       // Always read fresh state after waiting so concurrent edits never get overwritten by a stale closure.
@@ -1537,20 +1695,26 @@ export const useStore = create<AppState>((set, get) => ({
       if (!active()) return false;
       const latest = pendingWrites.get(st.projectId) === task;
 
-      if (err && latest) {
-        set({ saveStatus: err.kind === 'conflict' ? 'conflict' : 'error' });
-        get().toast(err.message, err.kind === 'conflict' ? 'warn' : 'err');
+      // A full browser storage must not stop the cloud save of a signed-in account.
+      const currentScope = persistenceScope();
+      const cloudUserId = currentScope.kind === 'account' ? currentScope.userId : undefined;
+      if (err && (err.kind !== 'quota' || !cloudUserId)) {
+        if (latest) {
+          set({ saveStatus: err.kind === 'conflict' ? 'conflict' : 'error' });
+          get().toast(err.message, err.kind === 'conflict' ? 'warn' : 'err');
+        }
         return false;
       }
 
       if (!err) set({ localVersion: savedAt, lastSavedAt: savedAt });
+      localDone();
 
       // Sync project, messages & snapshots to Firebase Firestore when signed in.
-      const currentScope = persistenceScope();
-      if (!err && currentScope.kind === 'account' && currentScope.userId) {
+      if (cloudUserId) {
+        const cloudMeta = toCloudMeta(current.projectTitle, current.isPublic, current.liveId);
         const shouldClearDraft = clearHomeDraftOnNextSave;
         try {
-          const cloudResult = await saveCloudProjectBundle(currentScope.userId, {
+          const cloudResult = await saveToCloud(cloudUserId, {
             projectId: current.projectId,
             title: current.projectTitle,
             isPublic: current.isPublic,
@@ -1563,7 +1727,17 @@ export const useStore = create<AppState>((set, get) => ({
               done: Boolean(m.done ?? true),
             })),
             snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
+          }, () => {
+            if (persistenceScope().epoch !== st.workspaceEpoch) return;
+            markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
+            // A running generation saves on its own when it ends.
+            if (!active() || get().generating) return;
+            // Settles the status, or uploads whatever was added while the slow save was running.
+            void get().persistNow();
           });
+          if (cloudResult.ok && persistenceScope().epoch === st.workspaceEpoch) {
+            markCloudSynced(current.projectId, cloudMeta, err ? null : savedAt);
+          }
           if (!active()) return false;
           if (cloudResult.ok) {
             if (shouldClearDraft) {
@@ -1589,18 +1763,25 @@ export const useStore = create<AppState>((set, get) => ({
           }
           cloudSyncPendingProjects.add(current.projectId);
           if (latest) {
-            set({ saveStatus: 'local' });
+            set({ saveStatus: err ? 'error' : 'local' });
             get().toast(cloudResult.message, 'warn');
           }
-          return true;
+          return !err;
         } catch (cloudErr) {
           cloudSyncPendingProjects.add(current.projectId);
           console.warn('Cloud uloženie zlyhalo, kópia zostáva uložená lokálne:', cloudErr);
           if (active() && latest) {
-            set({ saveStatus: 'local' });
-            get().toast('Uložené lokálne — cloudová synchronizácia momentálne zlyhala.', 'warn');
+            set({ saveStatus: err ? 'error' : 'local' });
+            get().toast(
+              err
+                ? 'Projekt sa neuložil: prehliadač je plný a cloud neodpovedá. Stránku nezatváraj.'
+                : cloudErr instanceof CloudDeferredError
+                  ? 'Uložené v zariadení. Do cloudu to pošlem po obnovení spojenia.'
+                  : 'Uložené lokálne — cloudová synchronizácia momentálne zlyhala.',
+              err ? 'err' : 'warn',
+            );
           }
-          return true;
+          return !err;
         }
       }
 
@@ -1626,6 +1807,8 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       return await task;
     } finally {
+      localDone();
+      if (localWrites.get(st.projectId) === localWrite) localWrites.delete(st.projectId);
       if (pendingWrites.get(st.projectId) === task) pendingWrites.delete(st.projectId);
     }
   },
@@ -1802,6 +1985,9 @@ export const useStore = create<AppState>((set, get) => ({
         liveId: draft.changes.liveId ?? null,
         liveHtml: draft.changes.liveHtml ?? null,
         isPublic: draft.changes.isPublic ?? get().isPublic,
+        // The person chose this version, so it continues from whatever this device has stored.
+        localVersion: readLocalWorkspace(draft.projectId)?.project.updatedAt ?? null,
+        vfs: buildVfs(draft.changes.snapshots ?? []),
         saveStatus: 'dirty',
         viewing: null,
       });
@@ -1837,29 +2023,11 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   saveLocalCopy: async () => {
-    const s = get();
-    const ids = new Map(s.snapshots.map(snap => [snap.id, uid()]));
-    const projectId = 'prj_' + uid();
-    const snapshots = s.snapshots.map(snap => ({
-      ...snap,
-      id: ids.get(snap.id)!,
-      parentId: snap.parentId ? (ids.get(snap.parentId) ?? null) : snap.parentId,
-    }));
-    const vfs = Object.fromEntries([...ids].flatMap(([oldId, newId]) => (s.vfs[oldId] ? [[newId, s.vfs[oldId]]] : [])));
-    set({
-      projectId,
-      snapshots,
-      vfs,
-      projectTitle: s.projectTitle + ' (kópia)',
-      liveId: s.liveId ? (ids.get(s.liveId) ?? null) : null,
-      viewing: null,
-      localVersion: null,
-      isPublic: false,
-    });
-    const ok = await get().persistNow();
+    const source = get().projectId;
+    const ok = await copyCurrentProject(get, set, ' (kópia)');
     if (ok) {
-      discardOwnJournal(s.projectId);
-      get().toast('Kópia projektu bola uložená lokálne', 'ok');
+      discardOwnJournal(source);
+      get().toast('Kópia projektu bola uložená', 'ok');
     }
     return ok;
   },
@@ -1870,32 +2038,8 @@ export const useStore = create<AppState>((set, get) => ({
       get().toast('Najprv vytvor projekt, ktorý chceš duplikovať.', 'warn');
       return false;
     }
-    const ids = new Map(s.snapshots.map(snap => [snap.id, uid()]));
-    const projectId = 'prj_' + uid();
-    const snapshots = s.snapshots.map(snap => ({
-      ...snap,
-      id: ids.get(snap.id)!,
-      parentId: snap.parentId ? (ids.get(snap.parentId) ?? null) : snap.parentId,
-    }));
-    const vfs = Object.fromEntries(
-      [...ids].flatMap(([oldId, newId]) => (s.vfs[oldId] ? [[newId, s.vfs[oldId]]] : [])),
-    );
-    resetCloudCursors();
-    set({
-      projectId,
-      snapshots,
-      vfs,
-      projectTitle: `${s.projectTitle} (duplikát)`,
-      liveId: s.liveId ? (ids.get(s.liveId) ?? null) : null,
-      viewing: null,
-      localVersion: null,
-      isPublic: false,
-      saveStatus: 'dirty',
-    });
-    const ok = await get().persistNow();
-    if (ok) {
-      get().toast('Projekt bol duplikovaný', 'ok');
-    }
+    const ok = await copyCurrentProject(get, set, ' (duplikát)');
+    if (ok) get().toast('Projekt bol duplikovaný', 'ok');
     return ok;
   },
 
@@ -1910,3 +2054,151 @@ export const useStore = create<AppState>((set, get) => ({
     return s.snapshots.find(item => item.id === s.liveId) ?? s.snapshots[s.snapshots.length - 1] ?? null;
   },
 }));
+
+/** Copies the open project with its whole history, or leaves everything as it was. */
+async function copyCurrentProject(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+  titleSuffix: string,
+): Promise<boolean> {
+  if (copyInProgress) return false;
+  copyInProgress = true;
+  try {
+    const scope = persistenceScope();
+    const { projectId, hasMoreMessages, hasMoreSnapshots } = get();
+    const userId = scope.kind === 'account' ? scope.userId : undefined;
+    const unchanged = () => persistenceScope().epoch === scope.epoch && get().projectId === projectId;
+    const refuse = () => {
+      if (unchanged()) {
+        get().toast('Kópia nevznikla: niektoré verzie sa nepodarilo načítať. Skús to znova.', 'err');
+      }
+      return false;
+    };
+
+    // Older pages that were never opened belong to the copy too.
+    if (userId && (hasMoreMessages || hasMoreSnapshots)) {
+      try {
+        const cloud = await loadCompleteCloudProject(userId, projectId);
+        if (!unchanged()) return false;
+        const messageIds = new Set(get().messages.map(m => m.id));
+        const snapshotIds = new Set(get().snapshots.map(s => s.id));
+        set({
+          messages: [...cloud.messages.filter(m => !messageIds.has(m.id)), ...get().messages],
+          snapshots: [...cloud.snapshots.filter(s => !snapshotIds.has(s.id)), ...get().snapshots].sort(
+            (a, b) => a.v - b.v,
+          ),
+          hasMoreMessages: false,
+          hasMoreSnapshots: false,
+        });
+      } catch {
+        return refuse();
+      }
+    }
+
+    const stored = new Map((readLocalWorkspace(projectId)?.snapshots ?? []).map(s => [s.id, s.html]));
+    const completed = await completeSnapshotBodies(get().snapshots, async id =>
+      stored.get(id) || (userId ? loadCloudSnapshotBody(userId, projectId, id) : null),
+    );
+    if (!unchanged()) return false;
+    const s = get();
+    if (!completed.ok) return refuse();
+    const bodies = new Map(completed.snapshots.map(snap => [snap.id, snap.html]));
+    const complete = s.snapshots
+      .map(snap => ({ ...snap, html: snap.html || bodies.get(snap.id) || '' }))
+      .filter(snap => snap.html);
+    if (s.liveId && !complete.some(snap => snap.id === s.liveId)) return refuse();
+
+    const ids = new Map(complete.map(snap => [snap.id, uid()]));
+    const snapshots = complete.map(snap => ({
+      ...snap,
+      id: ids.get(snap.id)!,
+      parentId: snap.parentId ? (ids.get(snap.parentId) ?? null) : snap.parentId,
+    }));
+    const opened = Object.fromEntries(
+      [...ids].flatMap(([oldId, newId]) => (s.vfs[oldId] ? [[newId, s.vfs[oldId]]] : [])),
+    );
+    resetCloudCursors();
+    set({
+      projectId: 'prj_' + uid(),
+      snapshots,
+      vfs: { ...buildVfs(snapshots), ...opened },
+      projectTitle: s.projectTitle + titleSuffix,
+      liveId: s.liveId ? (ids.get(s.liveId) ?? null) : null,
+      viewing: null,
+      localVersion: null,
+      isPublic: false,
+      hasMoreMessages: false,
+      hasMoreSnapshots: false,
+      saveStatus: 'dirty',
+    });
+    if (complete.length < s.snapshots.length) {
+      get().toast(
+        `Počet verzií bez uloženého obsahu, ktoré v kópii chýbajú: ${s.snapshots.length - complete.length}.`,
+        'warn',
+      );
+    }
+    return await get().persistNow();
+  } finally {
+    copyInProgress = false;
+  }
+}
+
+/** Offers the recovery journal only when it holds something the restored project does not. */
+function unsavedRecovery(
+  projectId: string,
+  snapshots: Array<{ id: string }>,
+  messages: Array<{ id: string }>,
+): Recovery | null {
+  const recovery = findRecovery(projectId);
+  if (!recovery || recovery.projectId !== projectId) return null;
+  const known = new Set([...snapshots, ...messages].map(item => item.id));
+  const extra = [...(recovery.changes?.snapshots ?? []), ...(recovery.changes?.messages ?? [])].some(
+    item => !known.has(item.id),
+  );
+  return extra || recovery.promptDraft.trim() ? recovery : null;
+}
+
+/** Uploads unsynced projects other than the one being opened. */
+async function syncOtherPendingProjects(
+  userId: string,
+  epoch: number,
+  openedId: string | null,
+): Promise<void> {
+  for (const { id } of listPendingLocalProjects()) {
+    if (id === openedId) continue;
+    try {
+      const local = readLocalWorkspace(id);
+      const cloud = await loadCompleteCloudProject(userId, id);
+      if (persistenceScope().epoch !== epoch) return;
+      // Opened or changed in the meantime: the normal save path takes over.
+      if (!local || useStore.getState().projectId === id) continue;
+      const merged = cloud.project ? mergeWorkspaces(local, { ...cloud, project: cloud.project }) : null;
+      const meta = merged?.meta ?? local.project;
+      const cloudMeta = toCloudMeta(meta.title, meta.isPublic, meta.liveSnapshotId);
+      const result = await saveToCloud(
+        userId,
+        {
+          projectId: id,
+          ...cloudMeta,
+          messages:
+            merged?.messages ??
+            (local.project.conversation ?? []).flatMap(turn =>
+              turn.id ? [{ id: turn.id, role: turn.role, text: turn.content, done: true }] : [],
+            ),
+          snapshots: merged?.snapshots ?? local.snapshots,
+        },
+        () => {
+          if (persistenceScope().epoch === epoch) markCloudSynced(id, cloudMeta, local.project.updatedAt);
+        },
+      );
+      if (persistenceScope().epoch !== epoch) return;
+      if (result.ok) markCloudSynced(id, cloudMeta, local.project.updatedAt);
+    } catch (err) {
+      console.warn('Čakajúci projekt sa zatiaľ nepodarilo odoslať do cloudu:', err);
+    }
+  }
+}
+
+if (typeof import.meta.env !== 'undefined' && import.meta.env.VITE_E2E === '1') {
+  Object.assign(window, { __store: useStore });
+}

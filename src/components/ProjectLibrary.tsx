@@ -18,6 +18,7 @@ import {
   listRecoveryEntriesForCurrentScope,
   type Recovery,
 } from '../services/persistence/recovery';
+import { removeLocalProject } from '../services/persistence/projectStore';
 import { openLocalWorkspace } from '../services/projects/workspace';
 import { useStore } from '../stores/useAppStore';
 
@@ -101,6 +102,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
         return;
       }
     }
+    removeLocalProject(id);
     if (useStore.getState().projectId === id) {
       useStore.getState().newProject();
       useStore.getState().goHome();
