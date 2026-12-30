@@ -17,7 +17,8 @@ export interface BuiltApp {
 /** The app as people get it: built, compressed and with its service worker, only talking to the emulators. `api` adds the routes of the server. */
 export async function serveBuiltApp(api?: Express): Promise<BuiltApp> {
   const dir = mkdtempSync(path.join(tmpdir(), 'vorkei-built-'));
-  execFileSync('npx', ['vite', 'build', '--outDir', dir, '--emptyOutDir', '--logLevel', 'error'], {
+  // Several test files build at once, each into its own folder; Vite would refuse the second one.
+  execFileSync('npx', ['vite', 'build', '--outDir', dir, '--emptyOutDir', '--logLevel', 'error', '--bypass-lock'], {
     env: { ...process.env, VITE_E2E: '1', NODE_ENV: 'production' },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
