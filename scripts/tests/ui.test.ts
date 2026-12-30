@@ -4,7 +4,7 @@ import {
   buildTimelineSummary,
   formatStepCountSk,
 } from '../../src/features/chat/ActivityTimeline';
-import { ROOT, collectFiles, createSuite, isDirectRun, readText } from './helpers';
+import { ROOT, collectFiles, createSuite, isDirectRun, readStore, readText } from './helpers';
 
 const LEGACY_HEXES = [
   '#171717',
@@ -114,7 +114,7 @@ export async function runUiTests() {
     assert.ok(topBar.includes('Offline'), 'Expected Offline status indicator in TopBar');
     assert.ok(topBar.includes('lokálne'), 'Expected local-save notice when offline in TopBar');
 
-    const store = readText('src/stores/useAppStore.ts');
+    const store = readStore();
     assert.ok(
       store.includes('Client-only intent metadata (never written to Firestore messages doc)'),
       'Expected explicit documentation keeping intent client-only in useAppStore.ts',
@@ -170,20 +170,20 @@ export async function runUiTests() {
     const messagesList = readText('src/features/chat/MessagesList.tsx');
     assert.ok(messagesList.indexOf('<ActivityTimeline') < messagesList.indexOf('<StreamingMarkdown'));
 
-    const store = readText('src/stores/useAppStore.ts');
+    const store = readStore();
     assert.ok(store.includes('id: turn.id || uid()'), 'Local restore must preserve message IDs for activity cache lookup');
     assert.ok(store.includes('attachCachedActivity(\n        restored.project.id,'), 'Local restore must hydrate cached activity timelines');
     assert.ok(store.includes('const hydratedOlder = attachCachedActivity('), 'loadOlderMessages must hydrate cached activity timelines');
   });
 
   suite.test('persistNow avoids stale closure writes, defers draft clearing, surfaces warnings and AppShell lazy-loads views', () => {
-    const store = readText('src/stores/useAppStore.ts');
+    const store = readStore();
     assert.ok(
       store.includes('const current = get();'),
       'persistNow must re-read fresh state after awaiting previous write',
     );
     assert.ok(
-      store.includes('if (shouldClearDraft) {\n              clearHomeDraftOnNextSave = false;'),
+      store.includes('if (shouldClearDraft) {\n              session.clearHomeDraftOnNextSave = false;'),
       'clearHomeDraftOnNextSave must be cleared only after cloudResult.ok',
     );
     assert.ok(store.includes('cloudSyncPendingProjects.add(current.projectId)'));
