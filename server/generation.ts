@@ -57,6 +57,8 @@ export interface GenerationOutcome {
   cost: number;
   /** Google did not accept the call, so it costs nothing. */
   refusedByGoogle: boolean;
+  /** Only what Google reported. */
+  tokens: { input: number; cached: number; output: number; thought: number };
 }
 
 export interface GenerationInput {
@@ -82,8 +84,10 @@ export async function runGeneration({
   let partOpen = true;
   let created = false;
   let refusedByGoogle = false;
+  const tokens = { input: 0, cached: 0, output: 0, thought: 0 };
   const outcome = (): GenerationOutcome => ({
     refusedByGoogle,
+    tokens,
     cost: reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
   });
 
@@ -123,7 +127,12 @@ export async function runGeneration({
         partOpen = true;
       } else if (event.event_type === 'interaction.completed') {
         finalStatus = event.interaction.status;
-        const cost = usageCost(event.interaction.usage);
+        const { usage } = event.interaction;
+        tokens.input += usage?.total_input_tokens ?? 0;
+        tokens.cached += usage?.total_cached_tokens ?? 0;
+        tokens.output += usage?.total_output_tokens ?? 0;
+        tokens.thought += usage?.total_thought_tokens ?? 0;
+        const cost = usageCost(usage);
         if (cost !== null) {
           reportedCost += cost;
           receivedChars = 0;
