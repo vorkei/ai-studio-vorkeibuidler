@@ -1,7 +1,8 @@
 import type { Interactions } from '@google/genai';
 import { detectAppType } from '../shared/appTypes.ts';
 import type { GenerateRequestContract, GenerationMode } from '../shared/contracts/schemas.ts';
-import { formatOutputMarkers, type OutputMarkers } from './generatedHtml.ts';
+import type { OutputMarkers } from './generatedHtml.ts';
+import { readSource } from './patch.ts';
 import { outputMode, systemInstructionFor } from './prompts.ts';
 import { MAX_OUTPUT_TOKENS } from './usageLimits.ts';
 
@@ -32,14 +33,18 @@ type InputPart = { type: 'text'; text: string } | { type: 'image'; mime_type: st
  * Everything one request sends to the model. The server and the quality measurement in scripts/eval
  * both use it, so the measurement tests what people really get.
  */
-export function buildModelRequest(data: GenerateRequestContract, markers: OutputMarkers) {
-  const hasCurrentHtml = typeof data.currentHtml === 'string' && data.currentHtml.trim().length > 0;
-
+export function buildModelRequest(
+  data: GenerateRequestContract,
+  markers: OutputMarkers,
+  /** Why the first answer could not be used, and what it was. */
+  failed?: { reason: string; answer: string },
+) {
+  const source = readSource(data);
   // From what changes least to what changes most: Google caches the longest beginning it has seen.
   const input: InputPart[] = [];
   const say = (text: string) => input.push({ type: 'text', text });
   if (data.decisions) say(`Platné rozhodnutia projektu (pri rozpore platí nižší riadok):\n${data.decisions}`);
-  if (hasCurrentHtml) say(`Aktuálne HTML aplikácie:\n${data.currentHtml}`);
+  if (source) say(`Aktuálne HTML aplikácie:\n${source.text}`);
   if (data.history && data.history.length > 0) {
     const turns = data.history
       .slice(-6)
@@ -53,18 +58,24 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
     }
   }
   if (data.approvedPlan) say(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
-  const expects = hasCurrentHtml || data.intent === 'plan' ? [] : (detectAppType(data.prompt)?.expects ?? []);
+  const expects = source || data.intent === 'plan' ? [] : (detectAppType(data.prompt)?.expects ?? []);
   if (expects.length > 0) {
     say(`Čo ľudia od takejto aplikácie zvyčajne čakajú (zadanie má prednosť):\n${expects.map(item => `- ${item}`).join('\n')}`);
   }
   const title = data.projectTitle?.trim();
   say(`${title ? `Názov projektu: ${title}\n\n` : ''}Aktuálne zadanie používateľa:\n${data.prompt}`);
   if (data.intent !== 'plan') {
-    const mode = outputMode(data.intent, data.mode === 'deep');
-    say(`${mode}\n${formatOutputMarkers(markers)}`);
+    if (failed) {
+      say(
+        `Tvoje predošlé zmeny sa nedali použiť: ${failed.reason}. Nič sa nezmenilo, pošli všetky zmeny znova. ` +
+          `Každý hľadaný úsek skopíruj doslova z HTML a zahrň viac okolitých riadkov, aby bol jedinečný.\n` +
+          `Predošlá odpoveď:\n${failed.answer}`,
+      );
+    }
+    say(outputMode(data.intent, data.mode === 'deep', source?.patch ?? false, markers));
   }
 
-  const systemInstruction = systemInstructionFor(data.intent, hasCurrentHtml, Boolean(data.autoRepair));
+  const systemInstruction = systemInstructionFor(data.intent, source !== null, Boolean(data.autoRepair));
   const request = {
     model: MODEL_NAME,
     input,
@@ -80,6 +91,7 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
 
   return {
     request,
+    source,
     inputChars: input.reduce(
       (sum, part) => sum + (part.type === 'text' ? part.text.length : 0),
       systemInstruction.length,

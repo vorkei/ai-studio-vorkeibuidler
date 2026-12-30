@@ -20,14 +20,11 @@ import { logError, makeError, readJsonBody, requireUser } from './server/http.ts
 import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
   createUsageLimits,
-  estimateReservation,
   readUsageConfig,
   type Admission,
 } from './server/usageLimits.ts';
-import { createOutputMarkers } from './server/generatedHtml.ts';
-import { htmlToProtect } from './server/appStructure.ts';
-import { runGeneration, type GenerationOutcome } from './server/generation.ts';
-import { buildModelRequest } from './server/modelRequest.ts';
+import { answerRequest, prepareCall } from './server/answer.ts';
+import type { GenerationOutcome } from './server/generation.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -222,15 +219,13 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   }
 
   const data = parsed.data;
-  const { intent } = data;
-  const markers = createOutputMarkers();
-  const model = buildModelRequest(data, markers);
+  const first = prepareCall(data);
 
   const usageConfig = readUsageConfig();
   const usageLimits = createUsageLimits(getServerStore(), usageConfig);
   let admission: Admission;
   try {
-    admission = await usageLimits.admit(uid, estimateReservation(model.inputChars, model.imageCount));
+    admission = await usageLimits.admit(uid, first.reservation);
   } catch (err) {
     logError('[api/generate] Úložisko limitov neodpovedá:', err);
     res.status(503).json(
@@ -249,10 +244,10 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     );
     return;
   }
-  const { reservation } = admission;
+  const reservations = [admission.reservation];
   if (res.destroyed) {
     // The person left while the limits were being checked, so nothing is sent to Google.
-    await usageLimits.release(reservation).catch(err => logError('[api/generate]', err));
+    await usageLimits.release(reservations[0]).catch(err => logError('[api/generate]', err));
     return;
   }
 
@@ -285,24 +280,33 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
   sendSse(res, { type: 'phase', phase: 'text' });
 
-  let outcome: GenerationOutcome | null = null;
+  let outcomes: GenerationOutcome[] = [];
   try {
-    outcome = await runGeneration({
+    outcomes = await answerRequest({
       apiKey,
-      intent,
-      markers,
-      model,
-      protect: htmlToProtect(data),
+      data,
+      first,
       signal: abortController.signal,
       send: event => sendSse(res, event),
+      // The second try counts in the limits like any other request.
+      buyRetry: async micros => {
+        const more = await usageLimits.admit(uid, micros).catch(err => {
+          logError('[api/generate] Úložisko limitov neodpovedá:', err);
+          return null;
+        });
+        if (more?.ok) reservations.push(more.reservation);
+        return more?.ok ?? false;
+      },
+      onOutcome: outcome => logAnswer(data, outcome),
     });
-    logAnswer(data, outcome);
   } finally {
     clearInterval(heartbeat);
     runningAnswers.delete(stopForRestart);
     try {
-      if (outcome?.refusedByGoogle) await usageLimits.release(reservation);
-      else if (outcome) await usageLimits.settle(reservation, outcome.cost);
+      for (const [i, outcome] of outcomes.entries()) {
+        if (outcome.refusedByGoogle) await usageLimits.release(reservations[i]);
+        else await usageLimits.settle(reservations[i], outcome.cost);
+      }
     } catch (err) {
       // The reserved price stays counted, so the daily limit still holds.
       logError('[api/generate] Cena sa nedala zapísať:', err);

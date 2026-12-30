@@ -3,6 +3,8 @@ import http from 'node:http';
 import { app, endRunningAnswers, resetRateLimits } from '../../server';
 import { detectAppType } from '../../shared/appTypes';
 import { asksForRemoval } from '../../server/appStructure';
+import { createOutputMarkers } from '../../server/generatedHtml';
+import { applyPatch } from '../../server/patch';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
@@ -563,6 +565,118 @@ export async function runAiTests() {
     for (const prompt of ['Pridaj filter podľa farby', 'Pridaj tmavý režim s tlačidlom', 'Uprav výpočet', `Zmeň text. ${'x'.repeat(200)}`]) {
       assert.equal(await level(prompt), 'medium', prompt);
     }
+  });
+
+  const PICTURE = `data:image/png;base64,${'iVBORw0KGgo'.repeat(200)}`;
+  const LONG = PAGE.replace(
+    '</body>',
+    `<img src="${PICTURE}" alt="Logo"><p>Cena: 10 €</p><p>Cena: 10 €</p>\r\n` +
+      `${Array.from({ length: 900 }, (_, i) => `<p id="r${i}">Riadok číslo ${i} s textom</p>`).join('\r\n')}</body>`,
+  );
+  /** Writes changes in the shape that the request asks for. */
+  const patch =
+    (...changes: Array<[string, string]>) =>
+    (request: ModelRequest) => {
+      const { start, end } = markers(request);
+      const nonce = /VORKEI_HTML_(\w+)/.exec(start)?.[1];
+      const blocks = changes.map(
+        ([from, to]) => `<<<HLADAJ_${nonce}>>>\n${from}\n<<<NAHRAD_${nonce}>>>\n${to}\n<<<KONIEC_BLOKU_${nonce}>>>`,
+      );
+      return `Zmenil som to.\n${start}\n${blocks.join('\n')}\n${end}`;
+    };
+  const editLong = (answers: Array<(request: ModelRequest) => string>, body = {}, records?: Map<string, StoredDoc>) =>
+    generate(
+      (request, hop) => ({ text: [answers[hop](request)], status: 'completed' }),
+      { intent: 'code', prompt: 'Uprav prvý riadok', currentHtml: LONG, ...body },
+      records,
+    );
+  const pageOf = (events: GenerateStreamEvent[]) => events.find(event => event.type === 'html')?.html;
+  const wholeLong = LONG.replace(/\r\n/g, '\n');
+
+  suite.test('a big app is changed only in the named places and its pictures never travel', async () => {
+    const { events, requests } = await editLong([
+      patch(['<p id="r0">Riadok číslo 0 s textom</p>', '<p id="r0">Nový $& riadok</p>'], ['číslo 899 s textom</p>', 'posledný</p>']),
+    ]);
+    const sent = JSON.stringify(requests[0].input);
+    assert.ok(!sent.includes('iVBORw0KGgo') && sent.includes('VORKEI_DATA_'));
+    assert.equal(
+      pageOf(events),
+      wholeLong
+        .replace('Riadok číslo 0 s textom', () => 'Nový $& riadok')
+        .replace('číslo 899 s textom', 'posledný'),
+    );
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  suite.test('an ambiguous change is refused whole, asked for once more and counted in the limits', async () => {
+    const records = new Map<string, StoredDoc>();
+    const { events, requests } = await editLong(
+      [
+        patch(['Riadok číslo 5 s textom', 'Zmenený'], ['<p>Cena: 10 €</p>', '<p>Cena: 12 €</p>']),
+        patch(['alt="Logo"><p>Cena: 10 €</p>', 'alt="Logo"><p>Cena: 12 €</p>']),
+      ],
+      {},
+      records,
+    );
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].input.map(part => part.text).join('\n'), /úsek z bloku 2 je v HTML viackrát/);
+    assert.equal(pageOf(events), wholeLong.replace('Cena: 10 €', 'Cena: 12 €'), 'nothing of the first patch stays');
+    assert.equal(events.filter(event => event.type === 'text').length, 1, 'the sentence is not repeated');
+    const account = [...records].find(([key]) => key.startsWith('usage:'))?.[1];
+    assert.equal(account?.['requests'], 2);
+  });
+
+  suite.test('changes that cannot be placed twice in a row keep the old version', async () => {
+    const wrong = patch(['toto v appke nie je', 'x']);
+    const { events, requests } = await editLong([wrong, wrong]);
+    assert.equal(requests.length, 2);
+    assertRefused(events, 'druhý pokus');
+    await withEnv({ DAILY_REQUESTS_PER_ACCOUNT: '1' }, async () => {
+      const limited = await editLong([wrong, wrong]);
+      assert.equal(limited.requests.length, 1, 'no second call above the daily limit');
+      assertRefused(limited.events, 'limit');
+    });
+  });
+
+  suite.test('a picture that AI drops or damages is never lost', async () => {
+    const placeholder = (request: ModelRequest) =>
+      /VORKEI_DATA_[0-9a-f]+/.exec(request.input.map(part => part.text).join(''))?.[0] ?? '';
+    const drop = (request: ModelRequest) => patch([`<img src="${placeholder(request)}" alt="Logo">`, ''])(request);
+    const damage = (request: ModelRequest) =>
+      patch([`<img src="${placeholder(request)}"`, `<img src="${placeholder(request).slice(0, -2)}"`])(request);
+    for (const answerWith of [drop, damage]) {
+      assertRefused((await editLong([answerWith, answerWith])).events, answerWith.name);
+    }
+    const removed = await editLong([drop], { prompt: 'Odstráň logo' });
+    assert.equal(pageOf(removed.events), wholeLong.replace(`<img src="${PICTURE}" alt="Logo">`, ''));
+  });
+
+  suite.test('a rebuild and a small app are written whole, and a whole page is accepted instead of changes', async () => {
+    const rebuilt = await editLong([answer(PAGE)], { prompt: 'Prerob celý dizajn od začiatku' });
+    assert.match(rebuilt.requests[0].input.at(-1)?.text ?? '', /CELÝ DOKUMENT/);
+    const small = await editLong([answer(PAGE)], { currentHtml: PAGE });
+    assert.match(small.requests[0].input.at(-1)?.text ?? '', /CELÝ DOKUMENT/);
+    const whole = await editLong([answer(LONG.replace(PICTURE, 'cid:x'))], { prompt: 'Odstráň logo' });
+    assert.match(whole.requests[0].input.at(-1)?.text ?? '', /^Režim: ZMENY/);
+    assert.ok(pageOf(whole.events)?.includes('cid:x'));
+  });
+
+  suite.test('a patch is applied whole or not at all', () => {
+    const marks = createOutputMarkers();
+    const block = (from: string, to: string) => `${marks.search}\n${from}\n${marks.replace}\n${to}\n${marks.blockEnd}\n`;
+    const apply = (body: string) => applyPatch(PAGE, `${body}${marks.end}`, marks);
+    assert.deepEqual(apply(block('<h1>Úlohy</h1>', '<h1>Práca</h1>')), { ok: true, html: PAGE.replace('<h1>Úlohy', '<h1>Práca') });
+    const reasons: Record<string, string> = {
+      [block('<h1>Úlohy</h1>', 'a') + block('Úlohy</h1></body>', 'b')]: 'dva bloky menia to isté miesto',
+      [block('Úlohy', 'x')]: 'úsek z bloku 1 je v HTML viackrát',
+      [block('<h1>Úlohy</h1>', 'x') + block('nič', 'x')]: 'úsek z bloku 2 v HTML nie je',
+      [block('', 'x')]: 'blok 1 nič nehľadá',
+      [`text ${block('<h1>', 'x')}`]: 'odpoveď nemá predpísaný tvar',
+      '': 'odpoveď nemá predpísaný tvar',
+      [block('</h1>', '')]: 'značka <h1> nie je ukončená',
+    };
+    for (const [body, reason] of Object.entries(reasons)) assert.deepEqual(apply(body), { ok: false, reason });
+    assert.equal(applyPatch(PAGE, block('<h1>', 'x'), marks).ok, false);
   });
 
   return suite.run();

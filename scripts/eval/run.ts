@@ -65,7 +65,7 @@ function chooseSource(): Source {
   const output = calls * (EXPECTED.appTokens + EXPECTED.thinkingTokens);
   const input = calls * EXPECTED.promptTokens + (calls - creates) * EXPECTED.appTokens;
   const expected = input * PRICE_USD.input + output * PRICE_USD.output;
-  // Every answer may need one automatic repair.
+  // Every answer may need one automatic repair. A repeated patch is paid from the same budget.
   const most = (2 * calls * estimateReservation(60_000, 0)) / 1e6;
   console.log(
     `Živý model: ${calls} volaní a najviac toľko isto automatických opráv. Odhad bez opráv ${expected.toFixed(2)} USD, najviac ${most.toFixed(2)} USD, keby každá odpoveď potrebovala opravu a využila celý limit výstupu.`,

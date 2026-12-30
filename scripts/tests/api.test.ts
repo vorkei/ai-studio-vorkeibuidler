@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, resetRateLimits } from '../../server';
+import { createOutputMarkers } from '../../server/generatedHtml';
 import { outputMode, systemInstructionFor } from '../../server/prompts';
 import { createThoughtStreamTracker, extractThoughtSummaryText } from '../../server/thoughts';
 import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
@@ -44,8 +45,9 @@ export async function runApiTests() {
     assert.ok(!codeSys.includes('REŽIM PLÁNOVANIA'));
 
     assert.ok(systemInstructionFor('auto', true, false).includes('ODPOVEĎ: iba stručná odpoveď'));
-    assert.ok(outputMode('auto', false).includes('ODPOVEĎ'));
-    assert.ok(!outputMode('code', false).includes('ODPOVEĎ'));
+    const markers = createOutputMarkers();
+    assert.ok(outputMode('auto', false, false, markers).includes('ODPOVEĎ'));
+    assert.ok(!outputMode('code', false, false, markers).includes('ODPOVEĎ'));
   });
 
   suite.test('POST /api/generate refuses callers without a valid Firebase ID token', async () => {

@@ -5,7 +5,8 @@ import {
   type GenerateStreamEvent,
   type SubmitIntent,
 } from '../shared/contracts/schemas.ts';
-import { findHtmlBoundary, readGeneratedHtml, type OutputMarkers } from './generatedHtml.ts';
+import { findHtmlBoundary, type OutputMarkers } from './generatedHtml.ts';
+import { readAnswer } from './patch.ts';
 import { findLostParts } from './appStructure.ts';
 import { logError, makeError } from './http.ts';
 import type { ModelRequest } from './modelRequest.ts';
@@ -53,7 +54,15 @@ function classifyUpstreamError(err: unknown): ApiErrorResponse {
   );
 }
 
+export const PATCH_FAILED = makeError(
+  'INTERNAL_ERROR',
+  'AI nevedela zmenu presne umiestniť, preto ostala predošlá verzia. Skús zadanie napísať konkrétnejšie.',
+  true,
+);
+
 export interface GenerationOutcome {
+  /** The changes could not be placed and nobody has told the person yet: the caller may try once more. */
+  unusable?: { reason: string; answer: string };
   /** In millionths of a dollar: finished parts report it, an unfinished part is estimated. */
   cost: number;
   /** Google did not accept the call, so it costs nothing. */
@@ -76,6 +85,8 @@ export interface GenerationInput {
   model: ModelRequest;
   /** The version whose parts must not disappear; see `htmlToProtect`. */
   protect: string | null;
+  /** False for the second try, whose failure is final. */
+  mayRetry: boolean;
   signal: AbortSignal;
   send: (event: GenerateStreamEvent) => void;
 }
@@ -94,6 +105,7 @@ export async function runGeneration({
   markers,
   model,
   protect,
+  mayRetry,
   signal: stopSignal,
   send,
 }: GenerationInput): Promise<GenerationOutcome> {
@@ -192,7 +204,7 @@ export async function runGeneration({
         if (intent === 'plan') {
           if (suppressedPlanHtml) continue;
           textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer, markers.start);
+          const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
           if (boundary) {
             const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
             if (before.length > 0) {
@@ -212,7 +224,7 @@ export async function runGeneration({
 
         if (phase === 'text') {
           textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer, markers.start);
+          const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
           if (boundary) {
             const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
             if (before.length > 0) {
@@ -242,7 +254,7 @@ export async function runGeneration({
     }
 
     if (phase === 'text' && textBuffer.length > 0) {
-      const boundary = findHtmlBoundary(textBuffer, markers.start);
+      const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
       if (boundary) {
         const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
         if (before.length > 0) {
@@ -282,7 +294,17 @@ export async function runGeneration({
       return outcome();
     }
 
-    const generated = phase === 'code' ? readGeneratedHtml(htmlBuffer, markers.end) : null;
+    const generated = phase === 'code' ? readAnswer(model.source, htmlBuffer, markers, protect === null) : null;
+    if (generated && !generated.ok && model.source?.patch) {
+      if (mayRetry) {
+        result = 'refused';
+        console.warn(`[api/generate] Zmeny sa nedali použiť: ${generated.reason}`);
+        const answer = htmlBuffer.split(markers.end)[0].trim().slice(0, 20_000);
+        return { ...outcome(), unusable: { reason: generated.reason, answer } };
+      }
+      refuse(generated.reason, PATCH_FAILED.message);
+      return outcome();
+    }
     if (generated && !generated.ok) {
       refuse(generated.reason, 'AI vrátila neúplnú alebo chybnú stránku. Skús to znova.');
       return outcome();

@@ -1,10 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOutputMarkers, type OutputMarkers } from '../../server/generatedHtml.ts';
-import { htmlToProtect } from '../../server/appStructure.ts';
-import { runGeneration, type GenerationOutcome } from '../../server/generation.ts';
-import { buildModelRequest, type ModelRequest } from '../../server/modelRequest.ts';
-import { estimateReservation } from '../../server/usageLimits.ts';
+import { answerRequest, prepareCall, type AnswerInput } from '../../server/answer.ts';
+import type { GenerationOutcome } from '../../server/generation.ts';
 import { GenerateRequestSchema, type GenerateRequestContract } from '../../shared/contracts/schemas.ts';
 import { improveVersion, REPAIRS_BY_MODE, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
 import { describeLostParts } from '../../src/features/workspace/lostParts.ts';
@@ -82,20 +79,11 @@ export const requestFor = ({ evalCase, step, previous, history }: Task): Generat
     ),
   });
 
-/** One paid call. It is never called without the budget check in `liveSource`. */
-async function askModel(
-  apiKey: string,
-  model: ModelRequest,
-  markers: OutputMarkers,
-  protect: string | null,
-): Promise<Answer> {
+/** One answer the way the server makes it. `buyRetry` keeps a second call within the budget. */
+async function askModel(input: Pick<AnswerInput, 'apiKey' | 'data' | 'first' | 'buyRetry'>): Promise<Answer> {
   const answer: Answer = { html: null, text: '', error: null, ms: 0, usd: 0, repairs: 0, lostParts: false, tokens: { ...NO_TOKENS } };
-  const outcome = await runGeneration({
-    apiKey,
-    intent: 'code',
-    markers,
-    model,
-    protect,
+  const outcomes = await answerRequest({
+    ...input,
     signal: new AbortController().signal,
     send: event => {
       if (event.type === 'text') answer.text += event.delta;
@@ -104,11 +92,17 @@ async function askModel(
       else if (event.type === 'done') answer.lostParts = Boolean(event.lost && describeLostParts(event.lost));
     },
   });
-  answer.usd = outcome.cost / 1e6;
-  answer.tokens = outcome.tokens;
+  for (const outcome of outcomes) {
+    answer.usd += outcome.cost / 1e6;
+    addTokens(answer.tokens, outcome.tokens);
+  }
   // A call that Google refused says nothing about the quality, so it is not saved as an answer.
-  if (outcome.refusedByGoogle) throw new Error(`Google volanie odmietol: ${answer.error}`);
+  if (outcomes.at(-1)?.refusedByGoogle) throw new Error(`Google volanie odmietol: ${answer.error}`);
   return answer;
+}
+
+function addTokens(sum: Answer['tokens'], more: Answer['tokens']): void {
+  for (const key of ['input', 'cached', 'output', 'thought'] as const) sum[key] += more[key];
 }
 
 export type Ask = typeof askModel;
@@ -126,23 +120,28 @@ export function liveSource(
 ): Source {
   let spent = 0;
   let reserved = 0;
-  const askWithinBudget = async (request: GenerateRequestContract) => {
-    const markers = createOutputMarkers();
-    const model = buildModelRequest(request, markers);
-    const most = estimateReservation(model.inputChars, model.imageCount) / 1e6;
-    if (spent + reserved + most > maxUsd) {
+  const askWithinBudget = async (data: GenerateRequestContract) => {
+    let held = 0;
+    const hold = (micros: number) => {
+      const most = micros / 1e6;
+      if (spent + reserved + most > maxUsd) return false;
+      reserved += most;
+      held += most;
+      return true;
+    };
+    const first = prepareCall(data);
+    if (!hold(first.reservation)) {
       throw new BudgetSpent(`Ďalšie volanie by mohlo prekročiť strop ${maxUsd} USD (minuté ${spent.toFixed(2)} USD).`);
     }
-    reserved += most;
-    // Without a result nobody knows the price, so the whole estimate counts as spent.
-    let cost = most;
+    let cost: number | null = null;
     try {
-      const answer = await ask(apiKey, model, markers, htmlToProtect(request));
+      const answer = await ask({ apiKey, data, first, buyRetry: async micros => hold(micros) });
       cost = answer.usd;
       return answer;
     } finally {
-      reserved -= most;
-      spent += cost;
+      reserved -= held;
+      // Without a result nobody knows the price, so the whole estimate counts as spent.
+      spent += cost ?? held;
     }
   };
 
@@ -169,9 +168,7 @@ export function liveSource(
             autoRepair: true,
           });
           answer.usd += repaired.usd;
-          for (const key of ['input', 'cached', 'output', 'thought'] as const) {
-            answer.tokens[key] += repaired.tokens[key];
-          }
+          addTokens(answer.tokens, repaired.tokens);
           return repaired.lostParts ? null : repaired.html;
         },
       });

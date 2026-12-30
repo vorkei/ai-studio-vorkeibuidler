@@ -998,7 +998,7 @@ export const useStore = create<AppState>((set, get) => ({
                     id: 'phase_code',
                     kind: 'phase',
                     title: 'Generovanie kódu',
-                    detail: 'Tvorím kompletný HTML dokument…',
+                    detail: currentHtml ? 'Zapisujem zmeny do aplikácie…' : 'Tvorím kompletný HTML dokument…',
                     status: 'running',
                     startedAt: phaseTs,
                   },

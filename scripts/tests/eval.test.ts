@@ -80,8 +80,8 @@ export async function runEvalTests() {
         5,
         async html =>
           healthOf({ status: 'issues', issues: html === 'v1' ? [{ kind: 'crash', label: 'x', widths: [360] }] : [] }),
-        async (_key, model) => {
-          systems.push(String(model.request.system_instruction));
+        async ({ first }) => {
+          systems.push(String(first.model.request.system_instruction));
           const tokens = { input: 1, cached: 0, output: 2, thought: 3 };
           return { html: `v${systems.length}`, text: '', error: null, ms: 0, usd: 0.1, repairs: 0, lostParts: false, tokens };
         },
