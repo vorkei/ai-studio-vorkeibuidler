@@ -705,7 +705,7 @@ export function Workspace() {
                 label: 'Náhľad',
                 icon: <Eye className="max-sm:hidden" aria-hidden="true" />,
                 mark: newVersion && (
-                  <span className="w-2 h-2 rounded-pill bg-accent" title="Nová verzia">
+                  <span className="w-2 h-2 shrink-0 rounded-pill bg-accent" title="Nová verzia">
                     <span className="sr-only">nová verzia</span>
                   </span>
                 ),
@@ -784,7 +784,7 @@ export function Workspace() {
                 {
                   id: 'code',
                   label: 'Kód',
-                  mark: hasUnsavedCode && <span className="w-2 h-2 rounded-pill bg-amber" title="Neuložené úpravy" />,
+                  mark: hasUnsavedCode && <span className="w-2 h-2 shrink-0 rounded-pill bg-amber" title="Neuložené úpravy" />,
                 },
                 { id: 'diff', label: 'Zmeny' },
               ]}
@@ -896,7 +896,7 @@ export function Workspace() {
                           id: file.name,
                           label: file.name,
                           mark: file.name in codeDrafts && codeDrafts[file.name] !== file.content && (
-                            <span className="w-2 h-2 rounded-pill bg-amber" title="Neuložené" />
+                            <span className="w-2 h-2 shrink-0 rounded-pill bg-amber" title="Neuložené" />
                           ),
                         }))}
                         value={activeFileName}
