@@ -92,12 +92,25 @@ const count = (doc: StoredDoc | null, field: string) => Number(doc?.[field] ?? 0
  */
 export function createUsageLimits(store: ServerStore, config: UsageConfig, now: () => number = Date.now) {
   const costCap = config.dailyCostUsd * 1_000_000;
+  const accountKeyOf = (uid: string) => `usage:${crypto.createHash('sha256').update(uid).digest('hex')}`;
 
   return {
+    /** What the account can still use today. */
+    async today(uid: string): Promise<{ limit: number; remaining: number; resetsAt: number }> {
+      const at = now();
+      const account = await store.get(accountKeyOf(uid));
+      const used = account?.['day'] === new Date(at).toISOString().slice(0, 10) ? count(account, 'requests') : 0;
+      return {
+        limit: config.perDay,
+        remaining: Math.max(0, config.perDay - used),
+        resetsAt: (Math.floor(at / DAY_MS) + 1) * DAY_MS,
+      };
+    },
+
     admit(uid: string, micros: number): Promise<Admission> {
       const at = now();
       const day = new Date(at).toISOString().slice(0, 10);
-      const accountKey = `usage:${crypto.createHash('sha256').update(uid).digest('hex')}`;
+      const accountKey = accountKeyOf(uid);
       const costKey = `cost:${day}`;
       return store.transact([accountKey, costKey], ([account, cost]): Decision<Admission> => {
         const recent = (Array.isArray(account?.['recent']) ? account['recent'] : []).filter(

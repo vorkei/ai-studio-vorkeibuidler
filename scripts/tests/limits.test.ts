@@ -37,6 +37,19 @@ export async function runLimitsTests() {
     assert.equal((await limits.admit('a', 1)).ok, true);
   });
 
+  suite.test('the account sees how many requests it has left today', async () => {
+    const { limits, clock } = setup({ perDay: 3 });
+    const before = await limits.today('a');
+    assert.deepEqual([before.limit, before.remaining], [3, 3]);
+    assert.equal(new Date(before.resetsAt).toISOString().slice(11), '00:00:00.000Z');
+    assert.ok(before.resetsAt > clock.now);
+    await limits.admit('a', 1);
+    assert.equal((await limits.today('a')).remaining, 2);
+    assert.equal((await limits.today('b')).remaining, 3);
+    clock.now = before.resetsAt;
+    assert.equal((await limits.today('a')).remaining, 3);
+  });
+
   suite.test('all accounts share the daily cost, counted before the call and corrected after it', async () => {
     const { limits } = setup({ dailyCostUsd: 1 });
     const first = await limits.admit('a', 600_000);

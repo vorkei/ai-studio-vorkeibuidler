@@ -208,6 +208,14 @@ export type ApiResponse<T> =
   | { ok: true; data: T }
   | ApiErrorResponse;
 
+/** How many requests for AI the account has left today; `resetsAt` is in milliseconds. */
+export const DailyUsageSchema = z.object({
+  limit: z.number().int().nonnegative(),
+  remaining: z.number().int().nonnegative(),
+  resetsAt: z.number().int(),
+});
+export type DailyUsage = z.infer<typeof DailyUsageSchema>;
+
 export const GenerationModeSchema = z.enum(['fast', 'balanced', 'deep']);
 export type GenerationMode = z.infer<typeof GenerationModeSchema>;
 

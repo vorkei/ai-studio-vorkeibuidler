@@ -357,6 +357,18 @@ app.get(['/healthz', '/health'], (_req: Request, res: Response) => {
 });
 app.use(compressExceptStreams());
 app.use(cookieParser());
+app.get('/api/usage', async (req: Request, res: Response) => {
+  const uid = await requireUser(req, res, 'Prihlás sa, aby si videl zostatok na dnes.');
+  if (!uid) return;
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    res.json({ ok: true, data: await createUsageLimits(getServerStore(), readUsageConfig()).today(uid) });
+  } catch (err) {
+    logError('[api/usage]', err);
+    res.status(503).json(makeError('INTERNAL_ERROR', 'Zostatok sa teraz nedá zistiť.', true));
+  }
+});
+
 app.post('/api/generate', async (req: Request, res: Response) => {
   if (
     !isAllowedGenerateOrigin(
