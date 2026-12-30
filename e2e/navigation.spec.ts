@@ -152,6 +152,8 @@ test('F4.4: „Skočiť na koniec“ is offered only while the end of the last a
   await page.locator('#homeInput').fill('Zoznam úloh');
   await page.locator('#homeSend').click();
   await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  // The second question comes from the chat, so the chat has to be on the screen first.
+  await expect(page.locator('#promptInput')).toBeVisible();
   await generate(page, 'Druhá');
   const jump = page.getByRole('button', { name: 'Skočiť na koniec' });
   const scroll = (by: number) =>
