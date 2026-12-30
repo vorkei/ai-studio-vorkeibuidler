@@ -13,6 +13,7 @@ export type State = {
   snapshots: Snap[];
   generate: (text: string, a: undefined, b: unknown[], intent: string) => void;
   duplicateProject: () => Promise<boolean>;
+  deleteProject: (id: string) => Promise<boolean>;
   saveEditedCode: (html: string, note: string, files?: File[]) => void;
   restoreSnapshot: (id: string) => void;
   vfs: Record<string, File[]>;
@@ -114,3 +115,28 @@ export async function wipeDevice(page: Page) {
 }
 
 export const user = (name: string) => `${name}${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+
+const CLOUD = 'http://127.0.0.1:8085/v1/';
+const AS_ADMIN = { Authorization: 'Bearer owner' };
+
+/** Asks the emulator directly, past the rules and the app. */
+export async function cloudHasProject(projectId: string): Promise<boolean> {
+  const answer = await fetch(`${CLOUD}projects/demo-vorkei/databases/(default)/documents:runQuery`, {
+    method: 'POST',
+    headers: AS_ADMIN,
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'projects', allDescendants: true }],
+        where: { fieldFilter: { field: { fieldPath: 'id' }, op: 'EQUAL', value: { stringValue: projectId } } },
+      },
+    }),
+  });
+  if (!answer.ok) throw new Error(`Emulator: ${answer.status} ${await answer.text()}`);
+  return ((await answer.json()) as Array<{ document?: unknown }>).some(row => row.document);
+}
+
+/** Deletes one document the way another device would; `name` is its full Firestore name. */
+export async function deleteFromCloud(name: string): Promise<void> {
+  const answer = await fetch(CLOUD + name, { method: 'DELETE', headers: AS_ADMIN });
+  if (!answer.ok) throw new Error(`Emulator: ${answer.status} ${await answer.text()}`);
+}
