@@ -9,6 +9,7 @@ import cookieParser from 'cookie-parser';
 import {
   GenerateRequestSchema,
   MAX_GENERATE_BODY_BYTES,
+  type GenerateRequestContract,
   type GenerateStreamEvent,
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
@@ -114,6 +115,16 @@ function compressExceptStreams() {
     filter: (req, res) =>
       !String(res.getHeader('Content-Type')).startsWith('text/event-stream') && compression.filter(req, res),
   });
+}
+
+/** What an answer cost and how it ended. Never what was asked, by whom, or what was made. */
+function logAnswer(data: GenerateRequestContract, { result, status, ms, htmlChars, cost, tokens }: GenerationOutcome) {
+  const usd = Math.round(cost / 100) / 10_000;
+  const edit = Boolean(data.currentHtml?.trim());
+  console.log(
+    '[api/generate]',
+    JSON.stringify({ result, status, ms, intent: data.intent, mode: data.mode, edit, htmlChars, ...tokens, usd }),
+  );
 }
 
 export const app = express();
@@ -283,6 +294,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       signal: abortController.signal,
       send: event => sendSse(res, event),
     });
+    logAnswer(data, outcome);
   } finally {
     clearInterval(heartbeat);
     runningAnswers.delete(stopForRestart);

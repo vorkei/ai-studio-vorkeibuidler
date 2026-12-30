@@ -43,4 +43,9 @@ Odhad počíta s 20 000 tokenmi na odpoveď vrátane premýšľania. Je to predp
 
 ## Výsledky
 
-Východiskový stav (kód pred zmenami fázy 5): **čaká na súhlas so živým behom.**
+Východiskový stav: **čaká na súhlas so živým behom.** Kód „pred“ je commit `7a3498c`. Má už merací skript, ale žiadne vylepšenie fázy 5, takže sa dá zmerať kedykoľvek neskôr:
+
+```
+git worktree add ../vorkei-pred 7a3498c && cd ../vorkei-pred && npm ci
+npm run eval -- --source live --name pred
+```

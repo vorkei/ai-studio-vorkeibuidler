@@ -57,6 +57,11 @@ export interface GenerationOutcome {
   cost: number;
   /** Google did not accept the call, so it costs nothing. */
   refusedByGoogle: boolean;
+  result: 'ok' | 'stopped' | 'timeout' | 'refused' | 'failed';
+  /** The last status Google sent; empty when it sent none. */
+  status: string;
+  htmlChars: number;
+  ms: number;
   /** Only what Google reported. */
   tokens: { input: number; cached: number; output: number; thought: number };
 }
@@ -70,13 +75,20 @@ export interface GenerationInput {
   send: (event: GenerateStreamEvent) => void;
 }
 
+/** The SDK alone would try five times, and every accepted call costs money. */
+const MAX_RETRIES = 1;
+
+/** Generous on purpose: a long answer with deep thinking is slow, but it is never silent for long. */
+const silenceMs = () => Number(process.env.MODEL_SILENCE_MS) || 180_000;
+const timeoutMs = () => Number(process.env.MODEL_TIMEOUT_MS) || 15 * 60_000;
+
 /** One answer of the model from the call to a checked page. Every problem ends as an `error` event. */
 export async function runGeneration({
   apiKey,
   intent,
   markers,
   model,
-  signal,
+  signal: stopSignal,
   send,
 }: GenerationInput): Promise<GenerationOutcome> {
   let reportedCost = 0;
@@ -85,11 +97,33 @@ export async function runGeneration({
   let created = false;
   let refusedByGoogle = false;
   const tokens = { input: 0, cached: 0, output: 0, thought: 0 };
+  const startedAt = performance.now();
+  let result: GenerationOutcome['result'] = 'failed';
+  let htmlChars = 0;
+  // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
+  // sends one for every part. A stream that just stops leaves this empty.
+  let finalStatus = '';
   const outcome = (): GenerationOutcome => ({
     refusedByGoogle,
+    result: stopSignal.aborted ? 'stopped' : result,
+    status: finalStatus,
+    htmlChars,
+    ms: Math.round(performance.now() - startedAt),
     tokens,
     cost: reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
   });
+
+  const late = new AbortController();
+  const giveUp = () => late.abort();
+  const total = setTimeout(giveUp, timeoutMs());
+  let silence = setTimeout(giveUp, silenceMs());
+  const signal = AbortSignal.any([stopSignal, late.signal]);
+  const outOfTime = (): GenerationOutcome => {
+    if (stopSignal.aborted) return outcome();
+    result = 'timeout';
+    send({ type: 'error', error: makeError('INTERNAL_ERROR', 'AI neodpovedala včas. Skús to znova.', true) });
+    return outcome();
+  };
 
   try {
     const ai = new GoogleGenAI({
@@ -97,7 +131,7 @@ export async function runGeneration({
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    const stream = await ai.interactions.create(model.request, { signal });
+    const stream = await ai.interactions.create(model.request, { signal, maxRetries: MAX_RETRIES });
 
     const thoughtTracker = createThoughtStreamTracker();
     let phase: 'text' | 'code' = 'text';
@@ -105,15 +139,13 @@ export async function runGeneration({
     let htmlBuffer = '';
     let emittedTextLength = 0;
     let suppressedPlanHtml = false;
-    // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
-    // sends one for every part. A stream that just stops leaves this empty.
-    let finalStatus = '';
-
     // Hold back enough trailing chars so partial markers never leak into assistant chat text.
     const HOLD_BACK_CHARS = markers.start.length + 16;
 
     for await (const event of stream) {
       if (signal.aborted) break;
+      clearTimeout(silence);
+      silence = setTimeout(giveUp, silenceMs());
 
       const thoughtEvents = thoughtTracker.handleEvent(event);
       for (const te of thoughtEvents) {
@@ -195,9 +227,7 @@ export async function runGeneration({
       }
     }
 
-    if (signal.aborted) {
-      return outcome();
-    }
+    if (signal.aborted) return outOfTime();
 
     for (const closed of thoughtTracker.flush()) {
       send(closed);
@@ -225,6 +255,7 @@ export async function runGeneration({
     }
 
     const refuse = (reason: string, message: string) => {
+      result = 'refused';
       console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
       send({ type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
     };
@@ -253,6 +284,7 @@ export async function runGeneration({
 
     if (hasHtml) {
       const suggestedTitle = extractTitle(cleanedHtml);
+      htmlChars = cleanedHtml.length;
       send({
         type: 'html',
         html: cleanedHtml,
@@ -270,6 +302,7 @@ export async function runGeneration({
       return outcome();
     }
 
+    result = 'ok';
     send({
       type: 'done',
       hasHtml,
@@ -280,12 +313,13 @@ export async function runGeneration({
           : 'Odpoveď je dokončená bez novej verzie HTML.',
     });
   } catch (err) {
-    if (signal.aborted) {
-      return outcome();
-    }
+    if (signal.aborted) return outOfTime();
     logError('[api/generate] Chyba pri volaní Gemini API:', err);
     refusedByGoogle = !created;
     send({ type: 'error', error: classifyUpstreamError(err) });
+  } finally {
+    clearTimeout(total);
+    clearTimeout(silence);
   }
   return outcome();
 }

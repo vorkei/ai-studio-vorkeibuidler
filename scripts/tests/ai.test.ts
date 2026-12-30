@@ -315,6 +315,73 @@ export async function runAiTests() {
     assert.ok(spent(broken) > 0 && spent(broken) < 65_536 * 7.5);
   });
 
+  suite.test('a short outage is tried once more, never a refused key or a bad request', async () => {
+    const recovered = await generate((request, hop) =>
+      hop === 0 ? { httpStatus: 503 } : { text: [answer(PAGE)(request)], status: 'completed' },
+    );
+    assert.equal(recovered.requests.length, 2);
+    assert.ok(types(recovered.events).includes('html'));
+
+    for (const [httpStatus, calls] of [[503, 2], [429, 2], [400, 1], [403, 1]]) {
+      const { events, requests } = await generate(() => ({ httpStatus }));
+      assert.equal(requests.length, calls, `HTTP ${httpStatus}`);
+      const last = events.at(-1);
+      assert.ok(last?.type === 'error' && !types(events).includes('html'));
+      assert.equal(last.error.retryable, calls === 2, `HTTP ${httpStatus}`);
+    }
+  });
+
+  suite.test('a model that goes silent or never ends is stopped and the person is told', async () => {
+    for (const name of ['MODEL_SILENCE_MS', 'MODEL_TIMEOUT_MS']) {
+      await withEnv({ [name]: '200' }, async () => {
+        const { events } = await generate(request => ({
+          delayMs: 1_500,
+          text: [answer(PAGE)(request)],
+          status: 'completed',
+        }));
+        assertRefused(events, name);
+        const last = events.at(-1);
+        assert.ok(last?.type === 'error' && last.error.retryable && /včas/.test(last.error.message), name);
+      });
+    }
+  });
+
+  suite.test('the log says what an answer cost and how it ended, never what was asked', async () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (...parts: unknown[]) => void lines.push(parts.map(String).join(' '));
+    try {
+      await generate(
+        request => ({
+          text: [answer(PAGE)(request)],
+          status: 'completed',
+          usage: { total_input_tokens: 1_000, total_output_tokens: 2_000, total_thought_tokens: 500, total_cached_tokens: 400 },
+        }),
+        { prompt: 'Tajná receptúra na bryndzu', projectTitle: 'Dôverný názov' },
+      );
+    } finally {
+      console.log = original;
+    }
+    const line = lines.find(text => text.startsWith('[api/generate]'));
+    assert.ok(line, 'chýba záznam o odpovedi');
+    const { ms, ...record } = JSON.parse(line.slice('[api/generate] '.length)) as Record<string, unknown>;
+    assert.equal(typeof ms, 'number');
+    assert.deepEqual(record, {
+      result: 'ok',
+      status: 'completed',
+      intent: 'code',
+      mode: 'balanced',
+      edit: false,
+      htmlChars: PAGE.length,
+      input: 1_000,
+      cached: 400,
+      output: 2_000,
+      thought: 500,
+      usd: 0.0197,
+    });
+    assert.ok(!/bryndz|Dôverný|user-1/.test(lines.join('\n')));
+  });
+
   suite.test('a silent stream stays open and is never compressed', async () => {
     await withEnv({ SSE_HEARTBEAT_MS: '20' }, async () => {
       const { events, raw, encoding } = await generate(
