@@ -35,6 +35,14 @@ import {
   findRecovery,
   isRecoveryOwnedByCurrentScope,
 } from '../../src/services/persistence/recovery';
+import { insertFirst, insertLast } from '../../src/features/workspace/previewDocument';
+import {
+  injectPreviewStorage,
+  parsePreviewStorage,
+  PREVIEW_STORAGE_MAX_BYTES,
+  PREVIEW_STORAGE_TYPE,
+  rememberPreviewStorage,
+} from '../../src/features/workspace/previewStorage';
 import { composeFields, parseFields } from '../../src/features/chat/promptFields';
 import { createTextAttachment, formatPromptWithAttachments } from '../../src/features/chat/attachments';
 import { nextSeq, sortMessages, withSeq } from '../../src/services/persistence/messageOrder';
@@ -448,6 +456,36 @@ export async function runUnitTests() {
     const text = 'a'.repeat(5_000);
     const message = formatPromptWithAttachments(text, files);
     assert.ok(message.startsWith(text) && message.length <= 8_000, String(message.length));
+  });
+
+  suite.test('preview scripts go before the code of the app and never into it', () => {
+    assert.equal(insertFirst('<header>A</header>', '#'), '#<header>A</header>');
+    assert.equal(insertFirst('<!doctype html><html><header>', '#'), '<!doctype html><html>#<header>');
+    assert.equal(insertFirst('<HTML><HEAD lang="sk"><title>', '$&'), '<HTML><HEAD lang="sk">$&<title>');
+    assert.equal(insertLast("<body><script>s='</body>'</script></body>", '#'), "<body><script>s='</body>'</script>#</body>");
+    assert.equal(insertLast('<p>bez konca', '#'), '<p>bez konca#');
+  });
+
+  suite.test('the preview storage accepts only small text from its own frame', () => {
+    const source = {} as Window;
+    const parse = (content: unknown, from: unknown = source, vorkeiToken = 't') =>
+      parsePreviewStorage(
+        { source: from as Window, data: { vorkeiToken, type: PREVIEW_STORAGE_TYPE, content } },
+        source,
+        't',
+      );
+    assert.deepEqual(parse({ a: '1' }), { a: '1' });
+    assert.equal(parse({ a: '1' }, {}), null);
+    assert.equal(parse({ a: '1' }, source, 'x'), null);
+    assert.equal(parse({ a: 1 }), null);
+    assert.equal(parse(null), null);
+    assert.equal(parse({ a: 'ž'.repeat(PREVIEW_STORAGE_MAX_BYTES / 2) }), null);
+    assert.equal(parse(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, '']))), null);
+
+    rememberPreviewStorage('p1', { a: '</script><script>alert(1)</script>' });
+    const html = injectPreviewStorage('<head></head>', 'p1', 't');
+    assert.equal(html.split('</script>').length, 2, 'stored text must not end the script');
+    assert.ok(!injectPreviewStorage('<head></head>', 'p2', 't').includes('alert(1)'));
   });
 
   return suite.run();

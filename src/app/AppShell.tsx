@@ -8,6 +8,7 @@ import { TopBar } from '../components/TopBar';
 import { LandingPage } from '../features/landing/LandingPage';
 import { testConnection } from '../lib/firebase';
 import { stopNavigation } from '../lib/navigation';
+import { clearPreviewStorage } from '../features/workspace/previewStorage';
 import { subscribeAuthState, type AuthStatus } from '../services/auth';
 import {
   clearCloudSyncCacheForUser,
@@ -112,6 +113,7 @@ export function AppShell() {
           : { kind: 'account', userId: accountKey.slice(8) },
     );
     if (changed) {
+      clearPreviewStorage();
       // Keeps the address, so signing in again after an expired session returns to the same place.
       stopNavigation();
       setLibraryOpen(false);

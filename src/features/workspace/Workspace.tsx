@@ -41,6 +41,7 @@ import {
   injectInspectorBridge,
   parseInspectorMessage,
 } from './inspectorBridge';
+import { injectPreviewStorage, parsePreviewStorage, rememberPreviewStorage } from './previewStorage';
 import {
   checkPreview,
   describeIssue,
@@ -323,6 +324,11 @@ export function Workspace() {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const source = iframeRef.current?.contentWindow ?? null;
+      const stored = parsePreviewStorage(event, source, bridgeToken);
+      if (stored) {
+        rememberPreviewStorage(isolationKey, stored);
+        return;
+      }
       const crash = parseRuntimeCrashMessage(event, source, bridgeToken);
       if (crash) {
         setRuntimeError(crash);
@@ -341,13 +347,15 @@ export function Workspace() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [bridgeToken, queuePrefill]);
+  }, [bridgeToken, isolationKey, queuePrefill]);
 
   const previewDoc = useMemo(() => {
     if (!html) return '';
-    return injectInspectorBridge(injectRuntimeBoundary(html, bridgeToken), bridgeToken, editMode);
+    const watched = injectInspectorBridge(injectRuntimeBoundary(html, bridgeToken), bridgeToken, editMode);
+    return injectPreviewStorage(watched, isolationKey, bridgeToken);
+    // `showDiff` and `tab` remove the frame, so the next one has to start with the newest data.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, bridgeToken]);
+  }, [html, bridgeToken, isolationKey, showDiff, tab]);
 
   const runLayoutCheck = useCallback(async () => {
     if (!html) return;

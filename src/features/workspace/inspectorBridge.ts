@@ -1,3 +1,5 @@
+import { insertLast } from './previewDocument';
+
 /**
  * VORKEI Visual Click-to-Edit Inspector Bridge
  * Umožňuje vybrať prvok priamo v náhľade alebo dvojklikom upraviť text
@@ -347,6 +349,5 @@ export function injectInspectorBridge(
   if (!html) return html;
   if (html.includes('id="__vorkei_inspector_bridge"')) return html;
   const script = getInspectorBridgeScript(token, initialEditMode);
-  if (html.includes('</body>')) return html.replace('</body>', script + '</body>');
-  return html + script;
+  return insertLast(html, script);
 }
