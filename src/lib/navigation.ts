@@ -10,6 +10,8 @@ import { useEffect, useRef } from 'react';
 
 export type Route =
   | { screen: 'home' }
+  /** The home page with the cursor in the idea; it has no address of its own once it is shown. */
+  | { screen: 'new' }
   | { screen: 'projects' }
   | { screen: 'templates' }
   | { screen: 'project'; id: string; version?: number };
@@ -18,6 +20,7 @@ export const PROJECTS_PATH = '/projects';
 
 export function parseRoute(path: string): Route {
   if (path === PROJECTS_PATH) return { screen: 'projects' };
+  if (path === '/new') return { screen: 'new' };
   if (path === '/templates') return { screen: 'templates' };
   const project = /^\/project\/([\w-]{1,128})(?:\/v\/([1-9]\d{0,5}))?\/?$/.exec(path);
   if (project) {
@@ -27,7 +30,7 @@ export function parseRoute(path: string): Route {
 }
 
 export function routePath(route: Route): string {
-  if (route.screen === 'home') return '/';
+  if (route.screen === 'home' || route.screen === 'new') return '/';
   if (route.screen !== 'project') return `/${route.screen}`;
   return `/project/${route.id}${route.version ? `/v/${route.version}` : ''}`;
 }

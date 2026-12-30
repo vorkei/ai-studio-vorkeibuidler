@@ -8,20 +8,29 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="VORKEI" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
-    <title>VORKEI — Tvorba webových aplikácií</title>
-    <meta name="description" content="Pracovné štúdio VORKEI na tvorbu, úpravu, porovnanie verzií a export webových aplikácií s offline podporou." />
-    <meta property="og:title" content="VORKEI — Tvorba webových aplikácií" />
-    <meta property="og:description" content="Pracovné štúdio VORKEI na tvorbu, úpravu, porovnanie verzií a export webových aplikácií s offline podporou." />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/vorkei-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/vorkei-180.png" />
+    <title>VORKEI: tvorba webových aplikácií</title>
+    <meta name="description" content="Opíš nápad po slovensky a o chvíľu si vyskúšaš hotovú webovú aplikáciu. Upravíš ju, porovnáš verzie a stiahneš jej kód." />
+    <meta property="og:title" content="VORKEI: tvorba webových aplikácií" />
+    <meta property="og:description" content="Opíš nápad po slovensky a o chvíľu si vyskúšaš hotovú webovú aplikáciu. Upravíš ju, porovnáš verzie a stiahneš jej kód." />
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="sk_SK" />
+    <meta property="og:image" content="/images/zdielanie.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="VORKEI: z nápadu napísaného po slovensky vznikne hotová aplikácia" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="preload" href="/src/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body data-mode="home" data-view="chat">
-    <div id="root"></div>
+    <div id="root">
+      <!-- The same as the waiting screen of the app, so something is seen before the scripts arrive. -->
+      <main class="h-[100dvh] w-full bg-canvas text-ink flex flex-col items-center justify-center gap-2 px-6">
+        <h1><span class="font-bold tracking-tight text-ink whitespace-nowrap text-title">VORKEI<span class="text-accent">.</span></span></h1>
+        <p class="text-ui text-muted animate-breathe" role="status">Pripravujem pracovisko…</p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

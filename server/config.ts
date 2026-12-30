@@ -34,6 +34,12 @@ function isPublicUrl(value: string): boolean {
   }
 }
 
+/** Where people open the app, for example https://vorkei.example, or nothing when it is not set. */
+export function readPublicOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  const url = read(env, 'APP_URL');
+  return isPublicUrl(url) ? new URL(url).origin : '';
+}
+
 /** What stops the server from running in production. The messages never contain the values. */
 export function productionProblems(env: NodeJS.ProcessEnv = process.env): string[] {
   const problems: string[] = [];
