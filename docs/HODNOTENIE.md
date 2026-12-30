@@ -30,6 +30,7 @@ Zadania žiadajú pri dôležitých prvkoch presné `data-testid`. Bez toho by s
 npm run eval                                  vzorové appky, zadarmo
 npm run eval -- --source replay --name pred   uložené odpovede znova, zadarmo
 npm run eval -- --source live --name pred     iba vypíše počet volaní a cenu
+npx tsx scripts/eval/compare.ts pred po       stránka na slepé porovnanie vzhľadu, zadarmo
 ```
 
 Živý beh potrebuje súhlas majiteľa, `--confirm-live`, `--max-usd <strop>` a `GEMINI_API_KEY`. Pred každým volaním sa overí, či by ani pri najdlhšej odpovedi neprekročil strop. Prerušený beh pokračuje tam, kde skončil. Odpovede ostávajú v `eval-results/` mimo repozitára.
@@ -38,6 +39,8 @@ npm run eval -- --source live --name pred     iba vypíše počet volaní a cenu
 |---|---|---|---|
 | rýchla | 24 | 3,92 USD | 12,88 USD |
 | úplná | 108 | 18,06 USD | 57,94 USD |
+
+Čísla platia pre kód „pred“. Nový kód vie appku po kontrole sám raz opraviť, preto je jeho najvyššia cena dvojnásobná: 25,75 USD pri rýchlej sade. Strop `--max-usd` platí aj pre opravy.
 
 Odhad počíta s 20 000 tokenmi na odpoveď vrátane premýšľania. Je to predpoklad, nie meranie.
 
@@ -49,3 +52,20 @@ Východiskový stav: **čaká na súhlas so živým behom.** Kód „pred“ je 
 git worktree add ../vorkei-pred 7a3498c && cd ../vorkei-pred && npm ci
 npm run eval -- --source live --name pred
 ```
+
+## Čo sa od kódu „pred“ zmenilo
+
+Každý krok je samostatný commit, takže sa dá zmerať a vrátiť osobitne. Vplyv žiadneho z nich zatiaľ nie je zmeraný.
+
+| Krok | Commit |
+|---|---|
+| Kontrola a oprava novej verzie | `a3fdc40` |
+| Upozornenie na stratené časti | `9245851` |
+| Kratší kontext a rozhodnutia projektu | `60ddfe6` |
+| Nové pokyny | `d9dd3f9` |
+| Poradie vstupu | `7d7cf87` |
+| Očakávania podľa typu | `7c35dbc` |
+| Krátke premýšľanie pri malej úprave | `8768b3d` |
+| Úpravy po častiach od 30 000 znakov | `3fa5e2b` |
+
+Slepé porovnanie ukáže dve verzie tej istej appky bez označenia. Ktorá je ktorá, prezradí až na konci.
