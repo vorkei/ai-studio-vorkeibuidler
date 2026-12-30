@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { X } from 'lucide-react';
+import { useBackToClose } from '../lib/navigation';
 
 export interface MobileBottomSheetProps {
   open: boolean;
@@ -22,6 +23,8 @@ export function MobileBottomSheet({ open, onClose, title, children }: MobileBott
   const startYRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useBackToClose(open, onClose);
 
   useEffect(() => {
     if (!open) return;

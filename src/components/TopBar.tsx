@@ -13,7 +13,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { ActiveAccountInfo, QuotaInfo } from '../services/auth';
+import type { ActiveAccountInfo } from '../services/auth';
 import { useOnline } from '../services/useOnline';
 import { formatClockTime, formatRelativeTime } from '../lib/utils';
 import { getRecoveryOverwriteInfo, isRedundantRecovery, useStore } from '../stores/useAppStore';
@@ -22,12 +22,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   onOpenProjects?: () => void;
-  quota?: QuotaInfo;
   accountLabel?: string;
   accountInfo?: ActiveAccountInfo;
 }
 
-export function TopBar({ onOpenProjects, quota, accountLabel, accountInfo }: TopBarProps) {
+export function TopBar({ onOpenProjects, accountLabel, accountInfo }: TopBarProps) {
   const st = useStore();
   const confirmReload = useRef<HTMLDialogElement>(null);
   const confirmOverwrite = useRef<HTMLDialogElement>(null);
@@ -85,11 +84,7 @@ export function TopBar({ onOpenProjects, quota, accountLabel, accountInfo }: Top
       ? `${statusText} • VORKEI`
       : st.mode === 'editor'
         ? `${statusText} • Šablóny`
-        : st.mode === 'v0pack'
-          ? `${statusText} • v0 Balík`
-          : quota
-            ? `${statusText} • ${quota.remaining}/${quota.limit} kreditov`
-            : statusText;
+        : statusText;
 
   const recoverySummary = visibleRecovery
     ? [
@@ -151,7 +146,7 @@ export function TopBar({ onOpenProjects, quota, accountLabel, accountInfo }: Top
     st.dismissRecovery();
   };
 
-  const isSubView = st.mode === 'work' || st.mode === 'editor' || st.mode === 'v0pack';
+  const isSubView = st.mode === 'work' || st.mode === 'editor';
 
   return (
     <div className="shrink-0 z-30 bg-[var(--bg-canvas)]/92 backdrop-blur-md pt-[env(safe-area-inset-top)] border-b border-[var(--border)]">
@@ -219,9 +214,7 @@ export function TopBar({ onOpenProjects, quota, accountLabel, accountInfo }: Top
                   ? 'VORKEI'
                   : st.mode === 'editor'
                     ? 'Šablóny projektov'
-                    : st.mode === 'v0pack'
-                      ? 'v0 Balík'
-                      : st.projectTitle}
+                    : st.projectTitle}
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
             </button>

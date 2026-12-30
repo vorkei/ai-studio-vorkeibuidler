@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useBackToClose } from '../../lib/navigation';
 import { FileCode2, Search, X } from 'lucide-react';
 import { fuzzyFilterItems } from './fuzzy';
 
@@ -52,6 +53,8 @@ export function QuickFileSwitcher({
     () => fuzzyFilterItems(query, items, item => item.label, 40),
     [query, items],
   );
+
+  useBackToClose(open, onClose);
 
   useEffect(() => {
     if (!open) return;

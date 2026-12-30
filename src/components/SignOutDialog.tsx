@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Download } from 'lucide-react';
+import { useBackToClose } from '../lib/navigation';
 import { useSignOut } from '../stores/useSignOut';
 
 /** Appears only when signing out would delete work that is nowhere else. */
@@ -7,6 +8,7 @@ export function SignOutDialog() {
   const { step, unsent, backupSaved, cancel, download, leave } = useSignOut();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const open = step === 'confirm';
+  useBackToClose(open, cancel);
 
   useEffect(() => {
     if (!open) return;

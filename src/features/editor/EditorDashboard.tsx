@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { KIND_INFO, type AppKind } from '../../lib/templates';
 import { useStore } from '../../stores/useAppStore';
+import { TEMPLATE_PREVIEWS } from './templatePreviews';
 import { QuickFileSwitcher, type QuickSwitchItem } from './QuickFileSwitcher';
 
 const ExportSheet = lazy(() =>
@@ -27,6 +28,26 @@ const ITEMS: Array<{ kind: AppKind; icon: typeof Globe; prompt: string }> = [
   { kind: 'dashboard', icon: BarChart3, prompt: 'CRM prehľad s obchodnými metrikami a klientmi' },
   { kind: 'settings', icon: FileText, prompt: 'Jednoduchý blog so zoznamom článkov a kategóriami' },
 ];
+
+/** A sample page drawn at desktop width and scaled to the card. */
+function TemplatePreview({ kind, name }: { kind: AppKind; name: string }) {
+  return (
+    <div className="relative aspect-[16/9] overflow-hidden border-b border-[var(--border)] bg-white [container-type:inline-size]">
+      <iframe
+        title={`Ukážka: ${name}`}
+        sandbox=""
+        loading="lazy"
+        tabIndex={-1}
+        aria-hidden="true"
+        srcDoc={TEMPLATE_PREVIEWS[kind]}
+        className="absolute left-0 top-0 h-[720px] w-[1280px] origin-top-left border-0 pointer-events-none [transform:scale(calc(100cqw/1280px))]"
+      />
+      <span className="absolute right-3 bottom-3 rounded-[999px] bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white">
+        Ukážka
+      </span>
+    </div>
+  );
+}
 
 export function EditorDashboard() {
   const generateInNewProject = useStore(s => s.generateInNewProject);
@@ -117,7 +138,7 @@ export function EditorDashboard() {
   const quickItems = useMemo<QuickSwitchItem[]>(() => {
     const templateItems: QuickSwitchItem[] = ITEMS.map(item => ({
       id: `tpl:${item.kind}`,
-      label: `${KIND_INFO[item.kind].name} — ${KIND_INFO[item.kind].file}`,
+      label: KIND_INFO[item.kind].name,
       meta: 'Šablóna',
     }));
     const actionItems: QuickSwitchItem[] = canExport
@@ -139,7 +160,7 @@ export function EditorDashboard() {
               Šablóny projektov
             </h1>
             <p className="text-[14px] text-[var(--muted)]">
-              Vyber rýchly štart alebo uprav kód aktívneho projektu ako novú verziu.
+              AI podľa šablóny vytvorí vlastnú aplikáciu, ukážka je len príklad výsledku. Nižšie môžeš upraviť kód otvoreného projektu.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -190,6 +211,8 @@ export function EditorDashboard() {
                 type="button"
                 onClick={() => {
                   const run = pendingAction.run;
+                  // Otherwise the action would still save the discarded text.
+                  setSaveOpenEditor(null);
                   setCodeDraft(null);
                   setEditNote('');
                   setPendingAction(null);
@@ -220,8 +243,10 @@ export function EditorDashboard() {
             return (
               <div
                 key={item.kind}
-                className="vk-card p-5 flex flex-col justify-between gap-5 hover:border-[var(--border-strong)] transition-colors"
+                className="vk-card overflow-hidden flex flex-col hover:border-[var(--border-strong)] transition-colors"
               >
+                <TemplatePreview kind={item.kind} name={info.name} />
+                <div className="p-5 flex-1 flex flex-col justify-between gap-5">
                 <div className="space-y-2.5">
                   <div className="flex items-center gap-2.5 text-[15px] font-semibold text-[var(--text)]">
                     <span className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
@@ -231,8 +256,7 @@ export function EditorDashboard() {
                   </div>
                   <p className="text-[13px] text-[var(--muted)] leading-relaxed">{info.summary}</p>
                 </div>
-                <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
-                  <span className="font-mono text-[12px] text-[var(--dim)]">{info.file}</span>
+                <div className="flex items-center justify-end">
                   <button
                     type="button"
                     onClick={() =>
@@ -242,6 +266,7 @@ export function EditorDashboard() {
                   >
                     Použiť šablónu
                   </button>
+                </div>
                 </div>
               </div>
             );

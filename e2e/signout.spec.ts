@@ -89,7 +89,7 @@ test('F3.3: another open tab is signed out too and its unsaved text is not lost'
   await open(page, name);
   await generate(page, 'Prvá');
   const second = await context.newPage();
-  await second.goto('/');
+  await second.goto(`/project/${(await state(page)).projectId}`);
   await expect(second.locator('#promptInput')).toBeVisible({ timeout: 20_000 });
   await second.evaluate(() => {
     window.__store.getState().goEditor();

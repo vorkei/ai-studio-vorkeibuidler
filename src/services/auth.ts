@@ -7,12 +7,6 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 
-export interface QuotaInfo {
-  used: number;
-  limit: number;
-  remaining: number;
-}
-
 export interface AuthUser {
   id: string;
   email: string;
@@ -36,7 +30,7 @@ export type AuthStatus =
   | { state: 'unavailable'; message?: string }
   | { state: 'anonymous' }
   | { state: 'disabled' }
-  | { state: 'authenticated'; user: AuthUser; emailVerified: boolean; quota?: QuotaInfo };
+  | { state: 'authenticated'; user: AuthUser; emailVerified: boolean };
 
 export const AUTH_CHANGED_EVENT = 'vorkei:auth-changed';
 

@@ -1,7 +1,6 @@
 import {
   FolderOpen,
   Home,
-  Layers,
   LayoutGrid,
   LogOut,
   Plus,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { ActiveAccountInfo } from '../services/auth';
 import { useSignOut } from '../stores/useSignOut';
+import { useBackToClose } from '../lib/navigation';
 import { useStore } from '../stores/useAppStore';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -27,6 +27,8 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
   const goHome = useStore(s => s.goHome);
   const newProject = useStore(s => s.newProject);
   const hasActiveProject = useStore(s => s.snapshots.length > 0 || s.messages.length > 0);
+
+  useBackToClose(mobileOpen, () => setMobileOpen(false));
 
   const navigateAndClose = (fn: () => void) => {
     fn();
@@ -143,24 +145,6 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
           >
             <LayoutGrid className="w-4 h-4 shrink-0" aria-hidden="true" />
             Šablóny
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              navigateAndClose(() => {
-                onSelect('v0pack');
-                useStore.getState().goV0Pack();
-              })
-            }
-            className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-[12px] text-[13.5px] font-medium transition-colors duration-150 whitespace-nowrap ${
-              mode === 'v0pack'
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
-                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.05] border border-transparent'
-            }`}
-          >
-            <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
-            v0 Balík
           </button>
         </nav>
       </div>

@@ -124,7 +124,7 @@ export interface GenerateOptions {
 
 export interface AppState {
   /* Core navigation & workspace */
-  mode: 'home' | 'work' | 'editor' | 'v0pack';
+  mode: 'home' | 'work' | 'editor';
   mview: 'chat' | 'canvas';
   tab: 'preview' | 'code' | 'console' | 'diff';
   edTab: 'preview' | 'files' | 'history' | 'blueprints';
@@ -186,7 +186,6 @@ export interface AppState {
 
   goHome: () => void;
   goEditor: () => void;
-  goV0Pack: () => void;
   newProject: () => void;
   addMsg: (role: Message['role'], text: string, extra?: Partial<Message>) => Message;
   log: (txt: string, cls?: string) => void;
@@ -222,7 +221,8 @@ export interface AppState {
   renameSnapshotPrompt: (id: string, nextPrompt: string) => void;
   deleteSnapshot: (id: string) => Promise<boolean>;
 
-  restoreFromDb: (requestedId?: string) => Promise<void>;
+  /** `startup` also offers work that was not saved before the page was closed. */
+  restoreFromDb: (requestedId?: string, startup?: boolean) => Promise<void>;
   loadOlderMessages: () => Promise<void>;
   loadOlderSnapshots: () => Promise<void>;
   persistNow: () => Promise<boolean>;
@@ -255,13 +255,13 @@ const SUBMIT_INTENT_LABELS: Record<SubmitIntent, string> = {
 
 function readSavedSubmitIntent(): SubmitIntent {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return 'plan';
+    if (typeof window === 'undefined' || !window.localStorage) return 'code';
     const raw = window.localStorage.getItem(SUBMIT_INTENT_STORAGE_KEY);
     if (raw === 'plan' || raw === 'code' || raw === 'auto') return raw;
   } catch {
     /* ignore storage access errors */
   }
-  return 'plan';
+  return 'code';
 }
 
 function writeSavedSubmitIntent(intent: SubmitIntent): void {
@@ -353,6 +353,11 @@ export function withLoadedBody(state: AppState, id: string, body: VersionBody): 
     vfs: { ...state.vfs, [id]: versionFiles(body) },
     viewing: state.viewing?.id === id ? { ...state.viewing, ...body } : state.viewing,
   };
+}
+
+/** Text typed in the editor becomes a version before the screen changes. False when that is not possible. */
+function closeEditor({ saveOpenEditor }: AppState): boolean {
+  return !saveOpenEditor || saveOpenEditor();
 }
 
 export function hasPendingCloudSync(projectId?: string): boolean {
@@ -569,16 +574,14 @@ export const useStore = create<AppState>((set, get) => ({
   setLegacyKeyScrubbed: legacyKeyScrubbed => set({ legacyKeyScrubbed }),
 
   goHome: () => {
+    if (!closeEditor(get())) return;
     if (typeof document !== 'undefined') document.body.dataset.mode = 'home';
     set({ mode: 'home', mobileSidebarOpen: false });
   },
   goEditor: () => {
+    if (!closeEditor(get())) return;
     if (typeof document !== 'undefined') document.body.dataset.mode = 'editor';
     set({ mode: 'editor', mobileSidebarOpen: false });
-  },
-  goV0Pack: () => {
-    if (typeof document !== 'undefined') document.body.dataset.mode = 'v0pack';
-    set({ mode: 'v0pack', mobileSidebarOpen: false });
   },
 
   newProject: () => {
@@ -613,6 +616,7 @@ export const useStore = create<AppState>((set, get) => ({
       generating: false,
       streamingPhase: 'idle',
       titleEditing: false,
+      saveOpenEditor: null,
       tab: 'preview',
       edTab: 'preview',
     });
@@ -1405,7 +1409,7 @@ export const useStore = create<AppState>((set, get) => ({
     return ok;
   },
 
-  restoreFromDb: async requestedId => {
+  restoreFromDb: async (requestedId, startup = false) => {
     const scope = persistenceScope();
     const epoch = scope.epoch;
     const projectId = get().projectId;
@@ -1523,7 +1527,7 @@ export const useStore = create<AppState>((set, get) => ({
             cloudSnapshotsCursor = bundle.snapshotsCursor;
             const reload = requestedId === projectId && bundle.project.id === projectId;
             const promptDraft = reload ? get().promptDraft : '';
-            const recovery = requestedId ? null : (findRecovery(bundle.project.id) ?? findRecovery());
+            const recovery = requestedId && !startup ? null : (findRecovery(bundle.project.id) ?? findRecovery());
             const snaps: Snapshot[] = bundle.snapshots.map(s => ({ ...s }));
             const live =
               snaps.find(s => s.id === bundle.project?.liveSnapshotId) ?? snaps[snaps.length - 1];
@@ -1652,7 +1656,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       const reload = requestedId === projectId && restored.project.id === projectId;
       const promptDraft = reload ? get().promptDraft : '';
-      const recovery = requestedId ? null : (findRecovery(restored.project.id) ?? findRecovery());
+      const recovery = requestedId && !startup ? null : (findRecovery(restored.project.id) ?? findRecovery());
       const snaps: Snapshot[] = restored.snapshots.map(s => ({ ...s }));
       const live = snaps.find(s => s.id === restored.project?.liveSnapshotId) ?? snaps[snaps.length - 1];
       const restoredVfs = buildVfs(snaps);
@@ -1717,11 +1721,7 @@ export const useStore = create<AppState>((set, get) => ({
         checkpoint(get(), true, false);
       }
       if (reload) checkpoint(get());
-      if (live) {
-        get().setMode('work');
-      } else {
-        get().setMode('home');
-      }
+      get().setMode(live || restoredMessages.length > 0 ? 'work' : 'home');
     } catch {
       if (persistenceScope().epoch === epoch && get().projectId === projectId) {
         const rec = requestedId ? null : findRecovery();

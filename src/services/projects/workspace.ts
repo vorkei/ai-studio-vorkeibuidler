@@ -6,9 +6,10 @@ export async function openLocalWorkspace(projectId: string, signal?: AbortSignal
   await store.restoreFromDb(projectId);
   if (signal?.aborted) return;
   const updated = useStore.getState();
-  if (updated.liveId) {
+  // A project can also be only a conversation about a plan.
+  if (updated.liveId || updated.messages.length > 0) {
     updated.setMode('work');
-    updated.setMview('canvas');
+    if (updated.liveId) updated.setMview('canvas');
   } else {
     updated.setMode('home');
   }

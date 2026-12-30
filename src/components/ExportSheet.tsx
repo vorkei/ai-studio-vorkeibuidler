@@ -33,6 +33,7 @@ import {
 } from '../services/export/projectExport';
 import { fetchWithIdToken } from '../services/auth';
 import { useOnline } from '../services/useOnline';
+import { useBackToClose } from '../lib/navigation';
 import type { VersionBody } from '../services/persistence/versionBody';
 import { useStore, withLoadedBody } from '../stores/useAppStore';
 import { MobileBottomSheet } from './MobileBottomSheet';
@@ -91,6 +92,9 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
+
+  // On a phone the bottom sheet does this itself.
+  useBackToClose(open && !isMobile, onClose);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {

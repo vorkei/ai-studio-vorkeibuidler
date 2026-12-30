@@ -19,6 +19,7 @@ import {
   loadAccountProjects,
   removeLocalProject,
 } from '../services/persistence/projectStore';
+import { PROJECTS_PATH, useBackToClose } from '../lib/navigation';
 import { openLocalWorkspace } from '../services/projects/workspace';
 import { useStore } from '../stores/useAppStore';
 
@@ -63,6 +64,8 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     setHasMore(false);
     void loadProjects().then(setProjects);
   }, [scopeKind, userId]);
+
+  useBackToClose(true, onClose, PROJECTS_PATH);
 
   const handleLoadMore = () => {
     if (scope.kind !== 'account' || !scope.userId || !cursor || loadingMore) return;
