@@ -21,6 +21,7 @@ export type State = {
   loadSnapshotBodyIfMissing: (id: string) => Promise<string | null>;
   goHome: () => void;
   goEditor: () => void;
+  backToLive: () => void;
   setTab: (tab: string) => void;
   setSubmitIntent: (intent: string) => void;
   setPromptDraft: (text: string) => void;

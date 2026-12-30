@@ -27,6 +27,7 @@ export function EditorDashboard() {
   const saveEditedCode = useStore(s => s.saveEditedCode);
   const duplicateProject = useStore(s => s.duplicateProject);
   const liveHtml = useStore(s => s.liveHtml);
+  const viewing = useStore(s => s.viewing);
   const projectTitle = useStore(s => s.projectTitle);
   const activeSnap = useStore(s =>
     s.viewing
@@ -34,7 +35,7 @@ export function EditorDashboard() {
       : (s.snapshots.find(item => item.id === s.liveId) ?? s.snapshots[s.snapshots.length - 1] ?? null),
   );
   const canExport = useStore(s => Boolean(s.liveHtml || s.snapshots.length > 0));
-  const baseHtml = activeSnap?.html || liveHtml || '';
+  const baseHtml = (viewing ? viewing.html : liveHtml) ?? '';
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
