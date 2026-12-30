@@ -36,22 +36,30 @@ test('only one of many parallel transactions can take a record that works once',
 });
 
 test('two server processes together do not exceed the limits', async () => {
+  // Each process asks 12 times and 20 are allowed, so neither can use up the limit alone.
   const uid = `user-${randomUUID()}`;
-  const run = () =>
-    new Promise<string[]>((resolve, reject) => {
-      const child = fork(new URL('./usage-worker.ts', import.meta.url), [uid], { execArgv: [] });
-      child.once('message', results => resolve(results as string[]));
-      child.once('error', reject);
-      child.once('exit', code => reject(new Error(`worker skončil s kódom ${code}`)));
-    });
-  const [first, second] = await Promise.all([run(), run()]);
+  const start = () => {
+    const child = fork(new URL('./usage-worker.ts', import.meta.url), [uid], { execArgv: [] });
+    const next = () =>
+      new Promise<unknown>((resolve, reject) => {
+        child.once('message', resolve);
+        child.once('error', reject);
+        child.once('exit', code => reject(new Error(`worker skončil s kódom ${code}`)));
+      });
+    return { child, next };
+  };
+  const workers = [start(), start()];
+  await Promise.all(workers.map(({ next }) => next()));
+  const answers = Promise.all(workers.map(({ next }) => next()));
+  for (const { child } of workers) child.send('go');
+  const [first, second] = (await answers) as [string[], string[]];
   const results = [...first, ...second];
   expect(results).toHaveLength(24);
-  expect(results.filter(result => result === 'ok')).toHaveLength(7);
+  expect(results.filter(result => result === 'ok')).toHaveLength(20);
   expect(first).toContain('ok');
   expect(second).toContain('ok');
 
   // A third server sees the same count.
-  const limits = createUsageLimits(createFirestoreStore(newDb()), { perMinute: 100, perDay: 7, dailyCostUsd: 100 });
+  const limits = createUsageLimits(createFirestoreStore(newDb()), { perMinute: 100, perDay: 20, dailyCostUsd: 100 });
   expect(await limits.admit(uid, 1)).toMatchObject({ ok: false, reason: 'day' });
 });

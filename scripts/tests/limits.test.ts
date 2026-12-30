@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { createMemoryStore, type StoredDoc } from '../../server/store';
+import type { Firestore } from '@google-cloud/firestore';
+import { createFirestoreStore, createMemoryStore, type StoredDoc } from '../../server/store';
 import { createUsageLimits, estimateReservation, readUsageConfig, usageCost } from '../../server/usageLimits';
 import { createSuite, isDirectRun } from './helpers';
 
@@ -99,6 +100,60 @@ export async function runLimitsTests() {
       assert.throws(() => readUsageConfig({ DAILY_REQUESTS_PER_ACCOUNT: value }), /DAILY_REQUESTS_PER_ACCOUNT/);
       assert.throws(() => readUsageConfig({ DAILY_COST_LIMIT_USD: value }), /DAILY_COST_LIMIT_USD/);
     }
+  });
+
+  // Many requests at once make Firestore close a waiting transaction; its library gives up on that answer.
+  const closing = (times: number, message = '3 INVALID_ARGUMENT: Transaction is invalid or closed.') => {
+    const calls = { count: 0 };
+    const db = {
+      collection: () => ({ doc: (key: string) => ({ key }) }),
+      runTransaction: async (run: (tx: unknown) => Promise<unknown>) => {
+        calls.count += 1;
+        const result = await run({ get: async () => ({ data: () => undefined }), set: () => {}, delete: () => {} });
+        if (calls.count <= times) throw Object.assign(new Error(message), { code: 3 });
+        return result;
+      },
+    } as unknown as Firestore;
+    return { store: createFirestoreStore(db), calls };
+  };
+
+  suite.test('a transaction that Firestore closed runs again', async () => {
+    const { store, calls } = closing(2);
+    assert.equal(await store.transact(['a'], () => ({ result: 'ok' })), 'ok');
+    assert.equal(calls.count, 3);
+  });
+
+  suite.test('a transaction does not run again forever, nor after another error', async () => {
+    const forever = closing(Infinity);
+    await assert.rejects(forever.store.transact(['a'], () => ({ result: 'ok' })), /invalid or closed/);
+    assert.ok(forever.calls.count <= 10);
+    const wrong = closing(Infinity, '3 INVALID_ARGUMENT: Property is too long.');
+    await assert.rejects(wrong.store.transact(['a'], () => ({ result: 'ok' })), /too long/);
+    assert.equal(wrong.calls.count, 1);
+  });
+
+  suite.test('one server does not compete with itself for the same record', async () => {
+    let open = 0;
+    let most = 0;
+    const db = {
+      collection: () => ({ doc: (key: string) => ({ key }) }),
+      runTransaction: async (run: (tx: unknown) => Promise<unknown>) => {
+        most = Math.max(most, ++open);
+        await new Promise(resolve => setTimeout(resolve, 2));
+        open -= 1;
+        return run({ get: async () => ({ data: () => undefined }), set: () => {}, delete: () => {} });
+      },
+    } as unknown as Firestore;
+    const store = createFirestoreStore(db);
+    const run = (keys: string[]) => store.transact(keys, () => ({ result: keys[0] }));
+    assert.deepEqual(await Promise.all([run(['a', 'cost']), run(['b', 'cost']), run(['cost'])]), ['a', 'b', 'cost']);
+    assert.equal(most, 1);
+    // A failed one does not stop the next, and different records do not wait for each other.
+    const failed = store.transact(['a'], () => {
+      throw new Error('zlé');
+    });
+    await Promise.all([assert.rejects(failed, /zlé/), run(['a']), run(['b'])]);
+    assert.equal(most, 2);
   });
 
   return suite.run();

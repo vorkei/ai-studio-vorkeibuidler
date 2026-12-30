@@ -44,6 +44,45 @@ export function createMemoryStore(docs = new Map<string, StoredDoc>()): ServerSt
   };
 }
 
+/**
+ * Firestore can close a transaction that waited too long for others. Nothing was written, but the library
+ * repeats only "transaction has expired" and passes this answer on as an error.
+ */
+const isClosedTransaction = (error: unknown) =>
+  error instanceof Error &&
+  'code' in error &&
+  error.code === 3 &&
+  /transaction (is|has|was)\b.*\b(invalid|closed|expired)/i.test(error.message);
+
+const CLOSED_TRANSACTION_ATTEMPTS = 5;
+
+async function repeatClosedTransaction<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= CLOSED_TRANSACTION_ATTEMPTS || !isClosedTransaction(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.random() * 100 * 2 ** attempt));
+    }
+  }
+}
+
+/**
+ * Transactions of this server that share a record run one after another. Every AI request touches the
+ * common daily cost, and many transactions on one record only wait for each other's locks.
+ */
+function createTurns() {
+  const last = new Map<string, Promise<void>>();
+  return <T>(keys: string[], run: () => Promise<T>): Promise<T> => {
+    const job = Promise.all(keys.map(key => last.get(key))).then(run);
+    const done: Promise<void> = job.then(() => {}, () => {}).then(() => {
+      for (const key of keys) if (last.get(key) === done) last.delete(key);
+    });
+    for (const key of keys) last.set(key, done);
+    return job;
+  };
+}
+
 export const SERVER_COLLECTION = 'serverState';
 
 /**
@@ -62,6 +101,7 @@ export function createFirestoreStore(
     const { ttl: _ttl, ...doc } = data;
     return doc as StoredDoc;
   };
+  const inTurn = createTurns();
   const withTtl = (doc: StoredDoc) => ({ ...doc, ttl: new Date(doc.expiresAt) });
   return {
     get: async key => parse((await ref(key).get()).data()),
@@ -69,15 +109,16 @@ export function createFirestoreStore(
       await (doc ? ref(key).set(withTtl(doc)) : ref(key).delete());
     },
     transact: (keys, decide) =>
-      db.runTransaction(async tx => {
-        const snapshots = await Promise.all(keys.map(key => tx.get(ref(key))));
-        const { result, writes } = decide(snapshots.map(snapshot => parse(snapshot.data())));
-        for (const [key, doc] of Object.entries(writes ?? {})) {
-          if (doc) tx.set(ref(key), withTtl(doc));
-          else tx.delete(ref(key));
-        }
-        return result;
-      }, { maxAttempts: 10 }),
+      inTurn(keys, () => repeatClosedTransaction(() =>
+        db.runTransaction(async tx => {
+          const snapshots = await Promise.all(keys.map(key => tx.get(ref(key))));
+          const { result, writes } = decide(snapshots.map(snapshot => parse(snapshot.data())));
+          for (const [key, doc] of Object.entries(writes ?? {})) {
+            if (doc) tx.set(ref(key), withTtl(doc));
+            else tx.delete(ref(key));
+          }
+          return result;
+        }, { maxAttempts: 10 }))),
   };
 }
 
