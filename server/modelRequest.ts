@@ -1,4 +1,5 @@
 import type { Interactions } from '@google/genai';
+import { detectAppType } from '../shared/appTypes.ts';
 import type { GenerateRequestContract, GenerationMode } from '../shared/contracts/schemas.ts';
 import { formatOutputMarkers, type OutputMarkers } from './generatedHtml.ts';
 import { outputMode, systemInstructionFor } from './prompts.ts';
@@ -39,6 +40,10 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
     }
   }
   if (data.approvedPlan) say(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
+  const expects = hasCurrentHtml || data.intent === 'plan' ? [] : (detectAppType(data.prompt)?.expects ?? []);
+  if (expects.length > 0) {
+    say(`Čo ľudia od takejto aplikácie zvyčajne čakajú (zadanie má prednosť):\n${expects.map(item => `- ${item}`).join('\n')}`);
+  }
   const title = data.projectTitle?.trim();
   say(`${title ? `Názov projektu: ${title}\n\n` : ''}Aktuálne zadanie používateľa:\n${data.prompt}`);
   if (data.intent !== 'plan') {

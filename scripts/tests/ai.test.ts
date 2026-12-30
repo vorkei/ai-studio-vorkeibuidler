@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, endRunningAnswers, resetRateLimits } from '../../server';
+import { detectAppType } from '../../shared/appTypes';
 import { asksForRemoval } from '../../server/appStructure';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
@@ -515,6 +516,34 @@ export async function runAiTests() {
     assert.deepEqual(order.map(text => first.findIndex(part => part.includes(text))), [0, 1, 2, 3, 4, 5]);
     const second = await ask('Zmeň písmo', 'Kaderníctvo');
     assert.deepEqual(second.slice(0, 4), first.slice(0, 4), 'a new request and a new name change only the end');
+  });
+
+  suite.test('a new app of a known type gets what people expect from it, an unknown one gets nothing', async () => {
+    const types: Record<string, string | null> = {
+      'Web pre štúdio s ponukou služieb': 'saas',
+      'Kanban nástenka s 3 stĺpcami na správu úloh': 'kanban',
+      'CRM Dashboard s prehľadom': 'dashboard',
+      'Jednoduchý blog so zoznamom článkov': 'settings',
+      'Vytvor kalkulačku odvodov. Ulož aj zoznam úloh a graf.': 'calculator',
+      'Urob mi hru pexeso pre deti': 'game',
+      'Pokec s umelou inteligenciou': null,
+      'Appka pre moju firmu': null,
+    };
+    for (const [prompt, id] of Object.entries(types)) {
+      const type = detectAppType(prompt);
+      assert.equal(type?.id ?? null, id, prompt);
+      if (type) assert.ok(type.expects.length >= 4 && type.expects.length <= 8, prompt);
+    }
+    const asked = async (body: Record<string, unknown>) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        intent: 'code',
+        ...body,
+      });
+      return requests[0].input.some(part => part.text?.includes('zvyčajne čakajú'));
+    };
+    assert.ok(await asked({ prompt: 'Kanban nástenka' }));
+    assert.ok(!(await asked({ prompt: 'Kanban nástenka', currentHtml: PAGE })));
+    assert.ok(!(await asked({ prompt: 'Appka pre moju firmu' })));
   });
 
   return suite.run();
