@@ -2366,6 +2366,22 @@ async function syncOtherPendingProjects(
   }
 }
 
+/** Sends to the cloud everything that can still be sent, for example before signing out. */
+export async function sendRemainingWork(): Promise<void> {
+  const { kind, userId, epoch } = persistenceScope();
+  if (kind !== 'account' || !userId) return;
+  useStore.getState().saveOpenEditor?.();
+  const { projectId, projectTitle, promptDraft, snapshots, messages, saveStatus, persistNow } = useStore.getState();
+  if (snapshots.length > 0 || messages.length > 0) {
+    if (saveStatus !== 'server') await persistNow();
+  } else if (promptDraft.trim()) {
+    cancelCloudDraftTimer();
+    await saveCloudHomeDraft(userId, { projectId, projectTitle, promptDraft }).catch(() => {});
+  }
+  await finishDeletions();
+  if (persistenceScope().epoch === epoch) await syncOtherPendingProjects(userId, epoch, projectId);
+}
+
 if (typeof import.meta.env !== 'undefined' && import.meta.env.VITE_E2E === '1') {
   Object.assign(window, { __store: useStore });
 }

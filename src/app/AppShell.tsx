@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
+import { SignOutDialog } from '../components/SignOutDialog';
 import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
 import { LandingPage } from '../features/landing/LandingPage';
@@ -14,6 +15,8 @@ import {
 import { persistenceScope } from '../services/persistence/db';
 import { selectPersistenceScope } from '../services/persistence/projectStore';
 import { clearLegacySessionDraft } from '../services/persistence/recovery';
+import { finishPendingWipes } from '../services/persistence/accountWipe';
+import { followSignOutOfOtherTabs } from '../services/signOut';
 import { useOnline } from '../services/useOnline';
 import { finishDeletions, hasPendingCloudSync, useStore } from '../stores/useAppStore';
 
@@ -60,6 +63,8 @@ export function AppShell() {
       setLegacyKeyScrubbed(true);
     }
   }, [setLegacyKeyScrubbed]);
+
+  useEffect(() => followSignOutOfOtherTabs(), []);
 
   // Verify Firestore reachability once on mount.
   useEffect(() => {
@@ -124,10 +129,12 @@ export function AppShell() {
       });
     }
     setReadyAccount(null);
+    // A sign-out interrupted by closing the tab has to finish before anything is read.
+    const wiped = finishPendingWipes();
     if (!mayOpenEditor) return;
 
     let cancelled = false;
-    void restoreFromDb().then(() => {
+    void wiped.then(() => (cancelled ? undefined : restoreFromDb())).then(() => {
       if (!cancelled) setReadyAccount(accountKey);
     });
     return () => {
@@ -338,6 +345,7 @@ export function AppShell() {
         ))}
       </div>
       <SWUpdateToast />
+      <SignOutDialog />
     </div>
   );
 }

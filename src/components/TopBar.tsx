@@ -13,14 +13,11 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import {
-  signOutAccount,
-  type ActiveAccountInfo,
-  type QuotaInfo,
-} from '../services/auth';
+import type { ActiveAccountInfo, QuotaInfo } from '../services/auth';
 import { useOnline } from '../services/useOnline';
 import { formatClockTime, formatRelativeTime } from '../lib/utils';
 import { getRecoveryOverwriteInfo, isRedundantRecovery, useStore } from '../stores/useAppStore';
+import { useSignOut } from '../stores/useSignOut';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
@@ -321,7 +318,7 @@ export function TopBar({ onOpenProjects, quota, accountLabel, accountInfo }: Top
                   role="menuitem"
                   onClick={() => {
                     st.setSettingsOpen(false);
-                    void signOutAccount();
+                    void useSignOut.getState().start();
                   }}
                   className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[var(--danger-soft)] text-[var(--danger)] flex items-center gap-2.5 text-[13px] font-medium transition-colors text-left"
                 >

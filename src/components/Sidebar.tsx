@@ -8,7 +8,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { signOutAccount, type ActiveAccountInfo } from '../services/auth';
+import type { ActiveAccountInfo } from '../services/auth';
+import { useSignOut } from '../stores/useSignOut';
 import { useStore } from '../stores/useAppStore';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -185,7 +186,7 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
 
         <button
           type="button"
-          onClick={() => void signOutAccount()}
+          onClick={() => void useSignOut.getState().start()}
           className="w-full min-h-[38px] flex items-center gap-2 px-3 rounded-[10px] text-[12.5px] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors whitespace-nowrap"
         >
           <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

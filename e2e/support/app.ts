@@ -21,6 +21,8 @@ export type State = {
   goEditor: () => void;
   setTab: (tab: string) => void;
   setSubmitIntent: (intent: string) => void;
+  setPromptDraft: (text: string) => void;
+  setSaveOpenEditor: (save: (() => boolean) | null) => void;
 };
 declare global {
   interface Window {
