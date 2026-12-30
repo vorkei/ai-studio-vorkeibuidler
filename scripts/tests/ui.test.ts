@@ -53,6 +53,30 @@ export async function runUiTests() {
     }
   });
 
+  suite.test('F6: colours, type, spacing, radii and motion come only from the tokens in index.css', () => {
+    const css = readText('src/index.css');
+    assert.equal([...css.matchAll(/^\s*--text-[a-z]+:/gm)].length, 6, 'There are six sizes of text');
+    const forbidden: Array<[string, RegExp]> = [
+      ['size of text', /\btext-\[[\d.]+(px|rem)\]/],
+      ['radius', /\brounded(-[a-z]+)?-\[/],
+      ['spacing outside the 4 px grid', /(?<![\w-])-?(p|m|gap|space)([trblxy]|-[xy])?-(\d+\.5\b|\[\d)/],
+      ['colour', /#[0-9a-fA-F]{6}\b|\b(bg|text|border|ring|fill|stroke)-(white|black)\b/],
+      ['variable written by hand', /-\[var\(--/],
+      ['length of a transition', /\bduration-(\d|\[)|\btransition(-all|-colors)?(?=[\s"'`])/],
+    ];
+    const problems: string[] = [];
+    for (const file of collectFiles(path.join(ROOT, 'src'), ['.tsx'])) {
+      const rel = path.relative(ROOT, file);
+      const lines = readText(rel).split('\n');
+      // The mark of Google keeps its own colours.
+      lines.forEach((line, i) => {
+        if (/^\s*(\/\/|\*|\/\*)|fill="#(4285F4|34A853|FBBC05|EA4335)"/.test(line)) return;
+        for (const [what, pattern] of forbidden) if (pattern.test(line)) problems.push(`${rel}:${i + 1} ${what}`);
+      });
+    }
+    assert.deepEqual(problems, []);
+  });
+
   suite.test('LandingPage and LoginScreen contain no internal jargon and omit 3-mode switcher', () => {
     const landing = readText('src/features/landing/LandingPage.tsx');
     const login = readText('src/components/LoginScreen.tsx');
@@ -73,10 +97,9 @@ export async function runUiTests() {
     assert.ok(composer.includes('vk-hold-ring'));
     assert.ok(composer.includes('navigator.onLine === false'));
     assert.ok(composer.includes('Bez pripojenia sa správa neodoslala'));
-    assert.ok(composer.includes("'ArrowDown'"));
-    assert.ok(composer.includes("'ArrowUp'"));
-    assert.ok(composer.includes("'Home'"));
-    assert.ok(composer.includes("'End'"));
+    const menu = readText('src/components/ui/Menu.tsx');
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) assert.ok(menu.includes(`${key}: `), `The menu must move by ${key}`);
+    assert.ok(composer.includes('<Menu'), 'The send menu must use the shared menu');
   });
 
   suite.test('MessagesList, EditorDashboard, TopBar and useAppStore preserve core UX and sync invariants', () => {
