@@ -1,4 +1,4 @@
-import { clearProjects, listProjects, readProject } from './localDatabase';
+import { editProject, listProjects, readProject } from './localDatabase';
 
 export type PersistenceScopeInput =
   | { kind: 'locked' }
@@ -26,12 +26,15 @@ export interface StoredProject {
   cloudMeta?: { title: string; isPublic: boolean; liveSnapshotId: string | null };
   /** Deleted on another device while this one still held unsent changes; never uploaded again. */
   deletedElsewhere?: boolean;
+  /** Deleted here while the cloud was out of reach: only this mark is left until the cloud deletes it. */
+  deletedHere?: boolean;
   remoteRevision?: number;
   remoteSnapshotIds?: Record<string, string>;
   conversation?: Array<{
     id?: string;
     role: 'user' | 'assistant';
     content: string;
+    seq?: number;
     intent?: 'plan' | 'code' | 'auto';
   }>;
 }
@@ -89,7 +92,9 @@ export function selectPersistenceScope(input: PersistenceScopeInput): boolean {
 
 export async function loadProjects(): Promise<StoredProject[]> {
   const projects = await listProjects(currentScope.databaseName);
-  return projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return projects
+    .filter(p => !p.deletedHere && !p.deletedElsewhere)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
 export async function loadSnapshot(projectId: string, snapshotId: string): Promise<StoredSnapshot | null> {
@@ -98,5 +103,9 @@ export async function loadSnapshot(projectId: string, snapshotId: string): Promi
 }
 
 export async function clearCurrentAccountData(): Promise<void> {
-  await clearProjects(currentScope.databaseName);
+  const { databaseName } = currentScope;
+  // Marks of deleted projects stay, otherwise the cloud would bring those projects back.
+  for (const { id, deletedHere } of await listProjects(databaseName)) {
+    if (!deletedHere) await editProject(databaseName, id, () => null);
+  }
 }

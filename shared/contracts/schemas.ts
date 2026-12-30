@@ -3,7 +3,17 @@ import { z } from 'zod';
 /** Bump major version whenever a breaking change removes or narrows a required field. */
 export const CONTRACT_VERSION = '1.0.0' as const;
 
-export const MAX_MESSAGE_CONTENT_LENGTH = 4000;
+/*
+ * Text limits, in characters as `string.length` counts them. This is the only place they are set;
+ * firestore.rules allows three bytes for each.
+ */
+/** What the person writes in one go. */
+export const MAX_PROMPT_LENGTH = 8_000;
+export const MAX_VERSION_NOTE_LENGTH = 8_000;
+/** An answer or a plan from AI, and any message kept in the conversation. */
+export const MAX_MESSAGE_CONTENT_LENGTH = 40_000;
+/** An idea that is still being written. */
+export const MAX_DRAFT_LENGTH = 40_000;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_TEXT_BYTES = 200 * 1024; // 200 KB
@@ -94,6 +104,14 @@ export const MessageSchema = z.object({
       `Správa môže obsahovať najviac ${MAX_ATTACHMENTS_PER_MESSAGE} príloh.`,
     )
     .default([]),
+}).superRefine((message, ctx) => {
+  if (message.role === 'user' && message.content.length > MAX_PROMPT_LENGTH) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['content'],
+      message: `Zadanie môže mať najviac ${MAX_PROMPT_LENGTH} znakov.`,
+    });
+  }
 });
 export type MessageContract = z.infer<typeof MessageSchema>;
 
@@ -110,7 +128,7 @@ export const DraftRecordSchema = z.object({
     }),
   projectId: z.string().trim().min(1, 'Chýba identifikátor projektu.'),
   projectTitle: z.string().max(160, 'Názov projektu môže mať najviac 160 znakov.'),
-  promptDraft: z.string().max(10000, 'Koncept zadania môže mať najviac 10 000 znakov.'),
+  promptDraft: z.string().max(MAX_DRAFT_LENGTH, 'Koncept zadania môže mať najviac 40 000 znakov.'),
   savedAt: z.string().trim().min(1, 'Chýba čas uloženia konceptu.'),
   schemaVersion: z
     .number()
@@ -174,7 +192,13 @@ export const GenerateRequestSchema = z.object({
     .string()
     .trim()
     .min(1, 'Zadanie nesmie byť prázdne.')
-    .max(MAX_MESSAGE_CONTENT_LENGTH, `Zadanie môže mať najviac ${MAX_MESSAGE_CONTENT_LENGTH} znakov.`),
+    .max(MAX_PROMPT_LENGTH, `Zadanie môže mať najviac ${MAX_PROMPT_LENGTH} znakov.`),
+  /** The plan the person approved, complete. */
+  approvedPlan: z
+    .string()
+    .trim()
+    .max(MAX_MESSAGE_CONTENT_LENGTH, `Plán môže mať najviac ${MAX_MESSAGE_CONTENT_LENGTH} znakov.`)
+    .optional(),
   mode: GenerationModeSchema.default('balanced'),
   intent: SubmitIntentSchema.default('auto'),
   currentHtml: z.string().max(MAX_CURRENT_HTML_BYTES, 'Aktuálne HTML presahuje limit 500 KB.').nullable().optional(),

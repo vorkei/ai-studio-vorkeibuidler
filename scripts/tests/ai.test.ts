@@ -231,6 +231,22 @@ export async function runAiTests() {
     assert.equal(events.find(event => event.type === 'html')?.html, html);
   });
 
+  suite.test('the approved plan reaches the model whole, a longer request is refused', async () => {
+    const approvedPlan = `Plán ${'ľ'.repeat(20_000)} koniec`;
+    const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+      approvedPlan,
+    });
+    assert.ok(JSON.stringify(requests[0]).includes(approvedPlan));
+    const refused = await generate(() => ({ text: [] }), { prompt: 'a'.repeat(8_001) });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.requests.length, 0);
+  });
+
+  suite.test('an endless text is refused instead of being cut', async () => {
+    const { events } = await generate(() => ({ text: ['a'.repeat(40_001)], status: 'completed' }), { intent: 'plan' });
+    assertRefused(events, 'dlhý text');
+  });
+
   return suite.run();
 }
 

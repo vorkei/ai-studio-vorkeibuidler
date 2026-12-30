@@ -19,12 +19,16 @@ import {
 import { KIND_INFO, type AppKind } from '../../lib/templates';
 import { formatClockTime, formatRelativeTime } from '../../lib/utils';
 import type { ActiveAccountInfo, QuotaInfo } from '../../services/auth';
-import { loadCloudProjects } from '../../services/persistence/cloudStore';
+import { loadAccountProjects } from '../../services/persistence/projectStore';
 import { loadProjects, loadSnapshot, persistenceScope, type StoredProject } from '../../services/persistence/db';
 import { clearLegacySessionDraft } from '../../services/persistence/recovery';
 import { openLocalWorkspace } from '../../services/projects/workspace';
 import { useOnline } from '../../services/useOnline';
 import { useStore } from '../../stores/useAppStore';
+import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
+import { validateAttachment } from '../../services/contracts/validatedClient';
+import { createTextAttachment, formatPromptWithAttachments } from '../chat/attachments';
+import { PromptLengthHint } from '../chat/PromptLengthHint';
 
 const TEMPLATE_ACTIONS: Array<{ kind: AppKind; label: string; prompt: string; icon: typeof Globe }> = [
   { kind: 'saas', label: 'Web pre štúdio', prompt: 'Web pre štúdio s ponukou služieb', icon: Globe },
@@ -108,7 +112,7 @@ export function LandingPage({
     let mounted = true;
     const loader =
       scope.kind === 'account' && scope.userId
-        ? loadCloudProjects(scope.userId, { pageSize: 4 })
+        ? loadAccountProjects(scope.userId, { pageSize: 4 })
             .then(page => page.projects)
             .catch(() => loadProjects())
         : loadProjects();
@@ -167,6 +171,7 @@ export function LandingPage({
   };
 
   const hasText = promptDraft.trim().length > 0;
+  const fits = promptDraft.trim().length <= MAX_PROMPT_LENGTH;
 
   return (
     <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -418,7 +423,6 @@ export function LandingPage({
               id="homeInput"
               ref={inputRef}
               rows={2}
-              maxLength={4000}
               aria-label="Tvoj nápad"
               value={promptDraft}
               onChange={e => setPromptDraft(e.target.value)}
@@ -433,6 +437,25 @@ export function LandingPage({
                 }
               }}
               className="v0-clean-textarea w-full resize-none bg-transparent text-[15px] leading-[1.45] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none max-h-[140px]"
+            />
+
+            <PromptLengthHint
+              value={promptDraft}
+              onChange={setPromptDraft}
+              attachLabel="Vytvoriť zo súboru"
+              onAttach={() => {
+                const file = createTextAttachment(promptDraft.trim(), 1);
+                const checked = validateAttachment(file);
+                if (!checked.ok) {
+                  useStore.getState().toast(checked.message, 'warn');
+                  return;
+                }
+                void generateInNewProject(
+                  formatPromptWithAttachments('Vytvor aplikáciu podľa priloženého zadania.', [file]),
+                  undefined,
+                  [file],
+                );
+              }}
             />
 
             {/* Second row: + quick action, mode pill, privacy toggle, adaptive send circle */}
@@ -550,12 +573,12 @@ export function LandingPage({
                 <button
                   id="homeSend"
                   type="button"
-                  disabled={!online || busy || !hasText}
+                  disabled={!online || busy || !hasText || !fits}
                   onClick={submit}
                   aria-label="Vytvoriť projekt"
                   title="Vytvoriť projekt (Enter / Ctrl+Enter)"
                   className={`w-9 h-9 rounded-[999px] flex items-center justify-center shrink-0 transition-all duration-150 active:scale-[0.94] ${
-                    hasText && online && !busy
+                    hasText && fits && online && !busy
                       ? 'bg-[var(--text)] text-[var(--bg-canvas)] shadow-lg'
                       : 'bg-[var(--surface-elevated)] text-[var(--dim)]'
                   }`}

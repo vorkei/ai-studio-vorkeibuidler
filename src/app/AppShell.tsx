@@ -15,7 +15,7 @@ import { persistenceScope } from '../services/persistence/db';
 import { selectPersistenceScope } from '../services/persistence/projectStore';
 import { clearLegacySessionDraft } from '../services/persistence/recovery';
 import { useOnline } from '../services/useOnline';
-import { hasPendingCloudSync, useStore } from '../stores/useAppStore';
+import { finishDeletions, hasPendingCloudSync, useStore } from '../stores/useAppStore';
 
 const Workspace = lazy(() =>
   import('../features/workspace/Workspace').then(m => ({ default: m.Workspace })),
@@ -146,6 +146,7 @@ export function AppShell() {
 
     if (!mayOpenEditor || readyAccount !== accountKey || syncingRef.current) return;
 
+    void finishDeletions();
     const st = useStore.getState();
     const hasUnsyncedProject =
       (st.snapshots.length > 0 || st.messages.length > 0) &&

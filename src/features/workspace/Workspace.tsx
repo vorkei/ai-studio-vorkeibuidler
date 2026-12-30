@@ -25,7 +25,7 @@ import {
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import type { VfsFile } from '../../lib/vfs/filesFor';
 import { persistenceScope } from '../../services/persistence/db';
-import { useStore } from '../../stores/useAppStore';
+import { BUILD_PLAN_PROMPT, useStore } from '../../stores/useAppStore';
 import {
   ChatComposer,
   ChatProvider,
@@ -382,7 +382,7 @@ export function Workspace() {
 
   const handleFollowUp = useCallback(
     (text: string, attachments?: ComposerAttachment[]) => {
-      generate(text, undefined, attachments);
+      return generate(text, undefined, attachments);
     },
     [generate],
   );
@@ -391,11 +391,7 @@ export function Workspace() {
     (planText: string) => {
       const trimmed = planText.trim();
       if (!trimmed || generating) return;
-      const prompt = `Vygeneruj kompletný kód aplikácie podľa nasledujúceho schváleného plánu:\n\n${trimmed}`.slice(
-        0,
-        4000,
-      );
-      generate(prompt, undefined, [], 'code');
+      generate(BUILD_PLAN_PROMPT, undefined, [], 'code', { approvedPlan: trimmed });
     },
     [generate, generating],
   );

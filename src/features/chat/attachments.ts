@@ -1,3 +1,5 @@
+import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
+
 export type AttachmentKind = 'image' | 'text' | 'file';
 
 export interface ComposerAttachment {
@@ -18,8 +20,8 @@ export interface ComposerAttachment {
   lineCount?: number;
 }
 
-export const PASTE_TEXT_CHAR_THRESHOLD = 250;
-export const PASTE_TEXT_LINE_THRESHOLD = 8;
+/** Longest part of a text attachment repeated in the conversation; AI gets the whole file separately. */
+const SNIPPET_LENGTH = 1_600;
 
 const MAX_READABLE_TEXT_BYTES = 256 * 1024;
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -50,10 +52,9 @@ export function countLines(text: string): number {
   return text.split(/\r?\n/).length;
 }
 
-/** True when pasted text exceeds 250 chars or 8 lines and should become a .txt attachment. */
+/** True when pasted text would not fit into a message and should become a .txt attachment. */
 export function shouldConvertTextToFile(text: string): boolean {
-  if (!text) return false;
-  return text.length > PASTE_TEXT_CHAR_THRESHOLD || countLines(text) > PASTE_TEXT_LINE_THRESHOLD;
+  return text.length > MAX_PROMPT_LENGTH;
 }
 
 export function createTextAttachment(text: string, index: number): ComposerAttachment {
@@ -154,14 +155,22 @@ export function formatPromptWithAttachments(
   const trimmed = text.trim();
   if (attachments.length === 0) return trimmed;
 
+  // The previews share what is left of the message limit.
+  const texts = attachments.filter(att => att.kind === 'text' && att.textContent).length;
+  const headings = attachments.reduce((sum, att) => sum + att.name.length + 60, 0);
+  const snippetLength = Math.min(
+    SNIPPET_LENGTH,
+    Math.max(0, Math.floor((MAX_PROMPT_LENGTH - trimmed.length - headings) / Math.max(1, texts))),
+  );
+
   const sections = attachments.map(att => {
     if (att.kind === 'image') {
       return `[Príloha obrázok: ${att.name} (${formatBytes(att.sizeBytes)})]`;
     }
     if (att.kind === 'text' && att.textContent) {
       const snippet =
-        att.textContent.length > 1600
-          ? `${att.textContent.slice(0, 1600)}\n… (${att.lineCount ?? countLines(att.textContent)} riadkov celkom)`
+        att.textContent.length > snippetLength
+          ? `${att.textContent.slice(0, snippetLength)}\n… (${att.lineCount ?? countLines(att.textContent)} riadkov celkom)`
           : att.textContent;
       return `[Príloha ${att.name} · ${formatBytes(att.sizeBytes)}]\n${snippet}`;
     }

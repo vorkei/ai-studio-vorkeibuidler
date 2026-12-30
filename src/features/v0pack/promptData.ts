@@ -253,7 +253,7 @@ Zaviesť jednotný, runtime-validovaný API kontrakt podľa vzoru v0 Platform AP
 
 ### Rozsah implementácie
 1. **Zdieľané schémy (shared/contracts/)**:
-   - MessageSchema: id, projectId, role ('user' | 'assistant' | 'system'), content (1..4000 znakov), createdAt, attachments[].
+   - MessageSchema: id, projectId, role ('user' | 'assistant' | 'system'), content (1..40 000 znakov, zadanie používateľa najviac 8 000), createdAt, attachments[].
    - AttachmentSchema: id, kind ('text' | 'image'), name, mimeType, sizeBytes (max 5 MB obrázok / max 200 KB text), previewUrl alebo textContent.
    - DraftRecordSchema: povinný ownerScope (nikdy null), projectId, projectTitle, promptDraft, savedAt, schemaVersion.
    - API response envelope: diskriminovaná únia { ok: true, data } | { ok: false, code, message, retryable }.

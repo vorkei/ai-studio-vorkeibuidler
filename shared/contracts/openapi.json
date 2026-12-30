@@ -82,7 +82,7 @@
           "content": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4000
+            "maxLength": 40000
           },
           "createdAt": {
             "type": "string",
@@ -174,7 +174,7 @@
           },
           "promptDraft": {
             "type": "string",
-            "maxLength": 10000
+            "maxLength": 40000
           },
           "savedAt": {
             "type": "string",
@@ -286,7 +286,7 @@
                   "content": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 4000
+                    "maxLength": 40000
                   },
                   "createdAt": {
                     "type": "string",
@@ -440,7 +440,7 @@
                   },
                   "promptDraft": {
                     "type": "string",
-                    "maxLength": 10000
+                    "maxLength": 40000
                   },
                   "savedAt": {
                     "type": "string",
@@ -540,7 +540,11 @@
           "prompt": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4000
+            "maxLength": 8000
+          },
+          "approvedPlan": {
+            "type": "string",
+            "maxLength": 40000
           },
           "mode": {
             "default": "balanced",
@@ -586,7 +590,7 @@
                 },
                 "content": {
                   "type": "string",
-                  "maxLength": 4000
+                  "maxLength": 40000
                 }
               },
               "required": [

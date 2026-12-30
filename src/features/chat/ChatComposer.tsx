@@ -37,9 +37,10 @@ import {
   shouldConvertTextToFile,
   type ComposerAttachment,
 } from './attachments';
+import { PromptLengthHint } from './PromptLengthHint';
 import { useComposerHeight, useKeyboardState } from './ChatProvider';
 import { useComposerSwipeGestures } from './useComposerSwipeGestures';
-import { MAX_MESSAGE_CONTENT_LENGTH, type SubmitIntent } from '../../../shared/contracts';
+import { MAX_PROMPT_LENGTH, type SubmitIntent } from '../../../shared/contracts';
 import {
   validateAttachment,
   validateOutgoingMessage,
@@ -51,7 +52,8 @@ export interface ComposerPrefill {
 }
 
 export interface ChatComposerProps {
-  onSend: (text: string, attachments?: ComposerAttachment[]) => void;
+  /** Returns false when the message was not accepted; its text then stays here. */
+  onSend: (text: string, attachments?: ComposerAttachment[]) => boolean | void;
   disabled?: boolean;
   generating?: boolean;
   onStop?: () => void;
@@ -315,6 +317,30 @@ export const ChatComposer = memo(function ChatComposer({
     [addFiles],
   );
 
+  const attachText = useCallback(
+    (text: string): boolean => {
+      textFileCounterRef.current += 1;
+      const att = createTextAttachment(text, textFileCounterRef.current);
+      const checked = validateAttachment({
+        id: att.id,
+        kind: 'text',
+        name: att.name,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        textContent: att.textContent,
+      });
+      if (!checked.ok) {
+        setValidationError(checked.message);
+        return false;
+      }
+      setValidationError(null);
+      setAttachments(prev => [...prev, att]);
+      flashNotice(`Dlhý text bol vložený ako ${att.name}.`);
+      return true;
+    },
+    [flashNotice],
+  );
+
   const handlePaste = useCallback(
     (e: ClipboardEvent<HTMLTextAreaElement>) => {
       const clipboard = e.clipboardData;
@@ -341,29 +367,13 @@ export const ChatComposer = memo(function ChatComposer({
       const plainText = clipboard.getData('text/plain');
       if (plainText && shouldConvertTextToFile(plainText)) {
         e.preventDefault();
-        textFileCounterRef.current += 1;
-        const att = createTextAttachment(plainText, textFileCounterRef.current);
-        const checked = validateAttachment({
-          id: att.id,
-          kind: 'text',
-          name: att.name,
-          mimeType: att.mimeType,
-          sizeBytes: att.sizeBytes,
-          textContent: att.textContent,
-        });
-        if (!checked.ok) {
-          setValidationError(checked.message);
-          return;
-        }
-        setValidationError(null);
-        setAttachments(prev => [...prev, att]);
-        flashNotice(`Dlhý text bol vložený ako ${att.name}.`);
+        attachText(plainText);
       }
     },
-    [addFiles, flashNotice],
+    [addFiles, attachText, flashNotice],
   );
 
-  const canSubmit = !disabled && (value.trim().length > 0 || attachments.length > 0);
+  const canSubmit = !disabled && value.trim().length <= MAX_PROMPT_LENGTH && (value.trim().length > 0 || attachments.length > 0);
   const activeModeLabel =
     RESPONSE_MODES.find(m => m.id === responseMode)?.label ?? 'Vyvážený';
   const activeIntentMeta =
@@ -394,7 +404,7 @@ export const ChatComposer = memo(function ChatComposer({
       id: `msg-${Date.now()}`,
       projectId,
       role: 'user',
-      content: value.trim() || `Priložené súbory: ${outgoingAttachments.map(a => a.name).join(', ')}`,
+      content: combinedPrompt,
       createdAt: new Date().toISOString(),
       attachments: outgoingAttachments.map(att => ({
         id: att.id,
@@ -412,10 +422,10 @@ export const ChatComposer = memo(function ChatComposer({
     }
 
     setValidationError(null);
+    if (onSend(combinedPrompt, outgoingAttachments) === false) return;
     setValue('');
     setAttachments([]);
     setPasteNotice(null);
-    onSend(combinedPrompt, outgoingAttachments);
     for (const att of outgoingAttachments) {
       revokeAttachmentUrl(att);
     }
@@ -552,7 +562,7 @@ export const ChatComposer = memo(function ChatComposer({
             value={value}
             onChange={e => {
               setValue(e.target.value);
-              if (validationError && e.target.value.length <= MAX_MESSAGE_CONTENT_LENGTH) {
+              if (validationError && e.target.value.length <= MAX_PROMPT_LENGTH) {
                 setValidationError(null);
               }
             }}
@@ -570,6 +580,14 @@ export const ChatComposer = memo(function ChatComposer({
             }}
             placeholder={placeholder}
             className="v0-clean-textarea w-full resize-none min-h-[26px] max-h-[136px] py-1 px-0.5 bg-transparent text-[14.5px] leading-[20px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto"
+          />
+
+          <PromptLengthHint
+            value={value}
+            onChange={setValue}
+            onAttach={() => {
+              if (attachText(value.trim())) setValue('');
+            }}
           />
 
           {/* Row 2: Circular + attach, model pill, adaptive circular Stop / Send */}

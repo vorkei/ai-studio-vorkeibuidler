@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { filesFor, type VfsFile } from '../../lib/vfs/filesFor';
 import { loadCloudSnapshotBody } from '../persistence/cloudStore';
+import { versionFiles } from '../persistence/versionBody';
 import { persistenceScope } from '../persistence/db';
 
 export interface ProjectExportMeta {
@@ -229,9 +230,10 @@ export async function resolveExportSnapshotData(options: {
     if (!fetched) {
       throw new Error('Obsah tejto verzie sa v cloude nenašiel.');
     }
-    html = fetched;
-    const derived = filesFor({ kind, html: fetched });
-    onLoadedHtml?.(snapshot.id, fetched, derived);
+    html = fetched.html;
+    const loadedFiles = versionFiles(fetched);
+    onLoadedHtml?.(snapshot.id, html, loadedFiles);
+    return { html, files: loadedFiles, version, kind };
   }
 
   if (!html.trim()) {

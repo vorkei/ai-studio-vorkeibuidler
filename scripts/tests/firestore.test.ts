@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { FIRESTORE_LIMITS } from '../../src/services/persistence/cloudStore';
+import { VERSION_BODY_MAX_BYTES } from '../../src/services/persistence/versionBody';
 import { ROOT, createSuite, isDirectRun, readText } from './helpers';
 
 // What firestore.rules allow and refuse is tested in the emulator: e2e/rules.spec.ts.
@@ -13,7 +14,8 @@ export async function runFirestoreTests() {
     assert.ok(FIRESTORE_LIMITS.SNAPSHOTS_PAGE <= 30);
     assert.ok(FIRESTORE_LIMITS.BATCH_MAX_OPS <= 450);
     assert.ok(FIRESTORE_LIMITS.DELETE_CHUNK_DOCS <= 250);
-    assert.ok(FIRESTORE_LIMITS.HTML_MAX <= 500000);
+    assert.ok(FIRESTORE_LIMITS.BATCH_MAX_BYTES < 10 * 1024 * 1024);
+    assert.ok(VERSION_BODY_MAX_BYTES < 1024 * 1024);
   });
 
   suite.test('cloudStore messages payload strictly matches Firestore hasOnly whitelist', () => {

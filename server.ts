@@ -8,6 +8,7 @@ import { GoogleGenAI } from '@google/genai';
 import {
   GenerateRequestSchema,
   MAX_ACTIVITY_DETAIL_LENGTH,
+  MAX_MESSAGE_CONTENT_LENGTH,
   type ApiErrorResponse,
   type GenerateStreamEvent,
   type GenerationMode,
@@ -483,6 +484,9 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
   }
 
+  if (data.approvedPlan) {
+    textSections.push(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
+  }
   textSections.push(`Aktuálne zadanie používateľa:\n${data.prompt}`);
   inputParts.push({ type: 'text', text: textSections.join('\n\n') });
 
@@ -660,6 +664,11 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           ? 'Odpoveď bola príliš dlhá a AI ju nedokončila. Skús zadanie zjednodušiť alebo rozdeliť.'
           : 'AI odpoveď nedokončila. Skús to znova.',
       );
+      return;
+    }
+
+    if (emittedTextLength > MAX_MESSAGE_CONTENT_LENGTH) {
+      refuse('text je príliš dlhý', 'AI napísala príliš dlhý text namiesto aplikácie. Skús to znova.');
       return;
     }
 

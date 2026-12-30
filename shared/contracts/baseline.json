@@ -17,7 +17,7 @@
         "id": { "type": "string", "minLength": 1 },
         "projectId": { "type": "string", "minLength": 1 },
         "role": { "type": "string", "enum": ["user", "assistant", "system"] },
-        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 40000 },
         "createdAt": { "type": "string", "minLength": 1 },
         "attachments": { "type": "array" }
       }
@@ -28,7 +28,7 @@
         "ownerScope": { "type": "string", "minLength": 1, "maxLength": 200 },
         "projectId": { "type": "string", "minLength": 1 },
         "projectTitle": { "type": "string", "maxLength": 160 },
-        "promptDraft": { "type": "string", "maxLength": 10000 },
+        "promptDraft": { "type": "string", "maxLength": 40000 },
         "savedAt": { "type": "string", "minLength": 1 },
         "schemaVersion": { "type": "integer" }
       }

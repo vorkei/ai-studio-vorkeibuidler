@@ -15,7 +15,6 @@ interface ProjectDatabase {
   read(id: string): Promise<ProjectRecord | null>;
   /** Reads, decides and writes in one step, so two open tabs cannot overwrite each other. */
   edit(id: string, edit: EditProject): Promise<void>;
-  clear(): Promise<void>;
 }
 
 /* ---------- localStorage: the old place, and the fallback where IndexedDB is not available ---------- */
@@ -61,7 +60,6 @@ function openLegacy(name: string): ProjectDatabase {
       }
       window.localStorage.setItem(LEGACY_PREFIX + name, JSON.stringify(all));
     },
-    clear: async () => window.localStorage.removeItem(LEGACY_PREFIX + name),
   };
 }
 
@@ -163,12 +161,6 @@ async function openIndexedDb(name: string): Promise<ProjectDatabase> {
       }
       await done;
     },
-    clear: async () => {
-      const { projects, content, done } = await begin('readwrite');
-      projects.clear();
-      content.clear();
-      await done;
-    },
   };
 }
 
@@ -240,10 +232,6 @@ export async function editProject(name: string | null, id: string, edit: EditPro
     console.warn('Zápis do lokálneho úložiska zlyhal:', err);
     return false;
   }
-}
-
-export async function clearProjects(name: string | null): Promise<void> {
-  if (available(name)) await (await database(name)).clear();
 }
 
 /** Tests open the same database again as a freshly loaded page would. */

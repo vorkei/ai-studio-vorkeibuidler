@@ -17,23 +17,28 @@ import {
   persistenceScope,
 } from '../services/persistence/db';
 import {
+  listDeletedHere,
   listPendingLocalProjects,
+  loadAccountProjects,
   markCloudSynced,
+  markDeletedElsewhere,
+  markDeletedHere,
   nextRevision,
   persistProjectState,
   readLocalWorkspace,
+  removeLocalProject,
   restoreWorkspace,
 } from '../services/persistence/projectStore';
 import {
   deleteCloudSnapshot,
   loadCloudHomeDraft,
   loadCloudProjectBundle,
-  loadCloudProjects,
   loadCloudSnapshotBody,
   loadCompleteCloudProject,
   loadOlderCloudMessages,
   loadOlderCloudSnapshots,
   saveCloudHomeDraft,
+  deleteCloudProject,
   saveCloudProjectBundle,
   toCloudMeta,
   updateCloudSnapshotPin,
@@ -55,20 +60,28 @@ import {
   ApiErrorResponseSchema,
   GenerateStreamEventSchema,
   MAX_ACTIVITY_STEPS_PER_MESSAGE,
+  MAX_CURRENT_HTML_BYTES,
+  MAX_MESSAGE_CONTENT_LENGTH,
+  MAX_PROMPT_LENGTH,
+  MAX_VERSION_NOTE_LENGTH,
   type ActivityStep,
   type AttachmentContract,
   type GenerationMode,
   type SubmitIntent,
 } from '../../shared/contracts';
 import { fileToBase64, type ComposerAttachment } from '../features/chat/attachments';
-import { filesFor, type VfsFile } from '../lib/vfs/filesFor';
-import { now, uid } from '../lib/utils';
+import { type VfsFile } from '../lib/vfs/filesFor';
+import { nextSeq, sortMessages } from '../services/persistence/messageOrder';
+import { versionFiles, type VersionBody } from '../services/persistence/versionBody';
+import { formatCount, now, uid } from '../lib/utils';
 
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   done?: boolean;
+  /** Position in the conversation; messages from older versions of the app have none. */
+  seq?: number;
   /** The answer did not finish. It stays only on the screen: never saved and never sent to AI. */
   failed?: boolean;
   /** Client-only intent metadata (never written to Firestore messages doc). */
@@ -182,17 +195,20 @@ export interface AppState {
   setGenerationMode: (mode: GenerationMode) => void;
   setSubmitIntent: (intent: SubmitIntent) => void;
   cancelGeneration: () => void;
+  /** Returns false when the question was not accepted, so its text must stay in the form. */
   generate: (
     prompt: string,
     kindOverride?: AppKind,
     attachments?: ComposerAttachment[],
     intentOverride?: SubmitIntent,
     options?: GenerateOptions,
-  ) => void;
+  ) => boolean;
   /** Sends the last question again after its answer failed or never came. */
   retryGeneration: () => void;
+  /** Returns false when the project could not be deleted on this device. */
+  deleteProject: (id: string) => Promise<boolean>;
   /** Starts from an empty project, so a template or a new idea never lands in the open one. */
-  generateInNewProject: (prompt: string, kind?: AppKind) => Promise<void>;
+  generateInNewProject: (prompt: string, kind?: AppKind, attachments?: ComposerAttachment[]) => Promise<void>;
   setSaveOpenEditor: (save: (() => boolean) | null) => void;
   createSnapshot: (kind: string, prompt: string, html: string) => Snapshot;
   manualSnapshot: () => void;
@@ -273,8 +289,10 @@ let cloudMessagesCursor: FirestoreCursor | null = null;
 let cloudSnapshotsCursor: FirestoreCursor | null = null;
 let clearHomeDraftOnNextSave = false;
 let checkpointFailureWarned = false;
-let truncationWarned = false;
 const cloudSyncPendingProjects = new Set<string>();
+/** Projects deleted on another device; their copy here is not sent to the cloud. */
+const deletedElsewhereProjects = new Set<string>();
+let lastCloudProblem = '';
 
 /** A cloud save that takes longer than this continues in the background. */
 const CLOUD_SAVE_TIMEOUT_MS = 12_000;
@@ -322,22 +340,30 @@ async function saveToCloud(
 function buildVfs(snapshots: Snapshot[]): Record<string, VfsFile[]> {
   const vfs: Record<string, VfsFile[]> = {};
   for (const snapshot of snapshots) {
-    if (snapshot.sourceFiles) {
-      try {
-        const parsed: unknown = JSON.parse(snapshot.sourceFiles);
-        if (Array.isArray(parsed)) vfs[snapshot.id] = parsed as VfsFile[];
-      } catch {
-        /* fall back to the version body */
-      }
-    }
-    if (!vfs[snapshot.id] && snapshot.html) vfs[snapshot.id] = filesFor(snapshot);
+    if (snapshot.html) vfs[snapshot.id] = versionFiles(snapshot);
   }
   return vfs;
+}
+
+/** Puts a version body that was read from the cloud into the open project. */
+function withLoadedBody(state: AppState, id: string, body: VersionBody): Partial<AppState> {
+  return {
+    snapshots: state.snapshots.map(item => (item.id === id ? { ...item, ...body } : item)),
+    vfs: { ...state.vfs, [id]: versionFiles(body) },
+    viewing: state.viewing?.id === id ? { ...state.viewing, ...body } : state.viewing,
+  };
 }
 
 export function hasPendingCloudSync(projectId?: string): boolean {
   if (projectId) return cloudSyncPendingProjects.has(projectId);
   return cloudSyncPendingProjects.size > 0;
+}
+
+function promptTooLong(prompt: string): string | null {
+  const { length } = prompt.trim();
+  return length > MAX_PROMPT_LENGTH
+    ? `Zadanie má ${formatCount(length)} znakov, najviac môže mať ${formatCount(MAX_PROMPT_LENGTH)}. Skráť ho alebo ho prilož ako súbor.`
+    : null;
 }
 
 /** Messages worth keeping: an answer that is still coming or did not finish is not one of them. */
@@ -350,7 +376,6 @@ function resetCloudCursors(): void {
   cloudSnapshotsCursor = null;
   clearHomeDraftOnNextSave = false;
   checkpointFailureWarned = false;
-  truncationWarned = false;
   cloudSyncPendingProjects.clear();
 }
 
@@ -593,7 +618,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   addMsg: (role, text, extra) => {
-    const msg: Message = { id: uid(), role, text, done: true, ...extra };
+    const msg: Message = { id: uid(), role, text, done: true, seq: nextSeq(get().messages), ...extra };
     set(state => ({ messages: [...state.messages, msg] }));
     return msg;
   },
@@ -630,13 +655,40 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 
-  generateInNewProject: async (prompt, kind) => {
+  deleteProject: async id => {
+    const { kind, userId } = persistenceScope();
+    if (kind !== 'account' || !userId) {
+      await removeLocalProject(id);
+    } else if (!(await markDeletedHere(id))) {
+      get().toast('Projekt sa nepodarilo vymazať, prehliadač nedovolil zápis. Skús to znova.', 'err');
+      return false;
+    }
+    if (get().projectId === id) {
+      get().newProject();
+      get().goHome();
+    }
+    // A cloud that does not answer must not hold the window; the mark finishes the job later.
+    await settleWithin(finishDeletions(), CLOUD_SAVE_TIMEOUT_MS);
+    const waiting = (await listDeletedHere()).includes(id);
+    get().toast(
+      waiting ? 'Projekt je vymazaný. Z cloudu zmizne po obnovení spojenia.' : 'Projekt bol vymazaný',
+      waiting ? 'warn' : 'ok',
+    );
+    return true;
+  },
+
+  generateInNewProject: async (prompt, kind, attachments = []) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       get().toast('Bez pripojenia je generovanie vypnuté.', 'warn');
       return;
     }
     const { generating, messages, snapshots, projectId, saveOpenEditor, submitIntent } = get();
     if (generating || !prompt.trim()) return;
+    const tooLong = promptTooLong(prompt);
+    if (tooLong) {
+      get().toast(tooLong, 'warn');
+      return;
+    }
     if (messages.length > 0 || snapshots.length > 0) {
       if (saveOpenEditor && !saveOpenEditor()) return;
       if (get().saveStatus !== 'server' && get().saveStatus !== 'local') void get().persistNow();
@@ -647,19 +699,33 @@ export const useStore = create<AppState>((set, get) => ({
       get().newProject();
     }
     // A template has no plan to approve, the person expects the app itself.
-    get().generate(prompt, kind, [], kind && submitIntent === 'plan' ? 'code' : undefined);
+    get().generate(prompt, kind, attachments, kind && submitIntent === 'plan' ? 'code' : undefined);
   },
 
   generate: (prompt, kindOverride, attachments = [], intentOverride, options = {}) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       get().toast('Bez pripojenia je generovanie vypnuté.', 'warn');
-      return;
+      return false;
     }
     const text = prompt.trim();
-    if (!text || get().generating) return;
+    if (!text || get().generating) return false;
+    // Nothing is shortened behind the person's back: what does not fit is not sent.
+    const tooLong =
+      promptTooLong(text) ??
+      ((options.approvedPlan?.length ?? 0) > MAX_MESSAGE_CONTENT_LENGTH
+        ? 'Plán je príliš dlhý. Požiadaj AI o stručnejší.'
+        : null);
+    if (tooLong) {
+      get().toast(tooLong, 'warn');
+      return false;
+    }
     // Text typed in the editor becomes a version first, and AI continues from that version.
     const saveOpenEditor = get().saveOpenEditor;
-    if (saveOpenEditor && !saveOpenEditor()) return;
+    if (saveOpenEditor && !saveOpenEditor()) return false;
+    if ((get().liveHtml?.length ?? 0) > MAX_CURRENT_HTML_BYTES) {
+      get().toast('Aplikácia má viac ako 500 000 znakov, AI ju už nevie upraviť. Uprav ju v editore kódu.', 'warn');
+      return false;
+    }
 
     const kind =
       kindOverride && KIND_INFO[kindOverride]
@@ -681,7 +747,7 @@ export const useStore = create<AppState>((set, get) => ({
       .slice(-8)
       .map(m => ({
         role: m.role,
-        content: m.text.slice(0, 4000),
+        content: m.text,
       }));
 
     cancelCloudDraftTimer();
@@ -845,7 +911,8 @@ export const useStore = create<AppState>((set, get) => ({
           body: JSON.stringify({
             projectId,
             projectTitle,
-            prompt: text.slice(0, 4000),
+            prompt: text,
+            ...(options.approvedPlan ? { approvedPlan: options.approvedPlan } : {}),
             mode: generationMode,
             intent: activeIntent,
             currentHtml: currentHtml ?? null,
@@ -983,7 +1050,7 @@ export const useStore = create<AppState>((set, get) => ({
                   liveHtml: createdSnap.html,
                   liveId: createdSnap.id,
                   viewing: null,
-                  vfs: { ...state.vfs, [createdSnap.id]: filesFor(createdSnap) },
+                  vfs: { ...state.vfs, [createdSnap.id]: versionFiles(createdSnap) },
                   tab: 'preview',
                   projectTitle:
                     state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
@@ -1048,10 +1115,14 @@ export const useStore = create<AppState>((set, get) => ({
         }
       }
     })();
+    return true;
   },
 
   createSnapshot: (kind, prompt, html) => {
     const s = get();
+    const live = s.snapshots.find(item => item.id === s.liveId);
+    // A new page keeps the other files of the version it continues from.
+    const otherFiles = live ? (s.vfs[live.id] ?? versionFiles(live)).filter(f => f.name !== 'index.html') : [];
     const snap: Snapshot = {
       id: uid(),
       parentId: s.liveId,
@@ -1060,7 +1131,7 @@ export const useStore = create<AppState>((set, get) => ({
       kind,
       time: now(),
       html,
-      sourceFiles: JSON.stringify(filesFor({ kind, html })),
+      sourceFiles: JSON.stringify([...versionFiles({ html }), ...otherFiles]),
     };
     set({ snapshots: [...s.snapshots, snap] });
     return snap;
@@ -1073,7 +1144,7 @@ export const useStore = create<AppState>((set, get) => ({
       return;
     }
     const snap = get().createSnapshot('manual', 'Ručný bod uloženia', s.liveHtml);
-    const files = filesFor({ kind: snap.kind, html: snap.html });
+    const files = versionFiles(snap);
     set(state => ({
       liveId: snap.id,
       viewing: null,
@@ -1090,18 +1161,23 @@ export const useStore = create<AppState>((set, get) => ({
       get().toast('Kód nemôže byť prázdny.', 'warn');
       return null;
     }
+    const note = promptNote?.trim() || 'Ručná úprava kódu';
+    if (note.length > MAX_VERSION_NOTE_LENGTH) {
+      get().toast(`Poznámka k verzii môže mať najviac ${formatCount(MAX_VERSION_NOTE_LENGTH)} znakov.`, 'warn');
+      return null;
+    }
     const baseKind =
       s.viewing?.kind ??
       s.snapshots.find(item => item.id === s.liveId)?.kind ??
       'manual';
     const files = customFiles && customFiles.length > 0
       ? customFiles.map(f => ({ ...f, modified: false }))
-      : filesFor({ kind: baseKind, html: trimmed });
+      : versionFiles({ html: trimmed });
     const snap: Snapshot = {
       id: uid(),
       parentId: s.viewing?.id ?? s.liveId,
       v: Math.max(0, ...s.snapshots.map(item => item.v)) + 1,
-      prompt: (promptNote?.trim() || 'Ručná úprava kódu').slice(0, 4000),
+      prompt: note,
       kind: baseKind,
       time: now(),
       html: trimmed,
@@ -1133,15 +1209,9 @@ export const useStore = create<AppState>((set, get) => ({
 
     set({ loadingSnapshotBodyId: id });
     void loadCloudSnapshotBody(scope.userId, projectId, id)
-      .then(html => {
-        if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
-        if (html === null) return;
-        const files = filesFor({ kind: snap.kind, html });
-        set(state => ({
-          snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
-          vfs: { ...state.vfs, [id]: files },
-          viewing: state.viewing?.id === id ? { ...state.viewing, html } : state.viewing,
-        }));
+      .then(body => {
+        if (persistenceScope().epoch !== epoch || get().projectId !== projectId || !body) return;
+        set(state => withLoadedBody(state, id, body));
       })
       .catch(err => {
         console.warn('Načítanie tela snímky zlyhalo:', err);
@@ -1160,21 +1230,19 @@ export const useStore = create<AppState>((set, get) => ({
     const snap = get().snapshots.find(item => item.id === id);
     if (!snap) return;
 
-    const applyRestore = (html: string) => {
-      const files = filesFor({ kind: snap.kind, html });
+    const applyRestore = (body: VersionBody) => {
       set(state => ({
+        ...withLoadedBody(state, id, body),
         liveId: snap.id,
-        liveHtml: html,
+        liveHtml: body.html,
         viewing: null,
-        snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
-        vfs: { ...state.vfs, [id]: files },
       }));
       void get().persistNow();
       get().toast(`Obnovená verzia v${snap.v}`, 'ok');
     };
 
     if (snap.html) {
-      applyRestore(snap.html);
+      applyRestore({ html: snap.html, sourceFiles: snap.sourceFiles });
       return;
     }
 
@@ -1185,13 +1253,13 @@ export const useStore = create<AppState>((set, get) => ({
 
     set({ loadingSnapshotBodyId: id });
     void loadCloudSnapshotBody(scope.userId, projectId, id)
-      .then(html => {
+      .then(body => {
         if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
-        if (html === null) {
+        if (!body) {
           get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
           return;
         }
-        applyRestore(html);
+        applyRestore(body);
       })
       .catch(err => {
         console.warn('Obnova tela snímky zlyhala:', err);
@@ -1216,16 +1284,10 @@ export const useStore = create<AppState>((set, get) => ({
 
     set({ loadingSnapshotBodyId: id });
     try {
-      const html = await loadCloudSnapshotBody(scope.userId, projectId, id);
-      if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return null;
-      if (html === null) return null;
-      const files = filesFor({ kind: snap.kind, html });
-      set(state => ({
-        snapshots: state.snapshots.map(item => (item.id === id ? { ...item, html } : item)),
-        vfs: { ...state.vfs, [id]: files },
-        viewing: state.viewing?.id === id ? { ...state.viewing, html } : state.viewing,
-      }));
-      return html;
+      const body = await loadCloudSnapshotBody(scope.userId, projectId, id);
+      if (persistenceScope().epoch !== epoch || get().projectId !== projectId || !body) return null;
+      set(state => withLoadedBody(state, id, body));
+      return body.html;
     } catch (err) {
       console.warn('Načítanie tela snímky zlyhalo:', err);
       get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
@@ -1356,10 +1418,11 @@ export const useStore = create<AppState>((set, get) => ({
 
         // Work this device has not synced yet must win over an older cloud copy.
         const pendingLocal = await listPendingLocalProjects();
+        void finishDeletions();
         if (!targetProjectId) {
           // Only read 1 latest project metadata doc on startup instead of 30.
           const [cloudPage, fetchedDraft] = await Promise.all([
-            loadCloudProjects(uidForRead, { pageSize: 1 }),
+            loadAccountProjects(uidForRead, { pageSize: 1 }),
             loadCloudHomeDraft(uidForRead),
           ]);
           if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
@@ -1390,7 +1453,7 @@ export const useStore = create<AppState>((set, get) => ({
             const meta = merged?.meta ?? local.project;
             const live = snaps.find(s => s.id === meta.liveSnapshotId) ?? snaps[snaps.length - 1];
             if (live && !live.html) {
-              live.html = (await loadCloudSnapshotBody(uidForRead, targetProjectId, live.id)) ?? '';
+              Object.assign(live, await loadCloudSnapshotBody(uidForRead, targetProjectId, live.id));
               if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
             }
             const vfs = buildVfs(snaps);
@@ -1420,6 +1483,7 @@ export const useStore = create<AppState>((set, get) => ({
                     role: turn.role,
                     text: turn.content,
                     done: true,
+                    ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
                     ...(turn.intent ? { intent: turn.intent } : {}),
                   })),
               ),
@@ -1462,12 +1526,7 @@ export const useStore = create<AppState>((set, get) => ({
             const snaps: Snapshot[] = bundle.snapshots.map(s => ({ ...s }));
             const live =
               snaps.find(s => s.id === bundle.project?.liveSnapshotId) ?? snaps[snaps.length - 1];
-            const restoredVfs: Record<string, VfsFile[]> = {};
-            for (const snapshot of snaps) {
-              if (snapshot.html) {
-                restoredVfs[snapshot.id] = filesFor(snapshot);
-              }
-            }
+            const restoredVfs = buildVfs(snaps);
             const restoredMessages: Message[] = attachCachedActivity(
               bundle.project.id,
               bundle.messages.map(m => ({
@@ -1475,6 +1534,7 @@ export const useStore = create<AppState>((set, get) => ({
                 role: m.role,
                 text: m.text,
                 done: m.done,
+                seq: m.seq,
               })),
             );
             const autoRestorePureHomeDraft =
@@ -1594,22 +1654,7 @@ export const useStore = create<AppState>((set, get) => ({
       const recovery = requestedId ? null : (findRecovery(restored.project.id) ?? findRecovery());
       const snaps: Snapshot[] = restored.snapshots.map(s => ({ ...s }));
       const live = snaps.find(s => s.id === restored.project?.liveSnapshotId) ?? snaps[snaps.length - 1];
-      const restoredVfs: Record<string, VfsFile[]> = {};
-      for (const snapshot of snaps) {
-        if (snapshot.sourceFiles) {
-          try {
-            const parsed: unknown = JSON.parse(snapshot.sourceFiles);
-            if (Array.isArray(parsed)) {
-              restoredVfs[snapshot.id] = parsed as VfsFile[];
-            }
-          } catch {
-            /* fallback below */
-          }
-        }
-        if (!restoredVfs[snapshot.id]) {
-          restoredVfs[snapshot.id] = filesFor(snapshot);
-        }
-      }
+      const restoredVfs = buildVfs(snaps);
       if (live && restored.files.length) {
         restoredVfs[live.id] = restored.files.map(file => ({
           name: file.path,
@@ -1625,6 +1670,7 @@ export const useStore = create<AppState>((set, get) => ({
           role: turn.role,
           text: turn.content,
           done: true,
+          ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
           ...(turn.intent ? { intent: turn.intent } : {}),
         })),
       );
@@ -1740,7 +1786,7 @@ export const useStore = create<AppState>((set, get) => ({
       const current = get();
       const expectedVersion = current.localVersion;
       const live = current.snapshots.find(item => item.id === current.liveId);
-      const files = live ? (current.vfs[live.id] ?? filesFor(live)) : [];
+      const files = live ? (current.vfs[live.id] ?? versionFiles(live)) : [];
       const savedAt = Math.max(Date.now(), (expectedVersion ?? 0) + 1);
 
       const err = await persistProjectState({
@@ -1757,6 +1803,7 @@ export const useStore = create<AppState>((set, get) => ({
             id: m.id,
             role: m.role,
             content: m.text,
+            ...(m.seq !== undefined ? { seq: m.seq } : {}),
             ...(m.intent ? { intent: m.intent } : {}),
           })),
         },
@@ -1788,7 +1835,7 @@ export const useStore = create<AppState>((set, get) => ({
       localDone();
 
       // Sync project, messages & snapshots to Firebase Firestore when signed in.
-      if (cloudUserId) {
+      if (cloudUserId && !deletedElsewhereProjects.has(current.projectId)) {
         const cloudMeta = toCloudMeta(current.projectTitle, current.isPublic, current.liveId);
         const shouldClearDraft = clearHomeDraftOnNextSave;
         try {
@@ -1803,6 +1850,7 @@ export const useStore = create<AppState>((set, get) => ({
               role: m.role,
               text: m.text,
               done: true,
+              seq: m.seq,
             })),
             snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
           }, () => {
@@ -1822,13 +1870,6 @@ export const useStore = create<AppState>((set, get) => ({
               clearHomeDraftOnNextSave = false;
             }
             cloudSyncPendingProjects.delete(current.projectId);
-            if (cloudResult.truncatedMessages && cloudResult.truncatedMessages > 0 && !truncationWarned) {
-              truncationWarned = true;
-              get().toast(
-                'Niektoré dlhé správy boli pri ukladaní do cloudu skrátené na 4 000 znakov.',
-                'warn',
-              );
-            }
             if (latest && get().saveStatus === 'saving') {
               set({ saveStatus: 'server', lastSavedAt: savedAt });
               const ok = checkpoint(get());
@@ -1839,10 +1880,18 @@ export const useStore = create<AppState>((set, get) => ({
             }
             return true;
           }
-          cloudSyncPendingProjects.add(current.projectId);
+          if (cloudResult.deleted) {
+            await rememberDeletedElsewhere(current.projectId, current.projectTitle);
+          } else {
+            cloudSyncPendingProjects.add(current.projectId);
+          }
           if (latest) {
             set({ saveStatus: err ? 'error' : 'local' });
-            get().toast(cloudResult.message, 'warn');
+            // The same problem comes back with every save; saying it once is enough.
+            if (!cloudResult.deleted && cloudResult.message !== lastCloudProblem) {
+              lastCloudProblem = cloudResult.message;
+              get().toast(cloudResult.message, 'warn');
+            }
           }
           return !err;
         } catch (cloudErr) {
@@ -1910,13 +1959,14 @@ export const useStore = create<AppState>((set, get) => ({
           role: m.role,
           text: m.text,
           done: m.done,
+          seq: m.seq,
         })),
       );
       set(state => {
         const existingIds = new Set(state.messages.map(m => m.id));
         const older = hydratedOlder.filter(m => !existingIds.has(m.id));
         return {
-          messages: [...older, ...state.messages],
+          messages: sortMessages([...older, ...state.messages]),
           hasMoreMessages: page.hasMore,
           loadingOlderMessages: false,
         };
@@ -2029,7 +2079,7 @@ export const useStore = create<AppState>((set, get) => ({
         pinned: !!snap.pinned,
       }));
       const liveBackup = current.snapshots.find(item => item.id === current.liveId);
-      const backupFiles = liveBackup ? (current.vfs[liveBackup.id] ?? filesFor(liveBackup)) : [];
+      const backupFiles = liveBackup ? (current.vfs[liveBackup.id] ?? versionFiles(liveBackup)) : [];
       void persistProjectState({
         expectedVersion: null,
         project: {
@@ -2040,7 +2090,7 @@ export const useStore = create<AppState>((set, get) => ({
           liveSnapshotId: current.liveId ? (backupIds.get(current.liveId) ?? null) : null,
           publishedUrl: null,
           isPublic: false,
-          conversation: finishedMessages(current.messages).map(m => ({ role: m.role, content: m.text })),
+          conversation: finishedMessages(current.messages).map(m => ({ role: m.role, content: m.text, seq: m.seq })),
         },
         snapshots: backupSnaps,
         files: backupFiles.map(f => ({
@@ -2161,7 +2211,7 @@ async function copyCurrentProject(
         const messageIds = new Set(get().messages.map(m => m.id));
         const snapshotIds = new Set(get().snapshots.map(s => s.id));
         set({
-          messages: [...cloud.messages.filter(m => !messageIds.has(m.id)), ...get().messages],
+          messages: sortMessages([...cloud.messages.filter(m => !messageIds.has(m.id)), ...get().messages]),
           snapshots: [...cloud.snapshots.filter(s => !snapshotIds.has(s.id)), ...get().snapshots].sort(
             (a, b) => a.v - b.v,
           ),
@@ -2173,16 +2223,21 @@ async function copyCurrentProject(
       }
     }
 
-    const stored = new Map(((await readLocalWorkspace(projectId))?.snapshots ?? []).map(s => [s.id, s.html]));
-    const completed = await completeSnapshotBodies(get().snapshots, async id =>
-      stored.get(id) || (userId ? loadCloudSnapshotBody(userId, projectId, id) : null),
+    const stored = new Map<string, VersionBody>(
+      ((await readLocalWorkspace(projectId))?.snapshots ?? [])
+        .filter(s => s.html)
+        .map(({ id, html, sourceFiles }) => [id, { html, sourceFiles }]),
+    );
+    const completed = await completeSnapshotBodies(
+      get().snapshots,
+      async id => stored.get(id) ?? (userId ? loadCloudSnapshotBody(userId, projectId, id) : null),
     );
     if (!unchanged()) return false;
     const s = get();
     if (!completed.ok) return refuse();
-    const bodies = new Map(completed.snapshots.map(snap => [snap.id, snap.html]));
+    const bodies = new Map(completed.snapshots.map(({ id, html, sourceFiles }) => [id, { html, sourceFiles }]));
     const complete = s.snapshots
-      .map(snap => ({ ...snap, html: snap.html || bodies.get(snap.id) || '' }))
+      .map(snap => (snap.html ? snap : { ...snap, ...bodies.get(snap.id) }))
       .filter(snap => snap.html);
     if (s.liveId && !complete.some(snap => snap.id === s.liveId)) return refuse();
 
@@ -2236,6 +2291,39 @@ function unsavedRecovery(
   return extra || recovery.promptDraft.trim() ? recovery : null;
 }
 
+async function rememberDeletedElsewhere(projectId: string, title: string): Promise<void> {
+  deletedElsewhereProjects.add(projectId);
+  cloudSyncPendingProjects.delete(projectId);
+  await markDeletedElsewhere(projectId);
+  useStore
+    .getState()
+    .toast(`Projekt „${title}“ bol vymazaný na inom zariadení. Tvoju kópiu nájdeš v Moje projekty.`, 'warn');
+}
+
+let deletionsRunning: Promise<void> | null = null;
+
+/** Deletes in the cloud what was deleted on this device while the cloud was out of reach. */
+export function finishDeletions(): Promise<void> {
+  const { kind, userId, epoch } = persistenceScope();
+  if (kind !== 'account' || !userId) return Promise.resolve();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
+  const previous = deletionsRunning ?? Promise.resolve();
+  const run = previous.then(async () => {
+    for (const id of await listDeletedHere()) {
+      if (persistenceScope().epoch !== epoch) return;
+      try {
+        await deleteCloudProject(userId, id);
+        if (persistenceScope().epoch !== epoch) return;
+        await removeLocalProject(id);
+      } catch (err) {
+        console.warn('Vymazanie projektu v cloude sa zopakuje neskôr:', err);
+      }
+    }
+  });
+  deletionsRunning = run;
+  return run;
+}
+
 /** Uploads unsynced projects other than the one being opened. */
 async function syncOtherPendingProjects(
   userId: string,
@@ -2261,7 +2349,7 @@ async function syncOtherPendingProjects(
           messages:
             merged?.messages ??
             (local.project.conversation ?? []).flatMap(turn =>
-              turn.id ? [{ id: turn.id, role: turn.role, text: turn.content, done: true }] : [],
+              turn.id ? [{ id: turn.id, role: turn.role, text: turn.content, done: true, seq: turn.seq }] : [],
             ),
           snapshots: merged?.snapshots ?? local.snapshots,
         },
@@ -2271,6 +2359,7 @@ async function syncOtherPendingProjects(
       );
       if (persistenceScope().epoch !== epoch) return;
       if (result.ok) await markCloudSynced(id, cloudMeta, local.project.updatedAt);
+      else if (result.deleted) await rememberDeletedElsewhere(id, meta.title);
     } catch (err) {
       console.warn('Čakajúci projekt sa zatiaľ nepodarilo odoslať do cloudu:', err);
     }

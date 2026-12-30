@@ -1,5 +1,7 @@
 import type { StoredProject, StoredSnapshot } from './db';
 import type { CloudMessageRecord } from './cloudStore';
+import { sortMessages } from './messageOrder';
+import type { VersionBody } from './versionBody';
 
 /** Project fields that can change on more than one device. */
 export interface CloudMeta {
@@ -49,6 +51,7 @@ export function mergeWorkspaces(local: LocalWorkspace, cloud: CloudWorkspace): M
       role: turn.role,
       text: turn.content,
       done: true,
+      ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
       ...(turn.intent ? { intent: turn.intent } : {}),
     }));
 
@@ -60,7 +63,10 @@ export function mergeWorkspaces(local: LocalWorkspace, cloud: CloudWorkspace): M
   const newerCloud = (firstShared === -1 ? cloud.messages : cloud.messages.slice(firstShared)).filter(
     m => !localIds.has(m.id),
   );
-  const shared = localMessages.filter(m => cloudIds.has(m.id));
+  const cloudSeq = new Map(cloud.messages.map(m => [m.id, m.seq]));
+  const shared = localMessages
+    .filter(m => cloudIds.has(m.id))
+    .map(m => ({ ...m, seq: m.seq ?? cloudSeq.get(m.id) }));
   const localOnly = localMessages.filter(m => !cloudIds.has(m.id));
 
   // Versions: reuse local bodies, and renumber local-only versions that collide with another device.
@@ -100,10 +106,12 @@ export function mergeWorkspaces(local: LocalWorkspace, cloud: CloudWorkspace): M
     meta.liveSnapshotId = joined[joined.length - 1]?.id ?? null;
   }
 
+  const messages = [...olderCloud, ...shared, ...newerCloud, ...localOnly];
   const oldestLocalVersion = Math.min(...local.snapshots.map(s => s.v));
   return {
     meta,
-    messages: [...olderCloud, ...shared, ...newerCloud, ...localOnly],
+    // Without positions on both sides the joined order above is the best there is.
+    messages: messages.every(m => m.seq !== undefined) ? sortMessages(messages) : messages,
     snapshots: joined,
     needsPush:
       localOnly.length > 0 ||
@@ -125,11 +133,11 @@ export type CompletedSnapshots<T> =
  * Loads every version body that is still lazy (`html: ''`) before a project is copied.
  * A failed read refuses the whole copy; a body that exists nowhere is left out and counted.
  */
-export async function completeSnapshotBodies<T extends { id: string; html: string }>(
+export async function completeSnapshotBodies<T extends { id: string; html: string; sourceFiles?: string }>(
   snapshots: T[],
-  loadBody: (id: string) => Promise<string | null>,
+  loadBody: (id: string) => Promise<VersionBody | null>,
 ): Promise<CompletedSnapshots<T>> {
-  const bodies = new Map<string, string | null>();
+  const bodies = new Map<string, VersionBody | null>();
   const lazy = snapshots.filter(s => !s.html).map(s => s.id);
   try {
     for (let i = 0; i < lazy.length; i += 5) {
@@ -139,7 +147,7 @@ export async function completeSnapshotBodies<T extends { id: string; html: strin
     return { ok: false };
   }
   const complete = snapshots
-    .map(s => (s.html ? s : { ...s, html: bodies.get(s.id) ?? '' }))
+    .map(s => (s.html ? s : { ...s, ...bodies.get(s.id) }))
     .filter(s => s.html);
   return { ok: true, snapshots: complete, missing: snapshots.length - complete.length };
 }
