@@ -57,13 +57,24 @@ async function signIn(page: Page, user: string) {
 
 const state = (page: Page) =>
   page.evaluate(() => {
-    const { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots } = window.__store.getState();
-    return { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots };
+    const { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots, generating } =
+      window.__store.getState();
+    return { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots, generating };
   });
 
 async function generate(page: Page, text: string, expectStatus = 'server') {
+  const versions = (await state(page)).snapshots.length;
   await page.evaluate(t => window.__store.getState().generate(t, undefined, [], 'code'), text);
-  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe(expectStatus);
+  // The status alone is not enough: until the answer arrives it still belongs to the previous version.
+  await expect
+    .poll(
+      async () => {
+        const s = await state(page);
+        return { generating: s.generating, versions: s.snapshots.length, saveStatus: s.saveStatus };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ generating: false, versions: versions + 1, saveStatus: expectStatus });
 }
 
 async function reload(page: Page) {
