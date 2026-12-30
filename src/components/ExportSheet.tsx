@@ -33,7 +33,8 @@ import {
 } from '../services/export/projectExport';
 import { fetchWithIdToken } from '../services/auth';
 import { useOnline } from '../services/useOnline';
-import { useStore } from '../stores/useAppStore';
+import type { VersionBody } from '../services/persistence/versionBody';
+import { useStore, withLoadedBody } from '../stores/useAppStore';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 export interface ExportSheetProps {
@@ -98,16 +99,9 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     }
   }, []);
 
-  const cacheLoadedSnapshot = useCallback(
-    (snapshotId: string, html: string, files: Array<{ name: string; content: string; modified?: boolean }>) => {
-      useStore.setState(state => ({
-        snapshots: state.snapshots.map(item => (item.id === snapshotId ? { ...item, html } : item)),
-        vfs: { ...state.vfs, [snapshotId]: files },
-        viewing: state.viewing?.id === snapshotId ? { ...state.viewing, html } : state.viewing,
-      }));
-    },
-    [],
-  );
+  const keepLoadedBody = useCallback((snapshotId: string, body: VersionBody) => {
+    useStore.setState(state => withLoadedBody(state, snapshotId, body));
+  }, []);
 
   const fetchRepos = useCallback(async () => {
     setReposLoading(true);
@@ -219,7 +213,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
       const filename = downloadStandaloneHtml(projectTitle, resolved.html);
       toast(`Stiahnutý súbor ${filename}`, 'ok');
@@ -240,7 +234,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
       const filename = await downloadProjectZip(projectTitle, resolved.files, {
         title: projectTitle,
@@ -352,7 +346,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
 
       const bundle = buildCleanProjectBundle(resolved.files, {

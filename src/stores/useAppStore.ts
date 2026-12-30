@@ -346,7 +346,7 @@ function buildVfs(snapshots: Snapshot[]): Record<string, VfsFile[]> {
 }
 
 /** Puts a version body that was read from the cloud into the open project. */
-function withLoadedBody(state: AppState, id: string, body: VersionBody): Partial<AppState> {
+export function withLoadedBody(state: AppState, id: string, body: VersionBody): Partial<AppState> {
   return {
     snapshots: state.snapshots.map(item => (item.id === id ? { ...item, ...body } : item)),
     vfs: { ...state.vfs, [id]: versionFiles(body) },
