@@ -72,6 +72,15 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 7.4 Prihlásenie bez Firestore, editora a exportu | hotovo | `e2e/pwa.spec.ts` | `3ea5c46` |
 | 7 Kontroly: uložený projekt sa po obnove prihlásenia ukázal ako neuložený, zmazaná verzia ako nezmazaná | opravené, dva testy predtým zlyhali | `e2e/critical.spec.ts` „sign-in was renewed“, 10 z 10 | `b901aa5` |
 | 7 Kontroly: limity pri veľa požiadavkách naraz skončili chybou | opravené, zlyhávalo asi 1× zo 6 | `npm run test:limits`, `e2e/server-store.spec.ts` 45 z 45 | `c5af4f7` |
+| 8.1 Stránka Účet a údaje: export všetkých údajov, trvalé zmazanie účtu, prehľad toho, čo odchádza do Gemini, Firebase a GitHubu | hotovo, opätovné prihlásenie cez skutočný Google NEOVERENÉ; právny text je `NÁVRH – na kontrolu právnikom` | `e2e/account.spec.ts` 6 zo 6 | `9d1486b` |
+| 8.2 `useAppStore.ts` (2 434 riadkov) rozdelený na súbory v `src/stores/app/` | hotovo | porovnanie riadkov pred a po, celý Playwright 124 zo 124 | `a71f5eb` |
+| 8.2 `cloudStore.ts` (1 247 riadkov) rozdelený na 9 súborov v `src/services/persistence/cloud/` | hotovo | porovnanie riadkov bez rozdielu, celý Playwright 124 zo 124 | `0eaafb4` |
+| 8.2 `Workspace.tsx` (1 006 riadkov) rozdelený na 3 hooky a 4 časti obrazovky | hotovo | celý Playwright 123 zo 124, zvyšný test mal vlastnú chybu, pozri nižšie | `10b2485` |
+| 8.3 Zraniteľnosti `glob` a `minimatch` | hotovo | `npm audit` aj `npm audit --omit=dev`: 0 | `7271471` |
+| 8.4 `GEMINI_MODEL`, záznamy servera ako JSON bez zadaní a osobných údajov | hotovo | `npm run test:server`, `test:security`, `test:ai` | `9bced3f` |
+| 8.4 `Dockerfile` pre Cloud Run | hotovo, samotný Cloud Run NEOVERENÝ | `docker build`, `id` = `uid=1000(node)`, `/healthz` 200, celý Playwright proti kontajneru 125 zo 125 | `3885696` |
+| 8.4 `docs/NASADENIE.md` s návratom | hotovo, príkazy sa nespustili | dokumentácia Google Cloud a Firebase | `06afbea` |
+| 8 Kontroly: Šablóny ukázali kód najnovšej verzie pod číslom staršej, ktorá sa nenačítala | opravené, test predtým zlyhal | `e2e/critical.spec.ts` „templates never show…“ | `ea7488c` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -104,6 +113,12 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Obnova tokenu a zápisy:** Firestore po každej obnove prihlásenia (raz za hodinu) pošle rozbehnutý zápis znova. Keď server prvú kópiu už prijal, pravidlá druhú odmietnu. Po odmietnutí preto rozhoduje, čo v cloude naozaj je, nie samotná chyba. Nové zápisy musia rátať s tým istým.
 - **Transakcie servera** nad tým istým záznamom idú v jednom procese po sebe. Zatvorenú transakciu server zopakuje, najviac 5×.
 - **Firestore v prehliadači** je v `src/lib/firestore.ts`. Kód prihlasovacej obrazovky ho nesmie importovať, stráži to `e2e/pwa.spec.ts`.
+- **Rozdelenie súborov:** `useAppStore.ts` a `cloudStore.ts` ostali vstupnými súbormi, importy v appke sa nemenili. Čo store potrebuje medzi akciami, je v `src/stores/app/session.ts`. Testy, ktoré čítajú zdrojový kód, čítajú celý priečinok.
+- **Test odhlásenia raz zlyhal** pri prvom celom behu po rozdelení store: stránka nedostala `AppShell.tsx` v tej istej sekunde, keď sa na stroji spustil Docker a pribudlo sieťové rozhranie. Ďalší celý beh s tým istým kódom prešiel. Počas testov nemeň sieť.
+- **Test „Skočiť na koniec“** posielal druhú otázku skôr, než sa pracovisko načítalo, čo človek nevie. Po rozdelení `Workspace.tsx` sa v dev režime načítava viac súborov, preto zlyhal 6× zo 40. So spomaleným načítaním zlyhal aj na kóde pred rozdelením. Test teraz počká na chat a prešiel 40 zo 40.
+- **Kontajner** má 195 MB na stiahnutie. Väčšinu tvoria knižnice prehliadača, ktoré ostávajú v `dependencies` kvôli AI Studiu.
+- **Fáza 8, koniec:** `npm run check` prešlo, `npm test` 145 zo 145, Playwright proti kontajneru 125 zo 125.
+- **`/healthz` na Cloud Run:** Google neodporúča cesty končiace na `z`, zvonka preto používaj `/health`.
 
 ## NEOVERENÉ
 
@@ -115,3 +130,5 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - Vzhľad na skutočnom iPhone a Androide, čítačka obrazovky a skutočná virtuálna klávesnica (testy ju napodobňujú nižším oknom).
 - Inštalácia appky na skutočnom telefóne, tablete a počítači.
 - Presnosť odhadu ceny pri odpovediach zastavených uprostred.
+- Kontajner na Cloud Run a príkazy z `docs/NASADENIE.md`.
+- Opätovné prihlásenie cez skutočný Google pred zmazaním účtu.
