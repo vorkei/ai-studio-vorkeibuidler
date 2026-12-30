@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!firebase-applet-config.json
+!index.html
+!server.ts
+!vite.config.ts
+!tsconfig.json
+!public
+!server
+!shared
+!src
