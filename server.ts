@@ -10,6 +10,7 @@ import { GoogleGenAI } from '@google/genai';
 import {
   GenerateRequestSchema,
   MAX_ACTIVITY_DETAIL_LENGTH,
+  MAX_GENERATE_BODY_BYTES,
   MAX_MESSAGE_CONTENT_LENGTH,
   type ApiErrorResponse,
   type GenerateStreamEvent,
@@ -20,7 +21,7 @@ import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
 import { productionProblems } from './server/config.ts';
 import { securityHeaders } from './server/securityHeaders.ts';
-import { logError, makeError, requireUser } from './server/http.ts';
+import { logError, makeError, readJsonBody, requireUser } from './server/http.ts';
 import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
   MAX_OUTPUT_TOKENS,
@@ -356,30 +357,6 @@ app.get(['/healthz', '/health'], (_req: Request, res: Response) => {
 });
 app.use(compressExceptStreams());
 app.use(cookieParser());
-app.use(express.json({ limit: '12mb' }));
-
-// Return discriminated Slovak JSON envelope for malformed or oversized JSON bodies.
-app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-  const anyErr = err as { type?: string; status?: number };
-  if (anyErr?.type === 'entity.too.large' || anyErr?.status === 413) {
-    res.status(413).json(
-      makeError(
-        'PAYLOAD_TOO_LARGE',
-        'Požiadavka alebo priložené súbory presahujú povolenú veľkosť.',
-        false,
-      ),
-    );
-    return;
-  }
-  if (err instanceof SyntaxError && 'body' in err) {
-    res.status(400).json(
-      makeError('VALIDATION_ERROR', 'Neplatný formát JSON požiadavky.', false),
-    );
-    return;
-  }
-  next(err);
-});
-
 app.post('/api/generate', async (req: Request, res: Response) => {
   if (
     !isAllowedGenerateOrigin(
@@ -417,6 +394,8 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
   );
   if (!uid) return;
+  // Only now, so that strangers cannot make the server read large bodies.
+  if (!(await readJsonBody(req, res, MAX_GENERATE_BODY_BYTES))) return;
   const parsed = GenerateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     const fieldErrors = formatZodFieldErrors(parsed.error.issues);
@@ -831,6 +810,16 @@ export function registerFallbackRoutes(site: Express, distDir: string): void {
   });
 }
 
+/** Anything unexpected: the person gets a plain message and the log only the kind of the error. */
+function handleUnexpectedError(err: unknown, req: Request, res: Response, next: NextFunction): void {
+  logError(`[${req.method}]`, err);
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  res.status(500).json(makeError('INTERNAL_ERROR', 'Na serveri nastala chyba. Skús to o chvíľu znova.', true));
+}
+
 /** Cloud Run ends the process 10 seconds after SIGTERM. */
 const STOP_ANSWERS_AFTER_MS = 7_000;
 const EXIT_AFTER_MS = 9_000;
@@ -860,6 +849,7 @@ async function startServer(): Promise<void> {
   } else {
     registerFallbackRoutes(app, path.resolve(__dirname, 'dist'));
   }
+  app.use(handleUnexpectedError);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`VORKEI server beží na http://0.0.0.0:${PORT} (${IS_PROD ? 'produkcia' : 'vývoj'})`);

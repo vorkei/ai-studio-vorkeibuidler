@@ -1,4 +1,4 @@
-import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
+import { IMAGE_MIME_TYPES, MAX_PROMPT_LENGTH, MAX_TEXT_BYTES, checkAttachments } from '../../../shared/contracts';
 
 export type AttachmentKind = 'image' | 'text' | 'file';
 
@@ -22,16 +22,6 @@ export interface ComposerAttachment {
 
 /** Longest part of a text attachment repeated in the conversation; AI gets the whole file separately. */
 const SNIPPET_LENGTH = 1_600;
-
-const MAX_READABLE_TEXT_BYTES = 256 * 1024;
-const ALLOWED_IMAGE_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'image/avif',
-  'image/svg+xml',
-]);
 
 let attachmentSeq = 0;
 function nextId(prefix: string): string {
@@ -74,15 +64,16 @@ export function createTextAttachment(text: string, index: number): ComposerAttac
 
 function isTextLikeFile(file: File): boolean {
   if (file.type.startsWith('text/')) return true;
-  if (file.type === 'application/json' || file.type === 'application/xml') return true;
-  return /\.(txt|md|json|log|csv|ts|tsx|js|jsx|mjs|css|html|xml|yml|yaml|sql|sh)$/i.test(file.name);
+  // An SVG picture is text, and AI reads it best that way.
+  if (['application/json', 'application/xml', 'image/svg+xml'].includes(file.type)) return true;
+  return /\.(txt|md|json|log|csv|ts|tsx|js|jsx|mjs|css|html|xml|yml|yaml|sql|sh|svg)$/i.test(file.name);
 }
 
 export async function createFileAttachment(file: File, fallbackName?: string): Promise<ComposerAttachment> {
   const rawName = (file.name || fallbackName || 'priloha').trim();
   const safeName = rawName.replace(/[\\/:*?"<>|]/g, '_') || 'priloha';
 
-  if (file.type.startsWith('image/') && ALLOWED_IMAGE_MIMES.has(file.type)) {
+  if (IMAGE_MIME_TYPES.includes(file.type)) {
     return {
       id: nextId('img'),
       kind: 'image',
@@ -94,7 +85,7 @@ export async function createFileAttachment(file: File, fallbackName?: string): P
     };
   }
 
-  if (isTextLikeFile(file) && file.size <= MAX_READABLE_TEXT_BYTES) {
+  if (isTextLikeFile(file) && file.size <= MAX_TEXT_BYTES) {
     try {
       const content = await file.text();
       return {
@@ -114,11 +105,19 @@ export async function createFileAttachment(file: File, fallbackName?: string): P
 
   return {
     id: nextId('file'),
-    kind: 'file',
+    kind: file.type.startsWith('image/') ? 'image' : 'file',
     name: safeName,
     mimeType: file.type || 'application/octet-stream',
     sizeBytes: file.size,
   };
+}
+
+/** What is wrong with the attachments, or null. Files without readable content are refused too. */
+export function attachmentProblem(attachments: readonly ComposerAttachment[]): string | null {
+  const problem = checkAttachments(attachments);
+  if (problem) return problem;
+  const unreadable = attachments.find(att => att.kind === 'file');
+  return unreadable ? `Súbor „${unreadable.name}“ AI nevie prečítať. Pridaj text alebo obrázok.` : null;
 }
 
 export function revokeAttachmentUrl(attachment: ComposerAttachment | null | undefined): void {

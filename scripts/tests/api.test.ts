@@ -9,6 +9,7 @@ import {
 } from '../../server';
 import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
+import { MAX_GENERATE_BODY_BYTES } from '../../shared/contracts/schemas';
 import { createSuite, isDirectRun } from './helpers';
 
 async function withEphemeralServer<T>(fn: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -102,6 +103,9 @@ export async function runApiTests() {
           }
         }
         assert.equal((await post(null, 'Vytvor appku')).status, 401);
+        // The body of a stranger is not even read.
+        const unread = await fetch(`${baseUrl}/api/generate`, { method: 'POST', body: '{broken' });
+        assert.equal(unread.status, 401);
       });
 
       setTokenVerifier(
@@ -200,6 +204,15 @@ export async function runApiTests() {
       const hugeBody = (await hugeRes.json()) as { ok: boolean; code: string };
       assert.equal(hugeBody.ok, false);
       assert.equal(hugeBody.code, 'PAYLOAD_TOO_LARGE');
+
+      // A body over the limit is refused while it is being read
+      const overLimit = await fetch(`${baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
+        body: JSON.stringify({ prompt: 'a'.repeat(MAX_GENERATE_BODY_BYTES) }),
+      });
+      assert.equal(overLimit.status, 413);
+      assert.equal(((await overLimit.json()) as { code: string }).code, 'PAYLOAD_TOO_LARGE');
 
       // Malformed JSON -> 400 VALIDATION_ERROR
       const badJsonRes = await fetch(`${baseUrl}/api/generate`, {

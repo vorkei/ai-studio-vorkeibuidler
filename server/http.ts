@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import type { ApiErrorResponse } from '../shared/contracts/schemas.ts';
 import { readBearerToken, verifyIdToken } from './firebaseAuth.ts';
 
@@ -42,4 +42,22 @@ export function logError(where: string, err: unknown): void {
   const { name, status, code } = (err ?? {}) as { name?: unknown; status?: unknown; code?: unknown };
   const parts = [name, status, code].filter(part => typeof part === 'string' || typeof part === 'number');
   console.error(where, parts.join(' ') || 'neznáma chyba');
+}
+
+/** Reads a JSON body up to the limit; otherwise answers the request itself and returns false. */
+export async function readJsonBody(req: Request, res: Response, limit: number): Promise<boolean> {
+  try {
+    await new Promise<void>((resolve, reject) =>
+      express.json({ limit })(req, res, (err?: unknown) => (err ? reject(err) : resolve())),
+    );
+    return true;
+  } catch (err) {
+    const tooLarge = (err as { status?: unknown } | null)?.status === 413;
+    res.status(tooLarge ? 413 : 400).json(
+      tooLarge
+        ? makeError('PAYLOAD_TOO_LARGE', 'Požiadavka alebo priložené súbory presahujú povolenú veľkosť.', false)
+        : makeError('VALIDATION_ERROR', 'Neplatný formát JSON požiadavky.', false),
+    );
+    return false;
+  }
 }

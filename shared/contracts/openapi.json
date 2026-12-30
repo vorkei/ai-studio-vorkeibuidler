@@ -47,7 +47,7 @@
           },
           "dataBase64": {
             "type": "string",
-            "maxLength": 8388608
+            "maxLength": 6990508
           }
         },
         "required": [
@@ -131,7 +131,7 @@
                 },
                 "dataBase64": {
                   "type": "string",
-                  "maxLength": 8388608
+                  "maxLength": 6990508
                 }
               },
               "required": [
@@ -335,7 +335,7 @@
                         },
                         "dataBase64": {
                           "type": "string",
-                          "maxLength": 8388608
+                          "maxLength": 6990508
                         }
                       },
                       "required": [
@@ -643,7 +643,7 @@
                 },
                 "dataBase64": {
                   "type": "string",
-                  "maxLength": 8388608
+                  "maxLength": 6990508
                 }
               },
               "required": [

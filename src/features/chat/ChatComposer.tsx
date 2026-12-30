@@ -29,6 +29,7 @@ import {
 import { useStore } from '../../stores/useAppStore';
 import { MobileBottomSheet } from '../../components/MobileBottomSheet';
 import {
+  attachmentProblem,
   createFileAttachment,
   createTextAttachment,
   formatBytes,
@@ -41,10 +42,7 @@ import { PromptLengthHint } from './PromptLengthHint';
 import { useComposerHeight, useKeyboardState } from './ChatProvider';
 import { useComposerSwipeGestures } from './useComposerSwipeGestures';
 import { MAX_PROMPT_LENGTH, type SubmitIntent } from '../../../shared/contracts';
-import {
-  validateAttachment,
-  validateOutgoingMessage,
-} from '../../services/contracts/validatedClient';
+import { validateOutgoingMessage } from '../../services/contracts/validatedClient';
 
 export interface ComposerPrefill {
   id: number;
@@ -133,6 +131,9 @@ export const ChatComposer = memo(function ChatComposer({
 
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  // Files are read asynchronously, so the limits are checked against the newest list.
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -276,36 +277,40 @@ export const ChatComposer = memo(function ChatComposer({
     });
   }, []);
 
-  const addFiles = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    const created: ComposerAttachment[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const fallbackName = file.type.startsWith('image/')
-        ? `obrazok-${Date.now()}-${i + 1}.png`
-        : `subor-${i + 1}`;
-      const candidate = await createFileAttachment(file, fallbackName);
-      const checked = validateAttachment({
-        id: candidate.id,
-        kind: candidate.kind === 'image' ? 'image' : 'text',
-        name: candidate.name,
-        mimeType: candidate.mimeType,
-        sizeBytes: candidate.sizeBytes,
-        previewUrl: candidate.objectUrl,
-        textContent: candidate.textContent,
-      });
-      if (!checked.ok) {
+  /** Adds what fits; the first thing that does not is named. Returns how many were added. */
+  const addAttachments = useCallback((candidates: ComposerAttachment[]): number => {
+    let next = attachmentsRef.current;
+    let problem: string | null = null;
+    for (const candidate of candidates) {
+      const found = attachmentProblem([...next, candidate]);
+      if (found) {
+        problem ??= found;
         revokeAttachmentUrl(candidate);
-        setValidationError(checked.message);
-        continue;
+      } else {
+        next = [...next, candidate];
       }
-      setValidationError(null);
-      created.push(candidate);
     }
-    if (created.length > 0) {
-      setAttachments(prev => [...prev, ...created]);
-    }
+    const added = next.length - attachmentsRef.current.length;
+    attachmentsRef.current = next;
+    setAttachments(next);
+    setValidationError(problem);
+    return added;
   }, []);
+
+  const addFiles = useCallback(
+    async (files: File[]) => {
+      const candidates = await Promise.all(
+        files.map((file, i) =>
+          createFileAttachment(
+            file,
+            file.type.startsWith('image/') ? `obrazok-${Date.now()}-${i + 1}.png` : `subor-${i + 1}`,
+          ),
+        ),
+      );
+      return candidates.length > 0 ? addAttachments(candidates) : 0;
+    },
+    [addAttachments],
+  );
 
   const handleFileChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -321,24 +326,11 @@ export const ChatComposer = memo(function ChatComposer({
     (text: string): boolean => {
       textFileCounterRef.current += 1;
       const att = createTextAttachment(text, textFileCounterRef.current);
-      const checked = validateAttachment({
-        id: att.id,
-        kind: 'text',
-        name: att.name,
-        mimeType: att.mimeType,
-        sizeBytes: att.sizeBytes,
-        textContent: att.textContent,
-      });
-      if (!checked.ok) {
-        setValidationError(checked.message);
-        return false;
-      }
-      setValidationError(null);
-      setAttachments(prev => [...prev, att]);
+      if (addAttachments([att]) === 0) return false;
       flashNotice(`Dlhý text bol vložený ako ${att.name}.`);
       return true;
     },
-    [flashNotice],
+    [addAttachments, flashNotice],
   );
 
   const handlePaste = useCallback(
@@ -355,12 +347,9 @@ export const ChatComposer = memo(function ChatComposer({
       }
       if (imageFiles.length > 0) {
         e.preventDefault();
-        void addFiles(imageFiles);
-        flashNotice(
-          imageFiles.length === 1
-            ? 'Obrázok pridaný ako príloha.'
-            : `${imageFiles.length} obrázky pridané ako prílohy.`,
-        );
+        void addFiles(imageFiles).then(added => {
+          if (added > 0) flashNotice(added === 1 ? 'Obrázok pridaný ako príloha.' : `Pridané obrázky: ${added}.`);
+        });
         return;
       }
 

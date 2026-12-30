@@ -5,7 +5,7 @@ import {
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
-import { logError, makeError, requireUser } from './http.ts';
+import { logError, makeError, readJsonBody, requireUser } from './http.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -25,6 +25,8 @@ const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_SCOPE = 'repo read:user';
+/** The whole exported project in one request. */
+const MAX_PUSH_BODY_BYTES = 12 * 1024 * 1024;
 
 const BASE_COOKIE_OPTIONS = {
   httpOnly: true,
@@ -364,6 +366,7 @@ export function registerGitHubRoutes(app: Express): void {
   app.post('/api/github/push', signedIn(async (req, res, uid) => {
     const session = await requireGitHub(req, res, uid);
     if (!session) return;
+    if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
 
     const parsed = GitHubPushRequestSchema.safeParse(req.body);
     if (!parsed.success) {
