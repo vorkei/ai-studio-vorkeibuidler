@@ -497,6 +497,26 @@ export async function runAiTests() {
     assert.doesNotMatch(plan.last, /oddeľovač/i);
   });
 
+  suite.test('the input goes from the most stable part to the newest, so the cache can be used', async () => {
+    const ask = async (prompt: string, title: string) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        intent: 'code',
+        prompt,
+        projectTitle: title,
+        currentHtml: PAGE,
+        decisions: 'Ceny s DPH.',
+        history: [{ role: 'user', content: 'staršia správa' }, { role: 'assistant', content: 'hotovo' }],
+        attachments: [{ id: 'a', kind: 'text', name: 'cennik.txt', mimeType: 'text/plain', sizeBytes: 4, textContent: '10 €' }],
+      });
+      return requests[0].input.map(part => part.text ?? '');
+    };
+    const first = await ask('Pridaj filter', 'Salón');
+    const order = ['Ceny s DPH.', '<h1>Úlohy</h1>', 'staršia správa', '10 €', 'Pridaj filter', 'Režim:'];
+    assert.deepEqual(order.map(text => first.findIndex(part => part.includes(text))), [0, 1, 2, 3, 4, 5]);
+    const second = await ask('Zmeň písmo', 'Kaderníctvo');
+    assert.deepEqual(second.slice(0, 4), first.slice(0, 4), 'a new request and a new name change only the end');
+  });
+
   return suite.run();
 }
 

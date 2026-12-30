@@ -21,36 +21,29 @@ type InputPart = { type: 'text'; text: string } | { type: 'image'; mime_type: st
 export function buildModelRequest(data: GenerateRequestContract, markers: OutputMarkers) {
   const hasCurrentHtml = typeof data.currentHtml === 'string' && data.currentHtml.trim().length > 0;
 
-  const sections: string[] = [];
-  if (data.projectTitle?.trim()) sections.push(`Názov projektu: ${data.projectTitle.trim()}`);
-  if (data.decisions) sections.push(`Platné rozhodnutia projektu (pri rozpore platí nižší riadok):\n${data.decisions}`);
+  // From what changes least to what changes most: Google caches the longest beginning it has seen.
+  const input: InputPart[] = [];
+  const say = (text: string) => input.push({ type: 'text', text });
+  if (data.decisions) say(`Platné rozhodnutia projektu (pri rozpore platí nižší riadok):\n${data.decisions}`);
+  if (hasCurrentHtml) say(`Aktuálne HTML aplikácie:\n${data.currentHtml}`);
   if (data.history && data.history.length > 0) {
-    sections.push(
-      'Predchádzajúca konverzácia:\n' +
-        data.history
-          .slice(-6)
-          .map(turn => `${turn.role === 'user' ? 'Používateľ' : 'VORKEI'}: ${turn.content}`)
-          .join('\n'),
-    );
+    const turns = data.history
+      .slice(-6)
+      .map(turn => `${turn.role === 'user' ? 'Používateľ' : 'VORKEI'}: ${turn.content}`);
+    say(`Posledné správy:\n${turns.join('\n')}`);
   }
-  if (hasCurrentHtml) sections.push(`Aktuálne HTML aplikácie (currentHtml):\n${data.currentHtml}`);
   for (const att of data.attachments) {
-    if (att.kind === 'text' && att.textContent) {
-      sections.push(`[Textová príloha: ${att.name}]\n${att.textContent}`);
-    }
-  }
-  if (data.approvedPlan) sections.push(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
-  sections.push(`Aktuálne zadanie používateľa:\n${data.prompt}`);
-
-  const input: InputPart[] = [{ type: 'text', text: sections.join('\n\n') }];
-  for (const att of data.attachments) {
+    if (att.kind === 'text' && att.textContent) say(`[Textová príloha: ${att.name}]\n${att.textContent}`);
     if (att.kind === 'image' && att.dataBase64) {
       input.push({ type: 'image', mime_type: att.mimeType, data: att.dataBase64 });
     }
   }
+  if (data.approvedPlan) say(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
+  const title = data.projectTitle?.trim();
+  say(`${title ? `Názov projektu: ${title}\n\n` : ''}Aktuálne zadanie používateľa:\n${data.prompt}`);
   if (data.intent !== 'plan') {
     const mode = outputMode(data.intent, data.mode === 'deep');
-    input.push({ type: 'text', text: `${mode}\n${formatOutputMarkers(markers)}` });
+    say(`${mode}\n${formatOutputMarkers(markers)}`);
   }
 
   const systemInstruction = systemInstructionFor(data.intent, hasCurrentHtml, Boolean(data.autoRepair));
