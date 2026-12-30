@@ -32,6 +32,8 @@ export function summarize(rows: Row[]) {
     cases: cases.length,
     repeats: new Set(rows.map(row => row.repeat)).size,
     axe: rows.reduce((sum, row) => sum + row.result.axe.length, 0),
+    // Answers saved before the automatic repair existed do not have the number.
+    repairs: rows.reduce((sum, row) => sum + (row.answer.repairs ?? 0), 0),
     p50: quantile(times, 0.5),
     p95: quantile(times, 0.95),
     usd,
@@ -67,6 +69,7 @@ export function writeReport(title: string, rows: Row[]): string {
 ${steps.map(step => `| Bez chyby, ${STEP_NAMES[step]} | ${share(rows.filter(row => row.step === step))} |`).join('\n')}
 | Zadania, kde prešli všetky odpovede (opakovania: ${total.repeats}) | ${total.allRepeatsOk} z ${total.cases} |
 | Vážne nálezy prístupnosti | ${total.axe} |
+| Automatické opravy | ${total.repairs} |
 | Čas odpovede p50 / p95 | ${decimal(total.p50, 1)} s / ${decimal(total.p95, 1)} s |
 | Cena spolu | ${decimal(total.usd)} USD |
 | Cena na jednu bezchybnú odpoveď | ${total.usdPerGood === null ? '–' : `${decimal(total.usdPerGood, 3)} USD`} |

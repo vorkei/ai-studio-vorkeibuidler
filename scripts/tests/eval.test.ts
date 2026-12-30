@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findLostParts, readStructure } from '../../server/appStructure';
+import { healthOf } from '../../src/features/workspace/autoRepair';
 import { numbersIn } from '../eval/actions';
 import { BudgetSpent, liveSource } from '../eval/answers';
 import { CASES } from '../eval/cases';
@@ -55,13 +56,43 @@ export async function runEvalTests() {
     assert.ok((findLostParts(long, page('<p>Krátky text.</p>'))?.shrunkBy ?? 0) > 0.3);
   });
 
+  const fine = async () => healthOf({ status: 'ok', issues: [] });
+
   suite.test('a live run stops before the call that could exceed the budget', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vorkei-eval-'));
     try {
-      const source = liveSource(dir, 'not-a-real-key', 0.01);
+      const source = liveSource(dir, 'not-a-real-key', 0.01, fine);
       const task = { evalCase: CASES[0], step: 'create' as const, repeat: 0, previous: null, history: [] };
       await assert.rejects(source(task), BudgetSpent);
       assert.deepEqual(fs.readdirSync(path.join(dir, 'answers')), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
+  });
+
+  suite.test('a live run repairs an app the way VORKEI does and counts both calls', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vorkei-eval-'));
+    try {
+      const systems: string[] = [];
+      const source = liveSource(
+        dir,
+        'not-a-real-key',
+        5,
+        async html =>
+          healthOf({ status: 'issues', issues: html === 'v1' ? [{ kind: 'crash', label: 'x', widths: [360] }] : [] }),
+        async (_key, model) => {
+          systems.push(String(model.request.system_instruction));
+          const tokens = { input: 1, cached: 0, output: 2, thought: 3 };
+          return { html: `v${systems.length}`, text: '', error: null, ms: 0, usd: 0.1, repairs: 0, tokens };
+        },
+      );
+      const task = { evalCase: CASES[0], step: 'create' as const, repeat: 0, previous: null, history: [] };
+      const answer = await source(task);
+      assert.deepEqual([answer.html, answer.repairs, answer.tokens.output], ['v2', 1, 4]);
+      assert.ok(Math.abs(answer.usd - 0.2) < 1e-9);
+      assert.match(systems[1], /strojovo vymenované/);
+      await source(task);
+      assert.equal(systems.length, 2, 'a saved answer is not paid for again');
     } finally {
       fs.rmSync(dir, { recursive: true });
     }
@@ -79,7 +110,7 @@ export async function runEvalTests() {
       category: 'nástroj',
       repeat,
       step: 'create',
-      answer: { error: null, ms: 1_000 * (repeat + 1), usd: 0.1, tokens: { input: 0, cached: 0, output: 0, thought: 0 } },
+      answer: { error: null, ms: 1_000 * (repeat + 1), usd: 0.1, repairs: 0, tokens: { input: 0, cached: 0, output: 0, thought: 0 } },
       result: { complete: true, errors: [], layout: [], action: ok ? null : 'nejde', lost: [], axe: [], ok },
     });
     const total = summarize([row('a', 0, true), row('a', 1, true), row('b', 0, true), row('b', 1, false)]);

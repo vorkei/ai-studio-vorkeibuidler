@@ -65,9 +65,10 @@ function chooseSource(): Source {
   const output = calls * (EXPECTED.appTokens + EXPECTED.thinkingTokens);
   const input = calls * EXPECTED.promptTokens + (calls - creates) * EXPECTED.appTokens;
   const expected = input * PRICE_USD.input + output * PRICE_USD.output;
-  const most = (calls * estimateReservation(60_000, 0)) / 1e6;
+  // Every answer may need one automatic repair.
+  const most = (2 * calls * estimateReservation(60_000, 0)) / 1e6;
   console.log(
-    `Živý model: ${calls} volaní. Odhad ${expected.toFixed(2)} USD, najviac ${most.toFixed(2)} USD, keby každá odpoveď využila celý limit výstupu.`,
+    `Živý model: ${calls} volaní a najviac toľko isto automatických opráv. Odhad bez opráv ${expected.toFixed(2)} USD, najviac ${most.toFixed(2)} USD, keby každá odpoveď potrebovala opravu a využila celý limit výstupu.`,
   );
   const maxUsd = Number(values['max-usd']);
   if (!values['confirm-live'] || !(maxUsd > 0)) {
@@ -76,7 +77,7 @@ function chooseSource(): Source {
   }
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) fail('Chýba GEMINI_API_KEY v prostredí.');
-  return liveSource(dir, apiKey, maxUsd);
+  return liveSource(dir, apiKey, maxUsd, html => lab.health(html));
 }
 
 const source = chooseSource();
@@ -92,7 +93,7 @@ async function runOne(evalCase: (typeof CASES)[number], repeat: number): Promise
   for (const step of steps) {
     if (step !== 'create' && !previous) {
       const tokens = { input: 0, cached: 0, output: 0, thought: 0 };
-      const answer = { error: 'chýba verzia na úpravu', ms: 0, usd: 0, tokens };
+      const answer = { error: 'chýba verzia na úpravu', ms: 0, usd: 0, repairs: 0, tokens };
       rows.push({ ...row, step, answer, result: failedMeasurement('nebolo čo upraviť, tvorba sa nepodarila') });
       continue;
     }

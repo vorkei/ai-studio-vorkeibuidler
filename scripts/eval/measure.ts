@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite';
 import type { PreviewCheckResult } from '../../src/features/workspace/previewCheck.ts';
+import { healthOf, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
 import { findLostParts } from '../../server/appStructure.ts';
 import { App, CheckFailed } from './actions.ts';
 import type { EvalCase, Step } from './cases.ts';
@@ -103,7 +104,11 @@ export class Lab {
       // Playwright's block adds its own script to every page, and that one fails in the sandbox.
       serviceWorkers: 'allow',
     });
-    context.on('weberror', error => errors.add(`chyba v kóde: ${error.error().message.slice(0, 200)}`));
+    context.on('weberror', error => {
+      const { message } = error.error();
+      // The browser says this when the check changes the width; the app did nothing wrong.
+      if (!message.startsWith('ResizeObserver loop')) errors.add(`chyba v kóde: ${message.slice(0, 200)}`);
+    });
     context.on('console', message => {
       if (message.type() === 'error') errors.add(`konzola: ${message.text().slice(0, 200)}`);
     });
@@ -131,20 +136,34 @@ export class Lab {
     }
   }
 
-  private async checkLayout(context: BrowserContext, html: string): Promise<string[]> {
+  /** What the app itself would find out about a new version, before it asks AI for a repair. */
+  async health(html: string): Promise<AppHealth> {
+    const context = await this.browser.newContext({ locale: 'sk-SK', serviceWorkers: 'allow' });
+    try {
+      return healthOf((await this.preview(context, html)).result);
+    } finally {
+      await context.close();
+    }
+  }
+
+  private async preview(context: BrowserContext, html: string) {
     const page = await context.newPage();
     try {
       await page.goto(`${this.address}/workshop`);
-      const { result, sentences } = await page.evaluate(async source => {
+      return await page.evaluate(async source => {
         const address = '/src/features/workspace/previewCheck.ts';
         const check = (await import(address)) as typeof import('../../src/features/workspace/previewCheck.ts');
         const found: PreviewCheckResult = await check.checkPreview(source);
         return { result: found, sentences: found.issues.map(check.describeIssue) };
       }, html);
-      return result.status === 'not-tested' ? [`náhľad sa nedal skontrolovať: ${result.reason}`] : sentences;
     } finally {
       await page.close();
     }
+  }
+
+  private async checkLayout(context: BrowserContext, html: string): Promise<string[]> {
+    const { result, sentences } = await this.preview(context, html);
+    return result.status === 'not-tested' ? [`náhľad sa nedal skontrolovať: ${result.reason}`] : sentences;
   }
 
   private async checkAccessibility(context: BrowserContext, address: string, html: string): Promise<string[]> {

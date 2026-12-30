@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOutputMarkers } from '../../server/generatedHtml.ts';
+import { createOutputMarkers, type OutputMarkers } from '../../server/generatedHtml.ts';
 import { runGeneration, type GenerationOutcome } from '../../server/generation.ts';
-import { buildModelRequest } from '../../server/modelRequest.ts';
+import { buildModelRequest, type ModelRequest } from '../../server/modelRequest.ts';
 import { estimateReservation } from '../../server/usageLimits.ts';
 import { GenerateRequestSchema, type GenerateRequestContract } from '../../shared/contracts/schemas.ts';
+import { improveVersion, REPAIRS_BY_MODE, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
+import { repairPrompt } from '../../src/features/workspace/previewCheck.ts';
 import type { EvalCase, Step } from './cases.ts';
 import { REFERENCE_APPS } from './referenceApps.ts';
 
@@ -16,8 +18,12 @@ export interface Answer {
   error: string | null;
   ms: number;
   usd: number;
+  /** How many times the automatic check asked for a repair. */
+  repairs: number;
   tokens: GenerationOutcome['tokens'];
 }
+
+const NO_TOKENS = { input: 0, cached: 0, output: 0, thought: 0 };
 
 export interface Task {
   evalCase: EvalCase;
@@ -42,7 +48,8 @@ export const referenceSource: Source = async ({ evalCase, step }) => ({
   error: null,
   ms: 0,
   usd: 0,
-  tokens: { input: 0, cached: 0, output: 0, thought: 0 },
+  repairs: 0,
+  tokens: NO_TOKENS,
 });
 
 export function replaySource(dir: string): Source {
@@ -65,10 +72,63 @@ export const requestFor = ({ evalCase, step, previous, history }: Task): Generat
     history,
   });
 
-/** Calls the real model. Answers are saved at once, so an interrupted run goes on where it stopped. */
-export function liveSource(dir: string, apiKey: string, maxUsd: number): Source {
+/** One paid call. It is never called without the budget check in `liveSource`. */
+async function askModel(apiKey: string, model: ModelRequest, markers: OutputMarkers): Promise<Answer> {
+  const answer: Answer = { html: null, text: '', error: null, ms: 0, usd: 0, repairs: 0, tokens: { ...NO_TOKENS } };
+  const outcome = await runGeneration({
+    apiKey,
+    intent: 'code',
+    markers,
+    model,
+    signal: new AbortController().signal,
+    send: event => {
+      if (event.type === 'text') answer.text += event.delta;
+      else if (event.type === 'html') answer.html = event.html;
+      else if (event.type === 'error') answer.error = event.error.message;
+    },
+  });
+  answer.usd = outcome.cost / 1e6;
+  answer.tokens = outcome.tokens;
+  // A call that Google refused says nothing about the quality, so it is not saved as an answer.
+  if (outcome.refusedByGoogle) throw new Error(`Google volanie odmietol: ${answer.error}`);
+  return answer;
+}
+
+export type Ask = typeof askModel;
+
+/**
+ * Calls the real model and repairs the answer the way the app does. Answers are saved at once, so an
+ * interrupted run goes on where it stopped.
+ */
+export function liveSource(
+  dir: string,
+  apiKey: string,
+  maxUsd: number,
+  check: (html: string) => Promise<AppHealth>,
+  ask: Ask = askModel,
+): Source {
   let spent = 0;
   let reserved = 0;
+  const askWithinBudget = async (request: GenerateRequestContract) => {
+    const markers = createOutputMarkers();
+    const model = buildModelRequest(request, markers);
+    const most = estimateReservation(model.inputChars, model.imageCount) / 1e6;
+    if (spent + reserved + most > maxUsd) {
+      throw new BudgetSpent(`Ďalšie volanie by mohlo prekročiť strop ${maxUsd} USD (minuté ${spent.toFixed(2)} USD).`);
+    }
+    reserved += most;
+    // Without a result nobody knows the price, so the whole estimate counts as spent.
+    let cost = most;
+    try {
+      const answer = await ask(apiKey, model, markers);
+      cost = answer.usd;
+      return answer;
+    } finally {
+      reserved -= most;
+      spent += cost;
+    }
+  };
+
   fs.mkdirSync(path.join(dir, 'answers'), { recursive: true });
   return async task => {
     const file = answerFile(dir, task);
@@ -77,42 +137,29 @@ export function liveSource(dir: string, apiKey: string, maxUsd: number): Source 
       spent += saved.usd;
       return saved;
     }
-    const markers = createOutputMarkers();
-    const model = buildModelRequest(requestFor(task), markers);
-    const most = estimateReservation(model.inputChars, model.imageCount) / 1e6;
-    if (spent + reserved + most > maxUsd) {
-      throw new BudgetSpent(`Ďalšie volanie by mohlo prekročiť strop ${maxUsd} USD (minuté ${spent.toFixed(2)} USD).`);
-    }
-    reserved += most;
-    const answer: Answer = {
-      html: null,
-      text: '',
-      error: null,
-      ms: 0,
-      usd: 0,
-      tokens: { input: 0, cached: 0, output: 0, thought: 0 },
-    };
     const startedAt = performance.now();
-    try {
-      const outcome = await runGeneration({
-        apiKey,
-        intent: 'code',
-        markers,
-        model,
-        signal: new AbortController().signal,
-        send: event => {
-          if (event.type === 'text') answer.text += event.delta;
-          else if (event.type === 'html') answer.html = event.html;
-          else if (event.type === 'error') answer.error = event.error.message;
+    const request = requestFor(task);
+    const answer = await askWithinBudget(request);
+    if (answer.html) {
+      const improved = await improveVersion(answer.html, REPAIRS_BY_MODE[request.mode], {
+        check,
+        repair: async (html, issues) => {
+          const repaired = await askWithinBudget({
+            ...request,
+            prompt: repairPrompt(issues),
+            currentHtml: html,
+            history: undefined,
+            autoRepair: true,
+          });
+          answer.usd += repaired.usd;
+          for (const key of ['input', 'cached', 'output', 'thought'] as const) {
+            answer.tokens[key] += repaired.tokens[key];
+          }
+          return repaired.html;
         },
       });
-      answer.usd = outcome.cost / 1e6;
-      answer.tokens = outcome.tokens;
-      // A call that Google refused says nothing about the quality, so it is not saved as an answer.
-      if (outcome.refusedByGoogle) throw new Error(`Google volanie odmietol: ${answer.error}`);
-    } finally {
-      reserved -= most;
-      spent += answer.usd;
+      answer.html = improved.html;
+      answer.repairs = improved.attempts;
     }
     answer.ms = Math.round(performance.now() - startedAt);
     fs.writeFileSync(file, JSON.stringify(answer, null, 1));
