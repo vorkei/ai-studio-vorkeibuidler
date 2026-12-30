@@ -31,6 +31,7 @@ import {
   resolveExportSnapshotData,
   slugifyProjectName,
 } from '../services/export/projectExport';
+import { fetchWithIdToken } from '../services/auth';
 import { useOnline } from '../services/useOnline';
 import { useStore } from '../stores/useAppStore';
 import { MobileBottomSheet } from './MobileBottomSheet';
@@ -111,7 +112,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
   const fetchRepos = useCallback(async () => {
     setReposLoading(true);
     try {
-      const resp = await fetch('/api/github/repos', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/repos', { credentials: 'include' });
       if (!resp.ok) {
         setRepos([]);
         return;
@@ -135,7 +136,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     if (!online) return;
     setGhLoadingStatus(true);
     try {
-      const resp = await fetch('/api/github/status', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/status', { credentials: 'include' });
       if (!resp.ok) {
         setGhStatus(null);
         return;
@@ -260,7 +261,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     setPushResult(null);
     setBusyAction('connect');
     try {
-      const resp = await fetch('/api/github/url', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/url', { credentials: 'include' });
       if (!resp.ok) {
         let msg = 'Nepodarilo sa spustiť pripojenie ku GitHubu.';
         try {
@@ -302,10 +303,11 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     setPushResult(null);
     setBusyAction('disconnect');
     try {
-      await fetch('/api/github/disconnect', {
+      const resp = await fetchWithIdToken('/api/github/disconnect', {
         method: 'POST',
         credentials: 'include',
       });
+      if (!resp.ok) throw new Error('disconnect failed');
       setRepos([]);
       setSelectedRepoFullName('');
       await fetchStatus();
@@ -359,7 +361,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         kind: resolved.kind,
       });
 
-      const resp = await fetch('/api/github/push', {
+      const resp = await fetchWithIdToken('/api/github/push', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

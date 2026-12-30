@@ -220,7 +220,9 @@ export async function runApiTests() {
     try {
       await withEphemeralServer(async baseUrl => {
         // Status never leaks secrets or access tokens
-        const statusRes = await fetch(`${baseUrl}/api/github/status`);
+        setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
+        const signedIn = { Authorization: 'Bearer test' };
+        const statusRes = await fetch(`${baseUrl}/api/github/status`, { headers: signedIn });
         assert.equal(statusRes.status, 200);
         const statusRaw = await statusRes.text();
         const statusJson = JSON.parse(statusRaw) as Record<string, unknown>;
@@ -231,7 +233,7 @@ export async function runApiTests() {
         assert.ok(!('clientSecret' in statusJson));
 
         // Repos requires authentication
-        const reposRes = await fetch(`${baseUrl}/api/github/repos`);
+        const reposRes = await fetch(`${baseUrl}/api/github/repos`, { headers: signedIn });
         assert.equal(reposRes.status, 401);
         const reposBody = (await reposRes.json()) as { ok: boolean; code: string };
         assert.equal(reposBody.ok, false);
@@ -253,6 +255,7 @@ export async function runApiTests() {
         const validOriginPushRes = await fetch(`${baseUrl}/api/github/push`, {
           method: 'POST',
           headers: {
+            ...signedIn,
             Origin: 'https://vorkei.test',
             'Content-Type': 'application/json',
           },

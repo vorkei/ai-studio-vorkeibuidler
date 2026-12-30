@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
+import { getServerStore } from './store.ts';
+import { decryptSecret, encryptSecret } from './tokenCrypto.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_SESSIONS = 5000;
 
 export interface GitHubSessionUser {
   login: string;
@@ -11,26 +11,15 @@ export interface GitHubSessionUser {
   avatarUrl?: string;
 }
 
-interface PendingStateEntry {
-  nonceHash: string;
-  expiresAt: number;
-}
-
-export interface GitHubSessionEntry {
+export interface GitHubSession {
   accessToken: string;
   user: GitHubSessionUser;
-  expiresAt: number;
 }
 
 const globalStore = globalThis as typeof globalThis & {
-  __vorkeiOAuthPendingStates?: Map<string, PendingStateEntry>;
-  __vorkeiOAuthSessions?: Map<string, GitHubSessionEntry>;
   __vorkeiEphemeralSessionSecret?: string;
   __vorkeiSessionSecretWarned?: boolean;
 };
-
-const pendingStates = (globalStore.__vorkeiOAuthPendingStates ??= new Map());
-const sessions = (globalStore.__vorkeiOAuthSessions ??= new Map());
 
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
@@ -136,81 +125,87 @@ export function verifySessionCookieValue(cookieValue: string | undefined): strin
   return sessionId;
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
-  const now = Date.now();
-  for (const [key, entry] of pendingStates.entries()) {
-    if (entry.expiresAt <= now) pendingStates.delete(key);
-  }
-  while (pendingStates.size >= MAX_PENDING_STATES) {
-    const oldestKey = pendingStates.keys().next().value;
-    if (!oldestKey) break;
-    pendingStates.delete(oldestKey);
-  }
+const stateKey = (state: string) => `githubState:${sha256Hex(state)}`;
+const sessionKey = (sessionId: string) => `githubSession:${sha256Hex(sessionId)}`;
+
+/** Starts a GitHub sign-in for one account. The state works once and only with the browser's nonce. */
+export async function createOAuthState(uid: string): Promise<{ state: string; nonce: string }> {
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
-  pendingStates.set(state, {
+  await getServerStore().set(stateKey(state), {
+    uid,
     nonceHash: sha256Hex(nonce),
-    expiresAt: now + STATE_TTL_MS,
+    expiresAt: Date.now() + STATE_TTL_MS,
   });
   return { state, nonce };
 }
 
-export function consumeOAuthState(
+/** Returns the account that started the sign-in, or null when the attempt is not valid. */
+export async function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
-): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState); // Single-use
-  if (entry.expiresAt <= Date.now()) return false;
+): Promise<string | null> {
+  if (!incomingState || !cookieNonce) return null;
+  const key = stateKey(incomingState);
+  // Reading and deleting in one transaction lets only one of two parallel callbacks through.
+  const entry = await getServerStore().transact([key], ([doc]) => ({
+    result: doc,
+    writes: { [key]: null },
+  }));
+  if (!entry || typeof entry['uid'] !== 'string') return null;
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const expectedBuf = Buffer.from(String(entry['nonceHash']), 'utf8');
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+  const matches =
+    expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return matches ? entry['uid'] : null;
 }
 
-export function saveGitHubSession(
-  sessionId: string,
+/** Stores the encrypted GitHub token for the account and returns the signed cookie value. */
+export async function saveGitHubSession(
+  uid: string,
   accessToken: string,
   user: GitHubSessionUser,
-): void {
-  const now = Date.now();
-  for (const [key, entry] of sessions.entries()) {
-    if (entry.expiresAt <= now) sessions.delete(key);
-  }
-  while (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (!oldestKey) break;
-    sessions.delete(oldestKey);
-  }
-  sessions.set(sessionId, {
-    accessToken,
-    user,
-    expiresAt: now + SESSION_TTL_MS,
+): Promise<string> {
+  const sessionId = crypto.randomBytes(32).toString('hex');
+  const key = sessionKey(sessionId);
+  await getServerStore().set(key, {
+    uid,
+    token: encryptSecret(accessToken, getSessionSigningSecret(), `${uid}|${key}`),
+    login: user.login,
+    name: user.name ?? null,
+    avatarUrl: user.avatarUrl ?? null,
+    expiresAt: Date.now() + SESSION_TTL_MS,
   });
+  return signSessionCookieValue(sessionId);
 }
 
-export function getGitHubSession(cookieValue: string | undefined): GitHubSessionEntry | null {
+/** `foreign` means that the cookie in this browser belongs to another VORKEI account. */
+export async function getGitHubSession(
+  cookieValue: string | undefined,
+  uid: string,
+): Promise<GitHubSession | 'none' | 'foreign'> {
   const sessionId = verifySessionCookieValue(cookieValue);
-  if (!sessionId) return null;
-  const entry = sessions.get(sessionId);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
-    return null;
-  }
-  return entry;
+  if (!sessionId) return 'none';
+  const key = sessionKey(sessionId);
+  const entry = await getServerStore().get(key);
+  if (!entry) return 'none';
+  if (entry['uid'] !== uid) return 'foreign';
+  const accessToken = decryptSecret(String(entry['token']), getSessionSigningSecret(), `${uid}|${key}`);
+  if (!accessToken) return 'none';
+  return {
+    accessToken,
+    user: {
+      login: String(entry['login']),
+      name: typeof entry['name'] === 'string' ? entry['name'] : null,
+      ...(typeof entry['avatarUrl'] === 'string' ? { avatarUrl: entry['avatarUrl'] } : {}),
+    },
+  };
 }
 
-export function deleteGitHubSession(cookieValue: string | undefined): void {
+export async function deleteGitHubSession(cookieValue: string | undefined): Promise<void> {
   const sessionId = verifySessionCookieValue(cookieValue);
-  if (sessionId) {
-    sessions.delete(sessionId);
-  }
+  if (sessionId) await getServerStore().set(sessionKey(sessionId), null);
 }
 
 export function renderOAuthCallbackHtml(

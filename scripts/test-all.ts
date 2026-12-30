@@ -4,6 +4,7 @@ import { runPwaTests } from './tests/pwa.test';
 import { runFirestoreTests } from './tests/firestore.test';
 import { runPersistenceTests } from './tests/persistence.test';
 import { runApiTests } from './tests/api.test';
+import { runGitHubTests } from './tests/github.test';
 import { runAiTests } from './tests/ai.test';
 import { runSecurityTests } from './tests/security.test';
 import { runLoadTests } from './tests/load.test';
@@ -19,6 +20,7 @@ async function main() {
     runFirestoreTests,
     runPersistenceTests,
     runApiTests,
+    runGitHubTests,
     runAiTests,
     runSecurityTests,
     runLoadTests,

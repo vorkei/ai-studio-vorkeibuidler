@@ -133,16 +133,16 @@ export async function runSecurityTests() {
     );
   });
 
-  suite.test('OAuth state is single-use with nonce binding, session verification fails closed, and callback escapes HTML', () => {
-    const { state, nonce } = createOAuthState();
-    assert.equal(consumeOAuthState(state, 'wrong_nonce'), false);
+  suite.test('OAuth state is single-use with nonce binding, session verification fails closed, and callback escapes HTML', async () => {
+    const { state, nonce } = await createOAuthState('user-1');
+    assert.equal(await consumeOAuthState(state, 'wrong_nonce'), null);
 
     // State was consumed on first attempt (single-use anti-replay).
-    assert.equal(consumeOAuthState(state, nonce), false);
+    assert.equal(await consumeOAuthState(state, nonce), null);
 
-    const second = createOAuthState();
-    assert.equal(consumeOAuthState(second.state, second.nonce), true);
-    assert.equal(consumeOAuthState(second.state, second.nonce), false);
+    const second = await createOAuthState('user-1');
+    assert.equal(await consumeOAuthState(second.state, second.nonce), 'user-1');
+    assert.equal(await consumeOAuthState(second.state, second.nonce), null);
 
     assert.equal(verifySessionCookieValue(undefined), null);
     assert.equal(verifySessionCookieValue('tampered.value'), null);

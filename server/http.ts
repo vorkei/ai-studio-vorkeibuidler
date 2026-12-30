@@ -33,3 +33,13 @@ export async function requireUser(req: Request, res: Response, signInMessage: st
   );
   return null;
 }
+
+/**
+ * Logs only the kind of a failure. Messages of foreign services can carry request text, tokens or
+ * e-mails, so they never reach the log.
+ */
+export function logError(where: string, err: unknown): void {
+  const { name, status, code } = (err ?? {}) as { name?: unknown; status?: unknown; code?: unknown };
+  const parts = [name, status, code].filter(part => typeof part === 'string' || typeof part === 'number');
+  console.error(where, parts.join(' ') || 'neznáma chyba');
+}
