@@ -252,6 +252,8 @@ export const GenerateRequestSchema = z.object({
     .optional(),
   mode: GenerationModeSchema.default('balanced'),
   intent: SubmitIntentSchema.default('auto'),
+  /** Repairs only the faults listed in the prompt by the automatic check. */
+  autoRepair: z.boolean().optional(),
   currentHtml: z.string().max(MAX_CURRENT_HTML_BYTES, 'Aktuálne HTML presahuje limit 500 KB.').nullable().optional(),
   history: z.array(GenerateHistoryTurnSchema).max(20).optional(),
   attachments: z

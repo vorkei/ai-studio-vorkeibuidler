@@ -86,6 +86,7 @@ export function Workspace() {
   const tab = useStore(s => s.tab);
   const generating = useStore(s => s.generating);
   const streamingPhase = useStore(s => s.streamingPhase);
+  const checkup = useStore(s => s.checkup);
   const cancelGeneration = useStore(s => s.cancelGeneration);
   const goHome = useStore(s => s.goHome);
   const manualSnapshot = useStore(s => s.manualSnapshot);
@@ -279,6 +280,13 @@ export function Workspace() {
     setRuntimeError(null);
     setCheckResult(null);
   }, [html]);
+
+  // After the effect above, so the faults of the version that has just opened stay on the screen.
+  useEffect(() => {
+    if (checkup && checkup.snapshotId === liveId && !viewing) {
+      setCheckResult({ status: 'issues', issues: checkup.issues });
+    }
+  }, [checkup, liveId, viewing, html]);
 
   useEffect(() => {
     return () => {

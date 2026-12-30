@@ -1,7 +1,7 @@
 import type { Interactions } from '@google/genai';
 import type { GenerateRequestContract, GenerationMode } from '../shared/contracts/schemas.ts';
 import { formatOutputMarkers, type OutputMarkers } from './generatedHtml.ts';
-import { buildSystemInstruction } from './prompts.ts';
+import { REPAIR_INSTRUCTION, buildSystemInstruction } from './prompts.ts';
 import { MAX_OUTPUT_TOKENS } from './usageLimits.ts';
 
 const MODEL_NAME = 'gemini-helium';
@@ -49,7 +49,8 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
   }
   if (data.intent !== 'plan') input.push({ type: 'text', text: formatOutputMarkers(markers) });
 
-  const systemInstruction = buildSystemInstruction(hasCurrentHtml, data.intent);
+  const systemInstruction =
+    data.autoRepair && hasCurrentHtml ? REPAIR_INSTRUCTION : buildSystemInstruction(hasCurrentHtml, data.intent);
   const request = {
     model: MODEL_NAME,
     input,

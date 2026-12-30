@@ -51,6 +51,8 @@ import {
   mergeWorkspaces,
   settleWithin,
 } from '../services/persistence/reconcile';
+import type { PreviewIssue } from '../features/workspace/previewCheck';
+import { checkNewVersion } from './versionCheckup';
 import { readGenerateStream } from '../services/generateStream';
 import { fetchWithIdToken } from '../services/auth';
 import {
@@ -165,6 +167,8 @@ export interface AppState {
   loadingSnapshotBodyId: string | null;
   /** Saves the text typed in an open code editor as a version; null when nothing is unsaved. */
   saveOpenEditor: (() => boolean) | null;
+  /** Faults that the automatic check found and AI did not repair. */
+  checkup: { snapshotId: string; issues: PreviewIssue[] } | null;
 
   /* UI menus & panels */
   settingsOpen: boolean;
@@ -211,6 +215,8 @@ export interface AppState {
   generateInNewProject: (prompt: string, kind?: AppKind, attachments?: ComposerAttachment[]) => Promise<void>;
   setSaveOpenEditor: (save: (() => boolean) | null) => void;
   createSnapshot: (kind: string, prompt: string, html: string) => Snapshot;
+  /** Makes a new version from AI the live one and opens it. */
+  showVersion: (snapshot: Snapshot) => void;
   manualSnapshot: () => void;
   saveEditedCode: (html: string, promptNote?: string, files?: VfsFile[]) => Snapshot | null;
   viewSnapshot: (id: string) => void;
@@ -274,6 +280,7 @@ function writeSavedSubmitIntent(intent: SubmitIntent): void {
 }
 
 let activeGenerationAbort: AbortController | null = null;
+let activeCheckup: AbortController | null = null;
 /** Parts of the last question that are not in the conversation; needed to send it again. */
 let lastRequest: {
   messageId: string;
@@ -498,6 +505,7 @@ export const useStore = create<AppState>((set, get) => ({
   loadingOlderSnapshots: false,
   loadingSnapshotBodyId: null,
   saveOpenEditor: null,
+  checkup: null,
 
   settingsOpen: false,
   mobileSidebarOpen: false,
@@ -587,11 +595,13 @@ export const useStore = create<AppState>((set, get) => ({
   newProject: () => {
     cancelCloudDraftTimer();
     resetCloudCursors();
+    activeCheckup?.abort();
     if (activeGenerationAbort) {
       activeGenerationAbort.abort();
       activeGenerationAbort = null;
     }
     set({
+      checkup: null,
       localVersion: null,
       lastSavedAt: null,
       lastDraftSavedAt: null,
@@ -764,6 +774,7 @@ export const useStore = create<AppState>((set, get) => ({
       clearHomeDraftOnNextSave = true;
     }
 
+    activeCheckup?.abort();
     if (activeGenerationAbort) {
       activeGenerationAbort.abort();
     }
@@ -1019,12 +1030,8 @@ export const useStore = create<AppState>((set, get) => ({
             });
             if (createdSnap) {
               const suggestedTitle = page?.suggestedTitle?.trim();
+              get().showVersion(createdSnap);
               set(state => ({
-                liveHtml: createdSnap.html,
-                liveId: createdSnap.id,
-                viewing: null,
-                vfs: { ...state.vfs, [createdSnap.id]: versionFiles(createdSnap) },
-                tab: 'preview',
                 projectTitle:
                   state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
               }));
@@ -1037,6 +1044,7 @@ export const useStore = create<AppState>((set, get) => ({
               get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
             }
             void get().persistNow();
+            if (createdSnap) startCheckup(createdSnap, assistantMsgId, generationMode);
           } else if (event.type === 'error') {
             receivedError = true;
             failGeneration(event.error.message);
@@ -1108,6 +1116,15 @@ export const useStore = create<AppState>((set, get) => ({
     set({ snapshots: [...s.snapshots, snap] });
     return snap;
   },
+
+  showVersion: snapshot =>
+    set(state => ({
+      liveHtml: snapshot.html,
+      liveId: snapshot.id,
+      viewing: null,
+      vfs: { ...state.vfs, [snapshot.id]: versionFiles(snapshot) },
+      tab: 'preview',
+    })),
 
   manualSnapshot: () => {
     const s = get();
@@ -2266,6 +2283,40 @@ async function rememberDeletedElsewhere(projectId: string, title: string): Promi
   useStore
     .getState()
     .toast(`Projekt „${title}“ bol vymazaný na inom zariadení. Tvoju kópiu nájdeš v Moje projekty.`, 'warn');
+}
+
+/** Checks the new version in the background and lets AI repair what the check finds. */
+function startCheckup(snapshot: Snapshot, messageId: string, mode: GenerationMode): void {
+  activeCheckup?.abort();
+  const controller = new AbortController();
+  activeCheckup = controller;
+  const { epoch } = persistenceScope();
+  const { projectId } = useStore.getState();
+  void checkNewVersion(useStore, snapshot, messageId, mode, {
+    signal: controller,
+    isCurrent: () => {
+      const s = useStore.getState();
+      return (
+        !controller.signal.aborted &&
+        persistenceScope().epoch === epoch &&
+        s.projectId === projectId &&
+        s.liveId === snapshot.id &&
+        !s.saveOpenEditor
+      );
+    },
+    setBusy: busy => {
+      if (busy) {
+        activeGenerationAbort = busy;
+        useStore.setState({ generating: true, streamingPhase: 'code' });
+      } else if (activeGenerationAbort === controller) {
+        activeGenerationAbort = null;
+        useStore.setState({ generating: false, streamingPhase: 'idle' });
+      }
+    },
+  }).finally(() => {
+    const s = useStore.getState();
+    if (persistenceScope().epoch === epoch && s.projectId === projectId) saveProjectActivityMap(projectId, s.messages);
+  });
 }
 
 let deletionsRunning: Promise<void> | null = null;

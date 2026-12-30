@@ -564,6 +564,9 @@
               "auto"
             ]
           },
+          "autoRepair": {
+            "type": "boolean"
+          },
           "currentHtml": {
             "anyOf": [
               {

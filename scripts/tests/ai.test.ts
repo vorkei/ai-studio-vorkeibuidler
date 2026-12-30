@@ -435,6 +435,17 @@ export async function runAiTests() {
     assert.equal(requests.length, 0);
   });
 
+  suite.test('an automatic repair gets its own narrow instruction, only when there is a page to repair', async () => {
+    const ok = (request: ModelRequest): Hop => ({ text: [answer(PAGE)(request)], status: 'completed' });
+    const repair = await generate(ok, { autoRepair: true, currentHtml: PAGE, intent: 'code' });
+    assert.match(repair.requests[0].system_instruction, /^Oprav výlučne strojovo vymenované chyby/);
+    assert.equal(repair.events.at(-1)?.type, 'done');
+    for (const body of [{ currentHtml: PAGE }, { autoRepair: true }]) {
+      const { requests } = await generate(ok, { intent: 'code', ...body });
+      assert.doesNotMatch(requests[0].system_instruction, /strojovo vymenované/);
+    }
+  });
+
   return suite.run();
 }
 
