@@ -352,6 +352,32 @@ export async function runAiTests() {
     assert.ok(!/bryndz|Dôverný|user-1/.test(lines.join('\n')));
   });
 
+  suite.test('each refusal of Google has its own message, and the log does not count money for it', async () => {
+    for (const [httpStatus, message, expected] of [
+      [400, 'API key not valid. Please pass a valid API key.', /platný kľúč GEMINI_API_KEY/],
+      [403, 'Permission denied on resource project.', /platný kľúč GEMINI_API_KEY/],
+      [429, 'Resource has been exhausted (e.g. check quota).', /Limit požiadaviek pre AI službu/],
+      [400, 'Request contains an invalid argument.', /nepodporované dáta/],
+      [500, 'An internal error has occurred.', /nepodarilo dokončiť/],
+    ] as const) {
+      const lines: string[] = [];
+      const original = console.log;
+      console.log = (...parts: unknown[]) => void lines.push(parts.map(String).join(' '));
+      let last: GenerateStreamEvent | undefined;
+      try {
+        last = (await generate(() => ({ httpStatus, message }))).events.at(-1);
+      } finally {
+        console.log = original;
+      }
+      assert.ok(last?.type === 'error', message);
+      assert.match(last.error.message, expected, message);
+      assert.ok(!last.error.message.includes(message), 'slová Googlu nepatria človeku');
+      const record = lines.find(text => text.startsWith('[api/generate] {"result"'));
+      assert.ok(record, message);
+      assert.equal((JSON.parse(record.slice('[api/generate] '.length)) as { usd: number }).usd, 0, message);
+    }
+  });
+
   suite.test('a silent stream stays open and is never compressed', async () => {
     await withEnv({ SSE_HEARTBEAT_MS: '20' }, async () => {
       const { events, raw, encoding } = await generate(
