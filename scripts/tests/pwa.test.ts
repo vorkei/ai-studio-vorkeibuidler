@@ -60,12 +60,13 @@ export async function runPwaTests() {
     assert.ok(cfg.includes('identitytoolkit'), 'Expected Firebase Auth excluded from SW cache');
   });
 
-  suite.test('Built dist/manifest.webmanifest and dist/sw.js obey security rules when dist exists', () => {
+  suite.test('Built dist/manifest.webmanifest and dist/sw.js obey security rules', () => {
     const distManifest = path.resolve(ROOT, 'dist/manifest.webmanifest');
     const distSw = path.resolve(ROOT, 'dist/sw.js');
-    if (!fs.existsSync(distManifest) || !fs.existsSync(distSw)) {
-      return; // Production build verification runs in final verification step.
-    }
+    assert.ok(
+      fs.existsSync(distManifest) && fs.existsSync(distSw),
+      'Chýba produkčné zostavenie v dist/. Najprv spusti: npm run build',
+    );
     const manifest = JSON.parse(fs.readFileSync(distManifest, 'utf8')) as Record<string, unknown>;
     assert.equal(manifest.name, 'VORKEI');
     assert.equal(manifest.theme_color, '#070708');
