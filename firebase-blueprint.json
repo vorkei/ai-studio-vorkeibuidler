@@ -113,7 +113,12 @@
         "content": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4000
+          "maxLength": 40000
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Poradie v rozhovore. Staršie správy ho nemajú a radia sa podľa createdAt."
         },
         "createdAt": {
           "type": "string",
@@ -151,7 +156,7 @@
         "prompt": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4000
+          "maxLength": 8000
         },
         "kind": {
           "type": "string",
@@ -165,7 +170,7 @@
         },
         "html": {
           "type": "string",
-          "maxLength": 500000,
+          "maxLength": 921600,
           "description": "Len pre spätnú kompatibilitu pri čítaní a aktualizácii starších snímok; pri vytváraní nových snímok je pole zakázané (HTML sa ukladá výhradne do SnapshotBody)."
         },
         "pinned": {
@@ -207,7 +212,18 @@
         },
         "html": {
           "type": "string",
-          "maxLength": 500000
+          "maxLength": 921600,
+          "description": "Prázdne, keď je verzia zbalená v poli gz."
+        },
+        "files": {
+          "type": "string",
+          "maxLength": 921600,
+          "description": "JSON zoznam ostatných súborov verzie [{ name, content }]."
+        },
+        "gz": {
+          "type": "string",
+          "format": "byte",
+          "description": "Celá verzia zbalená cez gzip, keď sa ako text nezmestí do 900 KiB."
         },
         "createdAt": {
           "type": "string",
@@ -215,6 +231,36 @@
         }
       },
       "required": ["id", "projectId", "ownerId", "html", "createdAt"]
+    },
+    "DeletedProject": {
+      "title": "DeletedProject",
+      "description": "Značka vymazaného projektu. Kým existuje, žiadne zariadenie projekt nenahrá späť.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "deviceId", "deletedAt"]
     },
     "HomeDraft": {
       "title": "HomeDraft",
@@ -239,7 +285,7 @@
         },
         "promptDraft": {
           "type": "string",
-          "maxLength": 10000
+          "maxLength": 40000
         },
         "schemaVersion": {
           "type": "integer"
@@ -260,6 +306,12 @@
     "/users/{userId}/drafts/{draftId}": {
       "schema": { "$ref": "#/entities/HomeDraft" },
       "description": "Synchronizovaný koncept zadania prísne izolovaný pre daný účet."
+    },
+    "/users/{userId}/deletedProjects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/DeletedProject"
+      },
+      "description": "Značky vymazaných projektov, prístupné výlučne vlastníkovi."
     },
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },
