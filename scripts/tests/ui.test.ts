@@ -4,7 +4,7 @@ import {
   buildTimelineSummary,
   formatStepCountSk,
 } from '../../src/features/chat/ActivityTimeline';
-import { ROOT, collectFiles, createSuite, isDirectRun, readStore, readText } from './helpers';
+import { ROOT, collectFiles, createSuite, isDirectRun, readStore, readText, readCloudStore } from './helpers';
 
 const LEGACY_HEXES = [
   '#171717',
@@ -119,7 +119,7 @@ export async function runUiTests() {
       store.includes('Client-only intent metadata (never written to Firestore messages doc)'),
       'Expected explicit documentation keeping intent client-only in useAppStore.ts',
     );
-    const cloudStore = readText('src/services/persistence/cloudStore.ts');
+    const cloudStore = readCloudStore();
     const msgWrite = /batch\.set\(msgRef,\s*\{([\s\S]*?)\}\)/.exec(cloudStore);
     assert.ok(msgWrite && !msgWrite[1].includes('intent'), 'Cloud message persistence must omit client-only intent');
     assert.ok(msgWrite && !msgWrite[1].includes('steps'), 'Cloud message persistence must omit client-only steps');
@@ -190,7 +190,7 @@ export async function runUiTests() {
     assert.ok(store.includes('get().toast(cloudResult.message'), 'What the cloud refused must be announced');
     assert.ok(store.includes('checkpointFailureWarned'));
 
-    const cloudStore = readText('src/services/persistence/cloudStore.ts');
+    const cloudStore = readCloudStore();
     assert.ok(!cloudStore.includes('_MAX);\n      if (!content)'), 'Messages must never be shortened');
     assert.ok(cloudStore.includes("tooBig.push('jedna správa')"));
 

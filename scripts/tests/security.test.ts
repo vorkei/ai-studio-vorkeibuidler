@@ -21,7 +21,7 @@ import { createThoughtStreamTracker } from '../../server/thoughts';
 import { GenerateRequestSchema } from '../../shared/contracts/schemas';
 import { OperationType, handleFirestoreError, isQuotaExceededError } from '../../src/lib/firestoreError';
 import { sanitizeActivitySteps } from '../../src/services/persistence/activityCache';
-import { ROOT, collectFiles, createSuite, isDirectRun, readText } from './helpers';
+import { ROOT, collectFiles, createSuite, isDirectRun, readText, readCloudStore } from './helpers';
 
 export async function runSecurityTests() {
   const suite = createSuite('security');
@@ -175,7 +175,7 @@ export async function runSecurityTests() {
     const signature = { event_type: 'step.delta', delta: { type: 'thought_signature', signature: 'tajný podpis' } };
     assert.deepEqual(createThoughtStreamTracker().handleEvent(signature), []);
 
-    const cloudSrc = readText('src/services/persistence/cloudStore.ts');
+    const cloudSrc = readCloudStore();
     const msgWrite = /batch\.set\(msgRef,\s*\{([\s\S]*?)\}\)/.exec(cloudSrc);
     assert.ok(msgWrite && !msgWrite[1].includes('steps'), 'Client-only steps must never be written to Firestore');
 

@@ -62,9 +62,17 @@ export function readText(relPath: string): string {
   return fs.readFileSync(path.resolve(ROOT, relPath), 'utf8');
 }
 
-/** The store is one module for the app but several files on disk. */
+/** The store and the cloud layer are one module for the app but several files on disk. */
 export function readStore(): string {
-  return ['src/stores/useAppStore.ts', ...collectFiles(path.join(ROOT, 'src/stores/app'), ['.ts'])].map(readText).join('\n');
+  return readModule('src/stores/useAppStore.ts', 'src/stores/app');
+}
+
+export function readCloudStore(): string {
+  return readModule('src/services/persistence/cloudStore.ts', 'src/services/persistence/cloud');
+}
+
+function readModule(entry: string, dir: string): string {
+  return [entry, ...collectFiles(path.join(ROOT, dir), ['.ts'])].map(readText).join('\n');
 }
 
 export function readPngDimensions(absPath: string): { width: number; height: number } {
