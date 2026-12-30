@@ -3,6 +3,8 @@
 `npm run test:e2e` spustí:
 
 - `critical.spec.ts`: ukladanie, duplikovanie, prácu bez spojenia a prihlásenie v skutočnom prehliadači,
+- `design.spec.ts`: každú obrazovku v štyroch šírkach (axe, dotykové plochy, písmo polí, nadpis, posun do strán), so `SNIMKY=/priečinok` uloží aj snímky,
+- `comfort.spec.ts`: ovládanie iba klávesnicou, okná a fokus, oznámenia, rozloženie pracoviska a pohyb,
 - `rules.spec.ts`: `firestore.rules` v emulátore, teda 16 útokov zo `security_spec.md` a operácie, ktoré vlastník potrebuje.
 
 Produkčnej databázy ani modelu Gemini sa nedotknú.
