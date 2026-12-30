@@ -3,8 +3,8 @@ import { errorKind } from '../../shared/errorKind';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
 import { SignOutDialog } from '../components/SignOutDialog';
-import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
+import { UpdateNotice } from '../components/UpdateNotice';
 import { Notice, Toasts, Wordmark } from '../components/ui';
 import { LandingPage } from '../features/landing/LandingPage';
 import { testConnection } from '../lib/firebase';
@@ -53,6 +53,10 @@ export function AppShell() {
   const mode = useStore(s => s.mode);
   const manualSnapshot = useStore(s => s.manualSnapshot);
   const toasts = useStore(s => s.toasts);
+  // What a reload would lose or stop.
+  const unsaved = useStore(
+    s => s.generating || s.saveOpenEditor !== null || !['server', 'local'].includes(s.saveStatus),
+  );
   const setLegacyKeyScrubbed = useStore(s => s.setLegacyKeyScrubbed);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -287,7 +291,7 @@ export function AppShell() {
       )}
 
       <Toasts items={toasts}>
-        <SWUpdateToast />
+        <UpdateNotice busy={unsaved} />
       </Toasts>
       <SignOutDialog />
     </div>

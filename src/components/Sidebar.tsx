@@ -3,7 +3,7 @@ import { FolderOpen, Home, LayoutGrid, LogOut, PanelsTopLeft, Plus, X } from 'lu
 import type { ActiveAccountInfo } from '../services/auth';
 import { useSignOut } from '../stores/useSignOut';
 import { useStore } from '../stores/useAppStore';
-import { PWAInstallButton } from './PWAInstallButton';
+import { InstallApp } from './InstallApp';
 import { Button, Dialog, IconButton, Wordmark } from './ui';
 
 interface SidebarProps {
@@ -89,7 +89,7 @@ export function Sidebar({ projectsOpen, onOpenProjects, accountInfo }: SidebarPr
       </nav>
 
       <div className="mt-auto space-y-3">
-        <PWAInstallButton variant="sidebar" />
+        <InstallApp variant="button" />
         <div className="flex items-center gap-3 pt-3 border-t border-line">
           <span
             className="w-9 h-9 rounded-pill bg-raised flex items-center justify-center text-caption font-semibold shrink-0"
