@@ -245,6 +245,10 @@ export async function runSecurityTests() {
     for (const file of [...collectFiles(path.join(ROOT, 'src'), ['.ts', '.tsx']), ...collectFiles(path.join(ROOT, 'server'), ['.ts'])]) {
       assert.doesNotMatch(readText(file), wholeError, `${file} vypisuje celú chybu`);
     }
+    // The server writes only through log.ts, which takes plain values and makes one record of each.
+    for (const file of [path.join(ROOT, 'server.ts'), ...collectFiles(path.join(ROOT, 'server'), ['.ts'])]) {
+      if (!file.endsWith(`${path.sep}log.ts`)) assert.doesNotMatch(readText(file), /console\./, file);
+    }
     assert.doesNotMatch(readText('src/services/contracts/validatedClient.ts'), /console\.\w+\([^)]*ownerScope: /);
   });
 

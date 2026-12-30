@@ -4,8 +4,10 @@ import type { Decision, ServerStore, StoredDoc } from './store.ts';
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
+export const PRICED_MODEL = 'gemini-helium';
+
 /**
- * gemini-helium, paid standard tier, in millionths of a dollar per token.
+ * PRICED_MODEL, paid standard tier, in millionths of a dollar per token.
  * Source: https://ai.google.dev/gemini-api/docs/pricing (30. 12. 2026).
  */
 const PRICE = { input: 1.5, cachedInput: 0.075, output: 7.5 };

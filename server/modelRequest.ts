@@ -1,12 +1,11 @@
 import type { Interactions } from '@google/genai';
 import { detectAppType } from '../shared/appTypes.ts';
 import type { GenerateRequestContract, GenerationMode } from '../shared/contracts/schemas.ts';
+import { readModel } from './config.ts';
 import type { OutputMarkers } from './generatedHtml.ts';
 import { readSource } from './patch.ts';
 import { outputMode, systemInstructionFor } from './prompts.ts';
 import { MAX_OUTPUT_TOKENS } from './usageLimits.ts';
-
-const MODEL_NAME = 'gemini-helium';
 
 const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   fast: 'low',
@@ -77,7 +76,7 @@ export function buildModelRequest(
 
   const systemInstruction = systemInstructionFor(data.intent, source !== null, Boolean(data.autoRepair));
   const request = {
-    model: MODEL_NAME,
+    model: readModel(),
     input,
     system_instruction: systemInstruction,
     generation_config: {

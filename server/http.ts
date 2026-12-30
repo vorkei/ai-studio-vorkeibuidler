@@ -1,6 +1,5 @@
 import express, { type Request, type Response } from 'express';
 import type { ApiErrorResponse } from '../shared/contracts/schemas.ts';
-import { errorKind } from '../shared/errorKind.ts';
 import { readBearerToken, verifyIdToken } from './firebaseAuth.ts';
 
 export function makeError(
@@ -33,14 +32,6 @@ export async function requireUser(req: Request, res: Response, signInMessage: st
     ),
   );
   return null;
-}
-
-/**
- * Logs only the kind of a failure. Messages of foreign services can carry request text, tokens or
- * e-mails, so they never reach the log.
- */
-export function logError(where: string, err: unknown): void {
-  console.error(where, errorKind(err));
 }
 
 /** Reads a JSON body up to the limit; otherwise answers the request itself and returns false. */

@@ -9,7 +9,8 @@ import {
 } from '../shared/contracts/schemas.ts';
 import { encodeBranchRef, GITHUB_API_BASE, githubRequest } from './githubApi.ts';
 import { exportChanges, ExportRefused, planExport, readRepo } from './githubExport.ts';
-import { logError, makeError, readJsonBody, requireUser } from './http.ts';
+import { makeError, readJsonBody, requireUser } from './http.ts';
+import { log, logError } from './log.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -65,7 +66,7 @@ async function revokeGitHubToken(accessToken: string): Promise<void> {
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok && response.status !== 404) {
-      console.warn(`[github] Token sa nepodarilo zrušiť na GitHube (stav ${response.status}).`);
+      log('WARNING', '[github] Token sa nepodarilo zrušiť na GitHube', { status: response.status });
     }
   } catch (err) {
     logError('[github] Token sa nepodarilo zrušiť na GitHube', err);

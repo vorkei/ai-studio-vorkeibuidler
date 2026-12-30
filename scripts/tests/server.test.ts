@@ -184,6 +184,7 @@ export async function runServerTests() {
       ['DAILY_COST_LIMIT_USD', 'veľa'],
       ['FRAME_ANCESTORS', 'aistudio.google.com; script-src *'],
       ['FRAME_ANCESTORS', '*'],
+      ['GEMINI_MODEL', 'models/gemini?key=1'],
     ];
     for (const [name, value] of bad) {
       const problems = productionProblems({ ...GOOD_ENV, [name]: value });
@@ -212,6 +213,14 @@ export async function runServerTests() {
     });
     try {
       await waitForHealth(port);
+      // Cloud Logging reads one JSON record from each line.
+      const records = server.output().trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+      assert.ok(records.length >= 2);
+      for (const { severity, message } of records) {
+        assert.ok(['INFO', 'WARNING', 'ERROR'].includes(String(severity)));
+        assert.equal(typeof message, 'string');
+      }
+      assert.ok(records.some(({ severity, message }) => severity === 'WARNING' && /SERVER_STORE=memory/.test(String(message))));
       const { headers } = await request(`http://127.0.0.1:${port}/healthz`);
       assert.match(String(headers['strict-transport-security']), /max-age=31536000/);
       assert.equal(headers['x-content-type-options'], 'nosniff');

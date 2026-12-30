@@ -1,4 +1,4 @@
-import { readUsageConfig } from './usageLimits.ts';
+import { PRICED_MODEL, readUsageConfig } from './usageLimits.ts';
 
 const PLACEHOLDERS = new Set(['MY_APP_URL', 'MY_GEMINI_API_KEY']);
 
@@ -16,6 +16,15 @@ export function readFrameAncestors(env: NodeJS.ProcessEnv = process.env): string
     }
   }
   return origins;
+}
+
+/** The model that answers. Another one can cost more than the daily cost limit counts with. */
+export function readModel(env: NodeJS.ProcessEnv = process.env): string {
+  const model = read(env, 'GEMINI_MODEL') || PRICED_MODEL;
+  if (!/^[a-z0-9][a-z0-9.-]{0,99}$/.test(model)) {
+    throw new Error('GEMINI_MODEL musí byť názov modelu, napríklad gemini-helium.');
+  }
+  return model;
 }
 
 function isStrongSecret(secret: string): boolean {
@@ -55,7 +64,7 @@ export function productionProblems(env: NodeJS.ProcessEnv = process.env): string
   if (!['', 'firestore', 'memory'].includes(read(env, 'SERVER_STORE'))) {
     problems.push('SERVER_STORE môže byť iba firestore alebo memory.');
   }
-  for (const check of [() => readUsageConfig(env), () => readFrameAncestors(env)]) {
+  for (const check of [() => readUsageConfig(env), () => readFrameAncestors(env), () => readModel(env)]) {
     try {
       check();
     } catch (err) {
