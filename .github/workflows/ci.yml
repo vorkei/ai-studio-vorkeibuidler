@@ -76,6 +76,7 @@ jobs:
       - run: curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://localhost:3000/healthz
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: npm run smoke -- http://localhost:3000 --testovacie-zostavenie
       - run: npm run test:e2e
         env:
           E2E_BASE_URL: http://localhost:3000
