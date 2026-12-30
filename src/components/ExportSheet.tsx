@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   ApiErrorResponseSchema,
+  GitHubPreviewSchema,
   GitHubPushResultSchema,
   GitHubStatusSchema,
   type GitHubPushResult,
@@ -36,6 +37,7 @@ import { useOnline } from '../services/useOnline';
 import { useBackToClose } from '../lib/navigation';
 import type { VersionBody } from '../services/persistence/versionBody';
 import { useStore, withLoadedBody } from '../stores/useAppStore';
+import { GitHubChanges, isNothingToExport, type ExportPlan } from './GitHubChanges';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 export interface ExportSheetProps {
@@ -64,7 +66,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 640,
   );
-  const [busyAction, setBusyAction] = useState<'html' | 'zip' | 'push' | 'connect' | 'disconnect' | null>(null);
+  const [busyAction, setBusyAction] = useState<'html' | 'zip' | 'preview' | 'push' | 'connect' | 'disconnect' | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const [ghStatus, setGhStatus] = useState<GitHubStatus | null>(null);
@@ -79,7 +81,11 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
   const [branch, setBranch] = useState('main');
   const [commitMessage, setCommitMessage] = useState('');
   const [pushResult, setPushResult] = useState<GitHubPushResult | null>(null);
+  const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [copiedCallback, setCopiedCallback] = useState(false);
+
+  // The overview belongs to one repository, branch and version.
+  useEffect(() => setPlan(null), [open, repoMode, selectedRepoFullName, branch, activeSnap?.id]);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -317,94 +323,117 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     }
   };
 
-  const handlePushGitHub = async () => {
+  const sendToGitHub = async (route: 'preview' | 'push', files: ExportPlan['files'], extra: object = {}) => {
+    let target: { mode: 'new' | 'existing'; owner?: string; repo: string };
+    if (repoMode === 'existing') {
+      const found = repos.find(r => r.fullName === selectedRepoFullName);
+      if (!found) throw new Error('Vyber cieľový repozitár zo zoznamu.');
+      target = { mode: 'existing', owner: found.owner, repo: found.name };
+    } else {
+      target = { mode: 'new', repo: newRepoName.trim() };
+      if (!target.repo) throw new Error('Zadaj názov nového repozitára.');
+    }
+    const version = activeSnap?.v ?? 1;
+    const resp = await fetchWithIdToken(`/api/github/${route}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...target,
+        isPrivate: newRepoPrivate,
+        description: `${projectTitle}, exportované z VORKEI (v${version})`.slice(0, 250),
+        branch: branch.trim() || 'main',
+        commitMessage: commitMessage.trim() || `Export z VORKEI (v${version})`,
+        files,
+        ...extra,
+      }),
+    });
+    const raw: unknown = await resp.json();
+    if (!resp.ok) {
+      if (resp.status === 401) void fetchStatus();
+      if (resp.status === 409) setPlan(null);
+      const parsedErr = ApiErrorResponseSchema.safeParse(raw);
+      throw new Error(parsedErr.success ? parsedErr.data.message : 'Export do GitHubu zlyhal.');
+    }
+    return (raw as { data?: unknown }).data;
+  };
+
+  const runGitHub = async (action: 'preview' | 'push', work: () => Promise<void>) => {
     setExportError(null);
     setPushResult(null);
     if (!online) {
       setExportError('Pre nahratie na GitHub je potrebné internetové pripojenie.');
       return;
     }
-
-    let owner: string | undefined;
-    let repo: string;
-    if (repoMode === 'existing') {
-      const target = repos.find(r => r.fullName === selectedRepoFullName);
-      if (!target) {
-        setExportError('Vyber cieľový repozitár zo zoznamu.');
-        return;
-      }
-      owner = target.owner;
-      repo = target.name;
-    } else {
-      repo = newRepoName.trim();
-      if (!repo) {
-        setExportError('Zadaj názov nového repozitára.');
-        return;
-      }
-    }
-
-    setBusyAction('push');
+    setBusyAction(action);
     try {
-      const resolved = await resolveExportSnapshotData({
-        projectId,
-        snapshot: activeSnap,
-        liveHtml,
-        vfs,
-        onLoadedBody: keepLoadedBody,
-      });
-
-      const bundle = buildCleanProjectBundle(resolved.files, {
-        title: projectTitle,
-        version: resolved.version,
-        kind: resolved.kind,
-      });
-
-      const resp = await fetchWithIdToken('/api/github/push', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: repoMode,
-          ...(owner ? { owner } : {}),
-          repo,
-          isPrivate: newRepoPrivate,
-          description: `${projectTitle} — exportované z VORKEI (v${resolved.version})`,
-          branch: branch.trim() || 'main',
-          commitMessage: commitMessage.trim() || `Export z VORKEI (v${resolved.version})`,
-          files: bundle,
-        }),
-      });
-
-      const raw: unknown = await resp.json();
-      if (!resp.ok) {
-        const parsedErr = ApiErrorResponseSchema.safeParse(raw);
-        setExportError(
-          parsedErr.success ? parsedErr.data.message : 'Nahratie projektu na GitHub zlyhalo.',
-        );
-        if (resp.status === 401) {
-          void fetchStatus();
-        }
-        return;
-      }
-
-      const envelope = raw as { ok?: boolean; data?: unknown };
-      const parsedResult = GitHubPushResultSchema.safeParse(envelope.data);
-      if (!envelope.ok || !parsedResult.success) {
-        setExportError('Server vrátil neočakávanú odpoveď po nahratí na GitHub.');
-        return;
-      }
-
-      setPushResult(parsedResult.data);
-      toast(`Nahraté do ${parsedResult.data.repoFullName}`, 'ok');
-      if (repoMode === 'new') {
-        void fetchRepos();
-      }
+      await work();
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Export do GitHubu zlyhal.');
     } finally {
       setBusyAction(null);
     }
   };
+
+  const buildGitHubFiles = async () => {
+    const resolved = await resolveExportSnapshotData({
+      projectId,
+      snapshot: activeSnap,
+      liveHtml,
+      vfs,
+      onLoadedBody: keepLoadedBody,
+    });
+    const files = buildCleanProjectBundle(resolved.files, {
+      title: projectTitle,
+      version: resolved.version,
+      kind: resolved.kind,
+      exportedAt: null,
+    });
+    const own = new Set(resolved.files.map(file => file.name));
+    return { files, generated: files.map(file => file.path).filter(path => !own.has(path)) };
+  };
+
+  const push = async (files: ExportPlan['files'], extra?: object) => {
+    const parsed = GitHubPushResultSchema.safeParse(await sendToGitHub('push', files, extra));
+    if (!parsed.success) throw new Error('Server vrátil neočakávanú odpoveď po nahratí na GitHub.');
+    setPlan(null);
+    setPushResult(parsed.data);
+    toast(`Nahraté do ${parsed.data.repoFullName}`, 'ok');
+  };
+
+  const handleShowChanges = () =>
+    runGitHub('preview', async () => {
+      const { files, generated } = await buildGitHubFiles();
+      const parsed = GitHubPreviewSchema.safeParse(await sendToGitHub('preview', files));
+      if (!parsed.success) throw new Error('Server vrátil neočakávaný prehľad zmien.');
+      // README of the person must not disappear under the one VORKEI adds to every export.
+      const skipped = parsed.data.changed.filter(file => file.foreign && generated.includes(file.path));
+      setPlan({ preview: parsed.data, files, skipped: new Set(skipped.map(file => file.path)) });
+    });
+
+  const handlePushGitHub = () =>
+    runGitHub('push', async () => {
+      if (repoMode === 'new') {
+        await push((await buildGitHubFiles()).files);
+        void fetchRepos();
+      } else if (plan) {
+        await push(
+          plan.files.filter(file => !plan.skipped.has(file.path)),
+          {
+            expectedHead: plan.preview.head,
+            deletions: plan.preview.deleted.filter(path => !plan.skipped.has(path)),
+          },
+        );
+      }
+    });
+
+  const toggleFile = (path: string) =>
+    setPlan(current => {
+      if (!current) return current;
+      const skipped = new Set(current.skipped);
+      if (!skipped.delete(path)) skipped.add(path);
+      return { ...current, skipped };
+    });
 
   const fallbackCallbackUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback';
@@ -614,7 +643,11 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
               </button>
               <button
                 type="button"
-                onClick={() => setRepoMode('existing')}
+                onClick={() => {
+                  setRepoMode('existing');
+                  const found = repos.find(r => r.fullName === selectedRepoFullName);
+                  if (found) setBranch(found.defaultBranch);
+                }}
                 className={`min-h-[38px] rounded-[999px] text-[12px] font-medium transition-colors ${
                   repoMode === 'existing'
                     ? 'bg-[var(--surface-elevated)] text-[var(--text)] shadow-sm'
@@ -733,18 +766,30 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
               </label>
             </div>
 
+            {plan && <GitHubChanges plan={plan} onToggle={toggleFile} />}
+
             <button
               type="button"
-              disabled={busyAction !== null || !hasExportableTarget}
-              onClick={() => void handlePushGitHub()}
+              disabled={busyAction !== null || !hasExportableTarget || (plan !== null && isNothingToExport(plan))}
+              onClick={() => void (repoMode === 'existing' && !plan ? handleShowChanges() : handlePushGitHub())}
               className="w-full min-h-[44px] px-4 rounded-[999px] bg-[var(--accent)] hover:brightness-110 disabled:opacity-50 text-[var(--accent-ink)] text-[13px] font-semibold flex items-center justify-center gap-2 transition"
             >
-              {busyAction === 'push' ? (
+              {busyAction === 'push' || busyAction === 'preview' ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
                 <Github className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>{busyAction === 'push' ? 'Nahrávam súbory…' : 'Nahrať do GitHubu'}</span>
+              <span>
+                {busyAction === 'push'
+                  ? 'Nahrávam súbory…'
+                  : busyAction === 'preview'
+                    ? 'Porovnávam s repozitárom…'
+                    : repoMode === 'new'
+                      ? 'Nahrať do GitHubu'
+                      : plan
+                        ? 'Nahrať tieto zmeny'
+                        : 'Pozrieť zmeny'}
+              </span>
             </button>
 
             {pushResult && (

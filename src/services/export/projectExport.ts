@@ -8,7 +8,8 @@ export interface ProjectExportMeta {
   title: string;
   version: number;
   kind?: string;
-  exportedAt?: string;
+  /** Null leaves the time out, so that the same version always gives the same files. */
+  exportedAt?: string | null;
 }
 
 export interface ExportableSnapshotRef {
@@ -67,13 +68,12 @@ export function stripInternalInjections(html: string): string {
 
 /** Creates a concise Slovak README.md describing the exported project. */
 export function buildProjectReadme(meta: ProjectExportMeta, fileNames: string[]): string {
-  const exportedAt = meta.exportedAt ?? new Date().toISOString();
-  const formattedDate = new Date(exportedAt).toLocaleString('sk-SK');
+  const date = meta.exportedAt === null ? '' : `, ${new Date(meta.exportedAt ?? Date.now()).toLocaleString('sk-SK')}`;
   const listedFiles = fileNames.map(name => `- \`${name}\``).join('\n');
 
   return `# ${meta.title}
 
-Exportované z **VORKEI** (verzia **v${meta.version}**, ${formattedDate}).
+Exportované z **VORKEI** (verzia **v${meta.version}**${date}).
 
 ## Obsah balíka
 
@@ -98,7 +98,7 @@ export function buildProjectManifest(meta: ProjectExportMeta, fileNames: string[
     slug: slugifyProjectName(meta.title),
     version: meta.version,
     kind: meta.kind || 'custom',
-    exportedAt: meta.exportedAt ?? new Date().toISOString(),
+    ...(meta.exportedAt === null ? {} : { exportedAt: meta.exportedAt ?? new Date().toISOString() }),
     generator: 'VORKEI',
     files: fileNames,
   };
@@ -127,7 +127,7 @@ export function buildCleanProjectBundle(
   }
 
   const primaryFileNames = cleanedFiles.map(item => item.path);
-  const exportedAt = meta.exportedAt ?? new Date().toISOString();
+  const exportedAt = meta.exportedAt === null ? null : (meta.exportedAt ?? new Date().toISOString());
   const resolvedMeta: ProjectExportMeta = { ...meta, exportedAt };
 
   if (!seen.has('README.md')) {

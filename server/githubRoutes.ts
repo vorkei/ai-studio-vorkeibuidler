@@ -1,11 +1,14 @@
 import type { Express, Request, Response } from 'express';
 import {
   GitHubPushRequestSchema,
+  type GitHubPreview,
+  type GitHubPushRequest,
   type GitHubPushResult,
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
 import { encodeBranchRef, GITHUB_API_BASE, githubRequest } from './githubApi.ts';
+import { exportChanges, ExportRefused, planExport, readRepo } from './githubExport.ts';
 import { logError, makeError, readJsonBody, requireUser } from './http.ts';
 import {
   SESSION_COOKIE_NAME,
@@ -106,6 +109,48 @@ async function requireGitHub(req: Request, res: Response, uid: string): Promise<
     return null;
   }
   return session;
+}
+
+/** Answers the request itself and returns null when the export is not valid. */
+function parseExport(req: Request, res: Response): GitHubPushRequest | null {
+  const parsed = GitHubPushRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const key = issue.path.length > 0 ? issue.path.map(String).join('.') : 'root';
+      if (!fieldErrors[key]) fieldErrors[key] = issue.message;
+    }
+    res.status(400).json(
+      makeError(
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message || 'Neplatné údaje pre nahratie na GitHub.',
+        false,
+        fieldErrors,
+      ),
+    );
+    return null;
+  }
+  return parsed.data;
+}
+
+function answerExportError(res: Response, route: string, err: unknown): void {
+  if (err instanceof ExportRefused) {
+    res.status(err.status).json(makeError('VALIDATION_ERROR', err.message, false));
+    return;
+  }
+  logError(route, err);
+  res.status(500).json(makeError('INTERNAL_ERROR', 'Spojenie s GitHubom zlyhalo. Skús to znova.', true));
+}
+
+const repoApi = (owner: string, repo: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
+async function readTarget(token: string, owner: string, repo: string): Promise<{ url: string; defaultBranch: string }> {
+  const info = await githubRequest<{ html_url: string; default_branch: string }>(token, repoApi(owner, repo));
+  if (info.status === 404) {
+    throw new ExportRefused(404, `Repozitár ${owner}/${repo} sa nenašiel alebo k nemu nemáš prístup.`);
+  }
+  if (!info.ok || !info.data) throw new Error(`GitHub read failed (${info.status})`);
+  return { url: info.data.html_url, defaultBranch: info.data.default_branch || 'main' };
 }
 
 export function registerGitHubRoutes(app: Express): void {
@@ -316,31 +361,32 @@ export function registerGitHubRoutes(app: Express): void {
     res.json({ ok: true });
   }));
 
-  // 6. Create optional new repository and commit all cleaned VFS files in a single Git commit
+  // 6. What an export would change in an existing repository
+  app.post('/api/github/preview', signedIn(async (req, res, uid) => {
+    const session = await requireGitHub(req, res, uid);
+    if (!session) return;
+    if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
+    const payload = parseExport(req, res);
+    if (!payload) return;
+    try {
+      const owner = payload.owner ?? session.user.login;
+      const { defaultBranch } = await readTarget(session.accessToken, owner, payload.repo);
+      const repo = await readRepo(session.accessToken, repoApi(owner, payload.repo), payload.branch, defaultBranch);
+      const data: GitHubPreview = planExport(repo, payload.files);
+      res.json({ ok: true, data });
+    } catch (err) {
+      answerExportError(res, '[api/github/preview]', err);
+    }
+  }));
+
+  // 7. Create optional new repository and commit all cleaned VFS files in a single Git commit
   app.post('/api/github/push', signedIn(async (req, res, uid) => {
     const session = await requireGitHub(req, res, uid);
     if (!session) return;
     if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
 
-    const parsed = GitHubPushRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      const fieldErrors: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path.length > 0 ? issue.path.map(String).join('.') : 'root';
-        if (!fieldErrors[key]) fieldErrors[key] = issue.message;
-      }
-      res.status(400).json(
-        makeError(
-          'VALIDATION_ERROR',
-          parsed.error.issues[0]?.message || 'Neplatné údaje pre nahratie na GitHub.',
-          false,
-          fieldErrors,
-        ),
-      );
-      return;
-    }
-
-    const payload = parsed.data;
+    const payload = parseExport(req, res);
+    if (!payload) return;
     const token = session.accessToken;
     let owner = payload.mode === 'existing' ? payload.owner! : session.user.login;
     const repoName = payload.repo;
@@ -391,55 +437,28 @@ export function registerGitHubRoutes(app: Express): void {
         defaultBranch = createResp.data.default_branch || payload.branch;
         createdRepo = true;
       } else {
-        const infoResp = await githubRequest<{
-          html_url: string;
-          default_branch: string;
-        }>(token, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`);
-
-        if (!infoResp.ok || !infoResp.data) {
-          res.status(infoResp.status === 404 ? 404 : 500).json(
-            makeError(
-              infoResp.status === 404 ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR',
-              infoResp.status === 404
-                ? `Repozitár ${owner}/${repoName} sa nenašiel alebo k nemu nemáš prístup.`
-                : 'Nepodarilo sa overiť cieľový GitHub repozitár.',
-              infoResp.status !== 404,
-            ),
-          );
-          return;
-        }
-        repoUrl = infoResp.data.html_url;
-        defaultBranch = infoResp.data.default_branch || 'main';
+        const target = await readTarget(token, owner, repoName);
+        repoUrl = target.url;
+        defaultBranch = target.defaultBranch;
       }
 
-      const repoPrefix = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`;
+      const repoPrefix = repoApi(owner, repoName);
       const encodedBranch = encodeBranchRef(payload.branch);
 
-      let branchExists = false;
-      let parentCommitSha: string | null = null;
-      let baseTreeSha: string | null = null;
-
-      const refResp = await githubRequest<{ object: { sha: string } }>(
-        token,
-        `${repoPrefix}/git/ref/heads/${encodedBranch}`,
-      );
-
-      if (refResp.ok && refResp.data?.object?.sha) {
-        branchExists = true;
-        parentCommitSha = refResp.data.object.sha;
-      } else if (refResp.status === 404) {
-        // Check whether default branch exists so we can branch off it cleanly.
-        const defaultRefResp = await githubRequest<{ object: { sha: string } }>(
-          token,
-          `${repoPrefix}/git/ref/heads/${encodeBranchRef(defaultBranch)}`,
+      let target = await readRepo(token, repoPrefix, payload.branch, defaultBranch);
+      if (payload.mode === 'existing' && payload.expectedHead !== target.head) {
+        throw new ExportRefused(
+          409,
+          payload.expectedHead === undefined
+            ? 'Pred nahratím do existujúceho repozitára si treba pozrieť prehľad zmien. Obnov appku a skús to znova.'
+            : 'Repozitár sa medzitým zmenil. Pozri si nový prehľad zmien.',
         );
-        if (defaultRefResp.ok && defaultRefResp.data?.object?.sha) {
-          parentCommitSha = defaultRefResp.data.object.sha;
-        }
       }
+      planExport(target, payload.files);
 
       // Brand-new or completely empty repo: seed via Contents API so Git Data API has a valid HEAD.
-      if (!parentCommitSha) {
+      let seeded: string | undefined;
+      if (!target.head) {
         const seedFile =
           payload.files.find(f => f.path.toLowerCase() === 'readme.md') ?? payload.files[0];
         const seedResp = await githubRequest<{ commit: { sha: string } }>(
@@ -464,56 +483,40 @@ export function registerGitHubRoutes(app: Express): void {
           );
           return;
         }
-        parentCommitSha = seedResp.data.commit.sha;
-        branchExists = true;
+        seeded = seedFile.path;
+        target = await readRepo(token, repoPrefix, payload.branch, defaultBranch);
       }
 
-      const baseCommitResp = await githubRequest<{ tree: { sha: string } }>(
-        token,
-        `${repoPrefix}/git/commits/${encodeURIComponent(parentCommitSha)}`,
-      );
-      if (baseCommitResp.ok && baseCommitResp.data?.tree?.sha) {
-        baseTreeSha = baseCommitResp.data.tree.sha;
+      const changes = exportChanges(target, payload.files, payload.deletions ?? [], seeded);
+      if (changes.length === 0) {
+        throw new ExportRefused(409, 'V repozitári je už presne táto verzia, niet čo nahrať.');
       }
 
-      // Upload every cleaned VFS file as a UTF-8 blob.
-      const treeEntries: Array<{
-        path: string;
-        mode: '100644';
-        type: 'blob';
-        sha: string;
-      }> = [];
-
-      for (const file of payload.files) {
+      // Every changed file is uploaded as its own blob.
+      const treeEntries: Array<{ path: string; mode: string; type: 'blob'; sha: string | null }> = [];
+      for (const change of changes) {
+        if ('sha' in change) {
+          treeEntries.push(change);
+          continue;
+        }
+        const { content, ...entry } = change;
         const blobResp = await githubRequest<{ sha: string }>(token, `${repoPrefix}/git/blobs`, {
           method: 'POST',
-          body: JSON.stringify({
-            content: Buffer.from(file.content, 'utf8').toString('base64'),
-            encoding: 'base64',
-          }),
+          body: JSON.stringify({ content: Buffer.from(content, 'utf8').toString('base64'), encoding: 'base64' }),
         });
         if (!blobResp.ok || !blobResp.data?.sha) {
           res.status(500).json(
-            makeError(
-              'INTERNAL_ERROR',
-              `Nepodarilo sa nahrať súbor „${file.path}“ na GitHub.`,
-              true,
-            ),
+            makeError('INTERNAL_ERROR', `Nepodarilo sa nahrať súbor „${entry.path}“ na GitHub.`, true),
           );
           return;
         }
-        treeEntries.push({
-          path: file.path,
-          mode: '100644',
-          type: 'blob',
-          sha: blobResp.data.sha,
-        });
+        treeEntries.push({ ...entry, sha: blobResp.data.sha });
       }
 
       const treeResp = await githubRequest<{ sha: string }>(token, `${repoPrefix}/git/trees`, {
         method: 'POST',
         body: JSON.stringify({
-          ...(baseTreeSha ? { base_tree: baseTreeSha } : {}),
+          ...(target.tree ? { base_tree: target.tree } : {}),
           tree: treeEntries,
         }),
       });
@@ -532,7 +535,7 @@ export function registerGitHubRoutes(app: Express): void {
           body: JSON.stringify({
             message: payload.commitMessage,
             tree: treeResp.data.sha,
-            parents: [parentCommitSha],
+            parents: target.head ? [target.head] : [],
           }),
         },
       );
@@ -543,7 +546,7 @@ export function registerGitHubRoutes(app: Express): void {
         return;
       }
 
-      const refUpdateResp = branchExists
+      const refUpdateResp = target.branchExists
         ? await githubRequest(token, `${repoPrefix}/git/refs/heads/${encodedBranch}`, {
             method: 'PATCH',
             body: JSON.stringify({
@@ -581,10 +584,7 @@ export function registerGitHubRoutes(app: Express): void {
       };
       res.json({ ok: true, data: result });
     } catch (err) {
-      logError('[api/github/push]', err);
-      res.status(500).json(
-        makeError('INTERNAL_ERROR', 'Nahrávanie projektu na GitHub zlyhalo.', true),
-      );
+      answerExportError(res, '[api/github/push]', err);
     }
   }));
 }
