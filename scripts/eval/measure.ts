@@ -8,7 +8,7 @@ import type { PreviewCheckResult } from '../../src/features/workspace/previewChe
 import { healthOf, type AppHealth } from '../../src/features/workspace/autoRepair.ts';
 import { findLostParts } from '../../server/appStructure.ts';
 import { App, CheckFailed } from './actions.ts';
-import type { EvalCase, Step } from './cases.ts';
+import { askedNames, type EvalCase, type Step } from './cases.ts';
 
 const AXE = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -223,12 +223,12 @@ export class Lab {
   }
 }
 
-function lostParts(evalCase: EvalCase, step: Step, previous: string, html: string): string[] {
+export function lostParts(evalCase: EvalCase, step: Step, previous: string, html: string): string[] {
   const lost = findLostParts(previous, html);
   if (!lost) return [];
   const allowed = step === 'edit2' ? (evalCase.mayDisappear ?? []) : [];
   // Ids are the app's own business; the names from the task are a promise to the person.
-  const promised = new Set([...evalCase.create.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)*/g)].map(match => match[0]));
+  const promised = new Set(askedNames(evalCase.create));
   return [
     ...lost.names.filter(name => promised.has(name) && !allowed.includes(name)).map(name => `zmizlo „${name}“`),
     ...lost.storageKeys.map(key => `appka už nečíta uložené dáta „${key}“`),

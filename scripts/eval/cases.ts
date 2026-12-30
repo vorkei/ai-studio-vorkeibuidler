@@ -30,6 +30,12 @@ export interface EvalCase {
 /** The names let the check find the same control in every version; they say nothing about the look. */
 const names = (list: string) => `\n\nKvôli automatickej kontrole daj týmto prvkom presne tieto atribúty data-testid: ${list}.`;
 
+/** The names that `names` asked for, without the explanations in brackets. */
+export function askedNames(prompt: string): string[] {
+  const list = prompt.split('atribúty data-testid: ')[1] ?? '';
+  return list.replace(/\([^)]*\)/g, '').match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? [];
+}
+
 const cents = (value: number) => Math.round(value * 100);
 const isoDay = (daysFromToday: number) =>
   new Date(Date.now() + daysFromToday * 86_400_000).toISOString().slice(0, 10);

@@ -7,6 +7,7 @@ import { healthOf } from '../../src/features/workspace/autoRepair';
 import { numbersIn } from '../eval/actions';
 import { BudgetSpent, liveSource } from '../eval/answers';
 import { CASES } from '../eval/cases';
+import { lostParts } from '../eval/measure';
 import { REFERENCE_APPS } from '../eval/referenceApps';
 import { summarize, type Row } from '../eval/report';
 import { readGeneratedHtml } from '../../server/generatedHtml';
@@ -54,6 +55,21 @@ export async function runEvalTests() {
     assert.equal(lost?.buttons, 1);
     const long = page(`<p>${'Dlhý text. '.repeat(200)}</p>`);
     assert.ok((findLostParts(long, page('<p>Krátky text.</p>'))?.shrunkBy ?? 0) > 0.3);
+  });
+
+  suite.test('only the names a task asks for count as lost, not other words of the task', () => {
+    const budget = CASES.find(item => item.id === 'domaci-rozpocet');
+    assert.ok(budget);
+    // The second edit asks to replace the filter of the month, and „mesiac“ is also a word of the task.
+    const before = page('<select id="mesiac"></select><b data-testid="zostatok"></b><b data-testid="graf"></b>');
+    const replaced = before.replace('<select id="mesiac"></select>', '');
+    assert.deepEqual(lostParts(budget, 'edit2', before, replaced), []);
+    assert.deepEqual(lostParts(budget, 'edit2', before, replaced.replace('<b data-testid="graf"></b>', '')), ['zmizlo „graf“']);
+    const income = CASES[0];
+    const fields = page('<input data-testid="odvody"><input data-testid="dan">');
+    const without = fields.replace('<input data-testid="odvody">', '');
+    assert.deepEqual(lostParts(income, 'edit2', fields, without), []);
+    assert.deepEqual(lostParts(income, 'edit1', fields, without), ['zmizlo „odvody“']);
   });
 
   const fine = async () => healthOf({ status: 'ok', issues: [] });
