@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { app, resetRateLimits } from '../../server';
+import { app, endRunningAnswers, resetRateLimits } from '../../server';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
@@ -13,6 +13,7 @@ interface Hop {
   token?: string;
   httpStatus?: number;
   usage?: Record<string, number>;
+  delayMs?: number;
 }
 
 interface ModelRequest {
@@ -42,12 +43,13 @@ async function generate(
   body: Record<string, unknown> = {},
   records = new Map<string, StoredDoc>(),
   store: ServerStore = createMemoryStore(records),
-): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number }> {
+  options: { signal?: AbortSignal; onModelClosed?: () => void } = {},
+): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number; raw: string; encoding: string | null }> {
   const requests: ModelRequest[] = [];
   const model = http.createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => (raw += chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       const request = JSON.parse(raw) as ModelRequest;
       const hop = respond(request, requests.length);
       requests.push(request);
@@ -56,11 +58,13 @@ async function generate(
         res.end(JSON.stringify({ error: { code: hop.httpStatus, message: 'fake' } }));
         return;
       }
+      res.on('close', () => options.onModelClosed?.());
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (event: { event_type: string } & Record<string, unknown>) =>
         res.write(`event: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`);
       const id = `i${requests.length}`;
       send({ event_type: 'interaction.created', interaction: { id, status: 'in_progress' } });
+      if (hop.delayMs) await new Promise(resolve => setTimeout(resolve, hop.delayMs));
       send({ event_type: 'step.start', index: 0, step: { type: 'model_output' } });
       for (const text of hop.text ?? []) {
         send({ event_type: 'step.delta', index: 0, delta: { type: 'text', text } });
@@ -94,14 +98,17 @@ async function generate(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
       body: JSON.stringify({ projectId: 'p1', prompt: 'Zoznam úloh', intent: 'code', ...body }),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     const text = await response.text();
     const events = text
       .split('\n\n')
       .filter(frame => frame.startsWith('data:'))
       .map(frame => GenerateStreamEventSchema.parse(JSON.parse(frame.slice(5))));
-    return { events, requests, status: response.status };
+    return { events, requests, status: response.status, raw: text, encoding: response.headers.get('content-encoding') };
   } finally {
+    // The server under test must close the connection itself.
+    if (options.signal) await new Promise(resolve => setTimeout(resolve, 500));
     model.closeAllConnections();
     api.closeAllConnections();
     model.close();
@@ -305,6 +312,46 @@ export async function runAiTests() {
     const broken = new Map<string, StoredDoc>();
     await generate(() => ({ text: ['Začiatok'] }), { intent: 'plan' }, broken);
     assert.ok(spent(broken) > 0 && spent(broken) < 65_536 * 7.5);
+  });
+
+  suite.test('a silent stream stays open and is never compressed', async () => {
+    await withEnv({ SSE_HEARTBEAT_MS: '20' }, async () => {
+      const { events, raw, encoding } = await generate(
+        request => ({ text: [answer(PAGE)(request)], status: 'completed', delayMs: 200 }),
+      );
+      assert.equal(encoding, null);
+      assert.ok(raw.split(': ping').length > 4, 'počas ticha majú chodiť udržiavacie riadky');
+      assert.equal(events.at(-1)?.type, 'done');
+    });
+  });
+
+  suite.test('stopping in the browser stops the call to Google at once', async () => {
+    const stop = new AbortController();
+    const started = Date.now();
+    let closedAfter = 0;
+    await generate(
+      () => {
+        setTimeout(() => stop.abort(), 100);
+        return { delayMs: 3000, text: ['neskoro'], status: 'completed' };
+      },
+      { intent: 'plan' },
+      undefined,
+      undefined,
+      { signal: stop.signal, onModelClosed: () => (closedAfter = Date.now() - started) },
+    ).catch((err: unknown) => assert.ok(stop.signal.aborted, String(err)));
+    assert.ok(closedAfter > 0 && closedAfter < 400, `spojenie s modelom trvalo ${closedAfter} ms`);
+  });
+
+  suite.test('a server that has to stop tells the person to try again', async () => {
+    const { events } = await generate(
+      () => {
+        setTimeout(endRunningAnswers, 100);
+        return { delayMs: 2000, text: ['neskoro'], status: 'completed' };
+      },
+      { intent: 'plan' },
+    );
+    assertRefused(events, 'reštart servera');
+    assert.equal(events.filter(event => event.type === 'error').length, 1);
   });
 
   suite.test('without the shared storage nothing is sent to the model', async () => {

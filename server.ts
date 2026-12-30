@@ -1,8 +1,10 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import type http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type NextFunction, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -16,8 +18,10 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
+import { productionProblems } from './server/config.ts';
+import { securityHeaders } from './server/securityHeaders.ts';
 import { logError, makeError, requireUser } from './server/http.ts';
-import { getServerStore } from './server/store.ts';
+import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
   MAX_OUTPUT_TOKENS,
   createUsageLimits,
@@ -35,7 +39,26 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+const isMainEntry =
+  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+
+if (isMainEntry && IS_PROD) {
+  const problems = productionProblems();
+  if (problems.length > 0) {
+    console.error(`Server sa nespustil. Oprav nastavenia:\n- ${problems.join('\n- ')}`);
+    process.exit(1);
+  }
+}
+
 const MODEL_NAME = 'gemini-helium';
+
+/** Proxies close a silent connection; a comment line keeps it open while the model is thinking. */
+const heartbeatMs = () => Number(process.env.SSE_HEARTBEAT_MS) || 15_000;
+
+let shuttingDown = false;
+/** Ends the answers that are still running when the server has to stop. */
+const runningAnswers = new Set<() => void>();
+export const endRunningAnswers = () => runningAnswers.forEach(end => end());
 
 const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   fast: 'low',
@@ -314,15 +337,24 @@ function findHtmlBoundary(
   return null;
 }
 
+/** A compressed event stream would wait in a buffer and the answer would arrive in one piece. */
+function compressExceptStreams() {
+  return compression({
+    filter: (req, res) =>
+      !String(res.getHeader('Content-Type')).startsWith('text/event-stream') && compression.filter(req, res),
+  });
+}
+
 export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use((_req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  next();
+app.use(securityHeaders(IS_PROD));
+// Cloud Run keeps some addresses ending in "z" for itself, so outside monitoring can use /health.
+app.get(['/healthz', '/health'], (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(shuttingDown ? 503 : 200).json({ ok: !shuttingDown });
 });
+app.use(compressExceptStreams());
 app.use(cookieParser());
 app.use(express.json({ limit: '12mb' }));
 
@@ -521,6 +553,17 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
   };
   res.on('close', handleDisconnect);
+  const stopForRestart = () => {
+    sendSse(res, {
+      type: 'error',
+      error: makeError('INTERNAL_ERROR', 'Server sa práve reštartuje. Skús to o chvíľu znova.', true),
+    });
+    abortController.abort();
+  };
+  runningAnswers.add(stopForRestart);
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n');
+  }, heartbeatMs());
 
   sendSse(res, { type: 'phase', phase: 'text' });
 
@@ -548,7 +591,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       },
       store: false,
       stream: true,
-    });
+    }, { signal: abortController.signal });
 
     const thoughtTracker = createThoughtStreamTracker();
     let phase: 'text' | 'code' = 'text';
@@ -733,6 +776,8 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     refusedByGoogle = !created;
     sendSse(res, { type: 'error', error: classifyUpstreamError(err) });
   } finally {
+    clearInterval(heartbeat);
+    runningAnswers.delete(stopForRestart);
     try {
       if (refusedByGoogle) await usageLimits.release(reservation);
       else {
@@ -750,6 +795,60 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
 registerGitHubRoutes(app);
 
+app.use('/api', (_req: Request, res: Response) => {
+  const message = 'Táto adresa API neexistuje.';
+  res.status(404).json({ ...makeError('VALIDATION_ERROR', message, false), error: message });
+});
+
+/** Serves the built app. A missing file is a 404, any other address opens the app itself. */
+export function registerFallbackRoutes(site: Express, distDir: string): void {
+  site.use(compressExceptStreams());
+  site.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders(res, filePath) {
+        if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith(`${path.sep}sw.js`)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
+  site.use((req: Request, res: Response) => {
+    const isPage = !req.path.startsWith('/assets/') && !path.basename(req.path).includes('.');
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !isPage) {
+      res.status(404).type('text').send('Súbor neexistuje.');
+      return;
+    }
+    const indexFile = path.join(distDir, 'index.html');
+    if (!fs.existsSync(indexFile)) {
+      res.status(404).type('text').send('Aplikácia nie je zostavená (chýba dist/index.html).');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(indexFile);
+  });
+}
+
+/** Cloud Run ends the process 10 seconds after SIGTERM. */
+const STOP_ANSWERS_AFTER_MS = 7_000;
+const EXIT_AFTER_MS = 9_000;
+
+function stopOnSignal(server: http.Server): void {
+  const stop = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.close(() => process.exit(0));
+    // An open connection without a request would hold the server until it times out.
+    setInterval(() => server.closeIdleConnections(), 200);
+    setTimeout(endRunningAnswers, STOP_ANSWERS_AFTER_MS);
+    setTimeout(() => process.exit(0), EXIT_AFTER_MS);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
+
 async function startServer(): Promise<void> {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -759,41 +858,28 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(
-      express.static(distDir, {
-        index: false,
-        setHeaders(res, filePath) {
-          if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith('/sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
-        },
-      }),
-    );
-    app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
-        next();
-        return;
-      }
-      const indexFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Aplikácia nie je zostavená (chýba dist/index.html).');
-      }
-    });
+    registerFallbackRoutes(app, path.resolve(__dirname, 'dist'));
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`VORKEI server beží na http://0.0.0.0:${PORT} (${IS_PROD ? 'produkcia' : 'vývoj'})`);
   });
-}
+  if (!IS_PROD) return;
 
-const isMainEntry =
-  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+  stopOnSignal(server);
+  if (serverStoreKind() === 'memory') {
+    console.warn('SERVER_STORE=memory: limity a GitHub pripojenia platia iba pre tento jeden server a po reštarte sa stratia.');
+    return;
+  }
+  try {
+    await getServerStore().get('startup');
+  } catch (err) {
+    logError(
+      'Server nemá prístup k Firestore, tvorba s AI ani GitHub nebudú fungovať. Pridaj účtu servera rolu roles/datastore.user. Dôvod:',
+      err,
+    );
+  }
+}
 
 if (isMainEntry) {
   void startServer();

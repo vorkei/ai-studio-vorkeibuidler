@@ -190,9 +190,10 @@ export async function runSecurityTests() {
   suite.test('server disables x-powered-by, sets security headers, guards /api/generate origin and sets index.html no-cache', () => {
     const serverSrc = readText('server.ts');
     assert.ok(serverSrc.includes("app.disable('x-powered-by')"));
-    assert.ok(serverSrc.includes("X-Content-Type-Options', 'nosniff'"));
-    assert.ok(serverSrc.includes("Referrer-Policy', 'strict-origin-when-cross-origin'"));
-    assert.ok(serverSrc.includes("Permissions-Policy', 'camera=(), microphone=(), geolocation=()'"));
+    const headersSrc = readText('server/securityHeaders.ts');
+    assert.ok(headersSrc.includes("X-Content-Type-Options', 'nosniff'"));
+    assert.ok(headersSrc.includes("Referrer-Policy', 'strict-origin-when-cross-origin'"));
+    assert.ok(headersSrc.includes("Permissions-Policy', 'camera=(), microphone=(), geolocation=()'"));
     assert.ok(serverSrc.includes('isAllowedGenerateOrigin('));
     assert.ok(serverSrc.includes("Cache-Control', 'no-cache, must-revalidate'"));
 
