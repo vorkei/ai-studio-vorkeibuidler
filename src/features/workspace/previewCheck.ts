@@ -5,7 +5,7 @@
  * Beží lokálne bez servera a bez AI.
  */
 
-import { insertFirst } from './previewDocument';
+import { insertFirst, PREVIEW_SANDBOX } from './previewDocument';
 import { injectPreviewStorage } from './previewStorage';
 
 export const PREVIEW_CHECK_WIDTHS = [360, 375, 390, 400, 412, 430, 480, 768, 1280] as const;
@@ -323,7 +323,7 @@ export async function checkPreview(
   const { widths = PREVIEW_CHECK_WIDTHS, signal, timeoutMs = 15_000, settleMs = 4_000 } = options;
   const token = crypto.randomUUID();
   const frame = document.createElement('iframe');
-  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.setAttribute('sandbox', PREVIEW_SANDBOX);
   frame.dataset.previewCheck = '';
   frame.tabIndex = -1;
   frame.title = 'Kontrola náhľadu';

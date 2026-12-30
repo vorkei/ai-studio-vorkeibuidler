@@ -41,6 +41,7 @@ import {
   injectInspectorBridge,
   parseInspectorMessage,
 } from './inspectorBridge';
+import { keepFormsInPreview, PREVIEW_SANDBOX } from './previewDocument';
 import { injectPreviewStorage, parsePreviewStorage, rememberPreviewStorage } from './previewStorage';
 import {
   checkPreview,
@@ -352,7 +353,7 @@ export function Workspace() {
   const previewDoc = useMemo(() => {
     if (!html) return '';
     const watched = injectInspectorBridge(injectRuntimeBoundary(html, bridgeToken), bridgeToken, editMode);
-    return injectPreviewStorage(watched, isolationKey, bridgeToken);
+    return injectPreviewStorage(keepFormsInPreview(watched), isolationKey, bridgeToken);
     // `showDiff` and `tab` remove the frame, so the next one has to start with the newest data.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, bridgeToken, isolationKey, showDiff, tab]);
@@ -1292,7 +1293,7 @@ export function Workspace() {
                   // A new frame for new content: changing it in place would add a step to the Back button.
                   key={`${isolationKey}:${activeSnap?.id}:${html ? 'full' : 'empty'}`}
                   title="Náhľad projektu"
-                  sandbox="allow-scripts"
+                  sandbox={PREVIEW_SANDBOX}
                   srcDoc={previewDoc}
                   className="w-full h-full min-h-[320px] border-0 bg-[var(--bg-canvas)]"
                 />
