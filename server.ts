@@ -6,13 +6,9 @@ import { fileURLToPath } from 'node:url';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
-import { GoogleGenAI } from '@google/genai';
 import {
   GenerateRequestSchema,
-  MAX_ACTIVITY_DETAIL_LENGTH,
   MAX_GENERATE_BODY_BYTES,
-  MAX_MESSAGE_CONTENT_LENGTH,
-  type ApiErrorResponse,
   type GenerateStreamEvent,
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
@@ -24,12 +20,11 @@ import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
   createUsageLimits,
   estimateReservation,
-  estimateStopped,
   readUsageConfig,
-  usageCost,
   type Admission,
 } from './server/usageLimits.ts';
-import { createOutputMarkers, findHtmlBoundary, readGeneratedHtml } from './server/generatedHtml.ts';
+import { createOutputMarkers } from './server/generatedHtml.ts';
+import { runGeneration, type GenerationOutcome } from './server/generation.ts';
 import { buildModelRequest } from './server/modelRequest.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -111,137 +106,6 @@ function formatZodFieldErrors(issues: ReadonlyArray<{ path: ReadonlyArray<Proper
 function sendSse(res: Response, event: GenerateStreamEvent): void {
   if (res.writableEnded || res.destroyed) return;
   res.write(`data: ${JSON.stringify(event)}\n\n`);
-}
-
-/** Extracts only text fragments from thought_summary content (object or array). */
-export function extractThoughtSummaryText(content: unknown): string {
-  if (!content) return '';
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map(block => {
-        if (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text') {
-          const text = (block as { text?: unknown }).text;
-          return typeof text === 'string' ? text : '';
-        }
-        return '';
-      })
-      .join('');
-  }
-  if (typeof content === 'object' && (content as { type?: unknown }).type === 'text') {
-    const text = (content as { text?: unknown }).text;
-    return typeof text === 'string' ? text : '';
-  }
-  return '';
-}
-
-/** Stateful tracker that groups streamed thought_summary chunks and suppresses thought_signature. */
-export function createThoughtStreamTracker(maxChars = MAX_ACTIVITY_DETAIL_LENGTH) {
-  let counter = 0;
-  let activeStepId: string | null = null;
-  let activeChars = 0;
-
-  const closeActive = (): GenerateStreamEvent | null => {
-    if (!activeStepId) return null;
-    const stepId = activeStepId;
-    activeStepId = null;
-    activeChars = 0;
-    return { type: 'thought', stepId, delta: '', done: true };
-  };
-
-  return {
-    handleEvent(event: unknown): GenerateStreamEvent[] {
-      if (!event || typeof event !== 'object') return [];
-      const rec = event as {
-        event_type?: unknown;
-        step?: { type?: unknown };
-        delta?: { type?: unknown; content?: unknown };
-      };
-
-      if (rec.event_type === 'step.start' && rec.step?.type === 'thought') {
-        const events: GenerateStreamEvent[] = [];
-        const closed = closeActive();
-        if (closed) events.push(closed);
-        counter += 1;
-        activeStepId = `thought_${counter}`;
-        activeChars = 0;
-        return events;
-      }
-
-      if (rec.event_type === 'step.delta' && rec.delta) {
-        if (rec.delta.type === 'thought_signature') {
-          // Internal backend signature hash — never exposed to client UI.
-          return [];
-        }
-        if (rec.delta.type === 'thought_summary') {
-          const rawText = extractThoughtSummaryText(rec.delta.content);
-          if (!rawText) return [];
-          if (!activeStepId) {
-            counter += 1;
-            activeStepId = `thought_${counter}`;
-            activeChars = 0;
-          }
-          const remaining = maxChars - activeChars;
-          if (remaining <= 0) return [];
-          const clipped = rawText.slice(0, remaining);
-          activeChars += clipped.length;
-          return [{ type: 'thought', stepId: activeStepId, delta: clipped }];
-        }
-      }
-
-      if (rec.event_type === 'step.stop') {
-        const closed = closeActive();
-        return closed ? [closed] : [];
-      }
-
-      return [];
-    },
-    flush(): GenerateStreamEvent[] {
-      const closed = closeActive();
-      return closed ? [closed] : [];
-    },
-  };
-}
-
-function extractTitle(html: string): string | undefined {
-  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  if (!match) return undefined;
-  const raw = match[1].replace(/\s+/g, ' ').trim();
-  if (!raw || raw.length > 80) return undefined;
-  return raw;
-}
-
-function classifyUpstreamError(err: unknown): ApiErrorResponse {
-  const anyErr = err as { status?: number; code?: string | number; message?: string };
-  const status = typeof anyErr?.status === 'number' ? anyErr.status : undefined;
-  const rawMessage = typeof anyErr?.message === 'string' ? anyErr.message : '';
-
-  if (status === 429 || /rate.?limit|quota|resource.?exhausted/i.test(rawMessage)) {
-    return makeError(
-      'RATE_LIMITED',
-      'Limit požiadaviek pre AI službu bol dočasne dosiahnutý. Skús to o chvíľu znova.',
-      true,
-    );
-  }
-  if (status === 401 || status === 403 || /api.?key|unauthorized|permission/i.test(rawMessage)) {
-    return makeError(
-      'UNAUTHORIZED',
-      'Server nemá platný kľúč GEMINI_API_KEY. Skontroluj nastavenie v Settings > Secrets.',
-      false,
-    );
-  }
-  if (status === 400 || /invalid.?argument|bad.?request/i.test(rawMessage)) {
-    return makeError(
-      'VALIDATION_ERROR',
-      'Požiadavka obsahovala nepodporované dáta alebo prílohu.',
-      false,
-    );
-  }
-  return makeError(
-    'INTERNAL_ERROR',
-    'Generovanie cez AI službu sa nepodarilo dokončiť. Skús to znova.',
-    true,
-  );
 }
 
 /** A compressed event stream would wait in a buffer and the answer would arrive in one piece. */
@@ -348,13 +212,13 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   const data = parsed.data;
   const { intent } = data;
   const markers = createOutputMarkers();
-  const { request, inputChars, imageCount } = buildModelRequest(data, markers);
+  const model = buildModelRequest(data, markers);
 
   const usageConfig = readUsageConfig();
   const usageLimits = createUsageLimits(getServerStore(), usageConfig);
   let admission: Admission;
   try {
-    admission = await usageLimits.admit(uid, estimateReservation(inputChars, imageCount));
+    admission = await usageLimits.admit(uid, estimateReservation(model.inputChars, model.imageCount));
   } catch (err) {
     logError('[api/generate] Úložisko limitov neodpovedá:', err);
     res.status(503).json(
@@ -409,212 +273,22 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
   sendSse(res, { type: 'phase', phase: 'text' });
 
-  // What the call cost: finished parts report it, an unfinished part is estimated.
-  let reportedCost = 0;
-  let receivedChars = 0;
-  let partOpen = true;
-  let created = false;
-  let refusedByGoogle = false;
-
+  let outcome: GenerationOutcome | null = null;
   try {
-    const ai = new GoogleGenAI({
+    outcome = await runGeneration({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      intent,
+      markers,
+      model,
+      signal: abortController.signal,
+      send: event => sendSse(res, event),
     });
-
-    const stream = await ai.interactions.create(request, { signal: abortController.signal });
-
-    const thoughtTracker = createThoughtStreamTracker();
-    let phase: 'text' | 'code' = 'text';
-    let textBuffer = '';
-    let htmlBuffer = '';
-    let emittedTextLength = 0;
-    let suppressedPlanHtml = false;
-    // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
-    // sends one for every part. A stream that just stops leaves this empty.
-    let finalStatus = '';
-
-    // Hold back enough trailing chars so partial markers never leak into assistant chat text.
-    const HOLD_BACK_CHARS = markers.start.length + 16;
-
-    for await (const event of stream) {
-      if (abortController.signal.aborted) break;
-
-      const thoughtEvents = thoughtTracker.handleEvent(event);
-      for (const te of thoughtEvents) {
-        if (te.type === 'thought') receivedChars += te.delta.length;
-        sendSse(res, te);
-      }
-
-      if (event.event_type === 'interaction.created') {
-        finalStatus = '';
-        created = true;
-        partOpen = true;
-      } else if (event.event_type === 'interaction.completed') {
-        finalStatus = event.interaction.status;
-        const cost = usageCost(event.interaction.usage);
-        if (cost !== null) {
-          reportedCost += cost;
-          receivedChars = 0;
-          partOpen = false;
-        }
-      } else if (event.event_type === 'error') {
-        finalStatus = 'failed';
-      }
-
-      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
-        for (const closed of thoughtTracker.flush()) {
-          sendSse(res, closed);
-        }
-        const chunk = event.delta.text;
-        receivedChars += chunk.length;
-
-        if (intent === 'plan') {
-          if (suppressedPlanHtml) continue;
-          textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer, markers.start);
-          if (boundary) {
-            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-            if (before.length > 0) {
-              emittedTextLength += before.length;
-              sendSse(res, { type: 'text', delta: before });
-            }
-            textBuffer = '';
-            suppressedPlanHtml = true;
-          } else if (textBuffer.length > HOLD_BACK_CHARS) {
-            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
-            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
-            emittedTextLength += safeSlice.length;
-            sendSse(res, { type: 'text', delta: safeSlice });
-          }
-          continue;
-        }
-
-        if (phase === 'text') {
-          textBuffer += chunk;
-          const boundary = findHtmlBoundary(textBuffer, markers.start);
-          if (boundary) {
-            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-            if (before.length > 0) {
-              emittedTextLength += before.length;
-              sendSse(res, { type: 'text', delta: before });
-            }
-            phase = 'code';
-            htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
-            textBuffer = '';
-            sendSse(res, { type: 'phase', phase: 'code' });
-          } else if (textBuffer.length > HOLD_BACK_CHARS) {
-            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
-            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
-            emittedTextLength += safeSlice.length;
-            sendSse(res, { type: 'text', delta: safeSlice });
-          }
-        } else {
-          htmlBuffer += chunk;
-        }
-      }
-    }
-
-    if (abortController.signal.aborted) {
-      return;
-    }
-
-    for (const closed of thoughtTracker.flush()) {
-      sendSse(res, closed);
-    }
-
-    if (phase === 'text' && textBuffer.length > 0) {
-      const boundary = findHtmlBoundary(textBuffer, markers.start);
-      if (boundary) {
-        const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-        if (before.length > 0) {
-          emittedTextLength += before.length;
-          sendSse(res, { type: 'text', delta: before });
-        }
-        if (intent !== 'plan') {
-          phase = 'code';
-          htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
-          sendSse(res, { type: 'phase', phase: 'code' });
-        }
-        textBuffer = '';
-      } else {
-        emittedTextLength += textBuffer.length;
-        sendSse(res, { type: 'text', delta: textBuffer });
-        textBuffer = '';
-      }
-    }
-
-    const refuse = (reason: string, message: string) => {
-      console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
-      sendSse(res, { type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
-    };
-    if (finalStatus !== 'completed') {
-      refuse(
-        finalStatus || 'spojenie sa skončilo bez výsledku',
-        finalStatus === 'incomplete'
-          ? 'Odpoveď bola príliš dlhá a AI ju nedokončila. Skús zadanie zjednodušiť alebo rozdeliť.'
-          : 'AI odpoveď nedokončila. Skús to znova.',
-      );
-      return;
-    }
-
-    if (emittedTextLength > MAX_MESSAGE_CONTENT_LENGTH) {
-      refuse('text je príliš dlhý', 'AI napísala príliš dlhý text namiesto aplikácie. Skús to znova.');
-      return;
-    }
-
-    const generated = phase === 'code' ? readGeneratedHtml(htmlBuffer, markers.end) : null;
-    if (generated && !generated.ok) {
-      refuse(generated.reason, 'AI vrátila neúplnú alebo chybnú stránku. Skús to znova.');
-      return;
-    }
-    const cleanedHtml = generated?.html ?? '';
-    const hasHtml = cleanedHtml !== '';
-
-    if (hasHtml) {
-      const suggestedTitle = extractTitle(cleanedHtml);
-      sendSse(res, {
-        type: 'html',
-        html: cleanedHtml,
-        ...(suggestedTitle ? { suggestedTitle } : {}),
-      });
-    } else if (emittedTextLength === 0) {
-      sendSse(res, {
-        type: 'error',
-        error: makeError(
-          'INTERNAL_ERROR',
-          'Model nevrátil žiadny obsah. Skús zadanie mierne spresniť.',
-          true,
-        ),
-      });
-      return;
-    }
-
-    sendSse(res, {
-      type: 'done',
-      hasHtml,
-      summary: hasHtml
-        ? 'Návrh aplikácie je pripravený v náhľade.'
-        : intent === 'plan'
-          ? 'Plán je pripravený bez zmeny kódu.'
-          : 'Odpoveď je dokončená bez novej verzie HTML.',
-    });
-  } catch (err) {
-    if (abortController.signal.aborted) {
-      return;
-    }
-    logError('[api/generate] Chyba pri volaní Gemini API:', err);
-    refusedByGoogle = !created;
-    sendSse(res, { type: 'error', error: classifyUpstreamError(err) });
   } finally {
     clearInterval(heartbeat);
     runningAnswers.delete(stopForRestart);
     try {
-      if (refusedByGoogle) await usageLimits.release(reservation);
-      else {
-        const unfinished = partOpen ? estimateStopped(inputChars, imageCount, receivedChars) : 0;
-        await usageLimits.settle(reservation, reportedCost + unfinished);
-      }
+      if (outcome?.refusedByGoogle) await usageLimits.release(reservation);
+      else if (outcome) await usageLimits.settle(reservation, outcome.cost);
     } catch (err) {
       // The reserved price stays counted, so the daily limit still holds.
       logError('[api/generate] Cena sa nedala zapísať:', err);

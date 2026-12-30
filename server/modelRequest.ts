@@ -72,3 +72,5 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
     imageCount: input.filter(part => part.type === 'image').length,
   };
 }
+
+export type ModelRequest = ReturnType<typeof buildModelRequest>;

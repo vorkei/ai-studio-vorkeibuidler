@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {
-  app,
-  createThoughtStreamTracker,
-  extractThoughtSummaryText,
-  resetRateLimits,
-} from '../../server';
+import { app, resetRateLimits } from '../../server';
 import { buildSystemInstruction } from '../../server/prompts';
+import { createThoughtStreamTracker, extractThoughtSummaryText } from '../../server/thoughts';
 import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { MAX_GENERATE_BODY_BYTES } from '../../shared/contracts/schemas';

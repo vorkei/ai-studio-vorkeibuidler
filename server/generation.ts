@@ -1,0 +1,282 @@
+import { GoogleGenAI } from '@google/genai';
+import {
+  MAX_MESSAGE_CONTENT_LENGTH,
+  type ApiErrorResponse,
+  type GenerateStreamEvent,
+  type SubmitIntent,
+} from '../shared/contracts/schemas.ts';
+import { findHtmlBoundary, readGeneratedHtml, type OutputMarkers } from './generatedHtml.ts';
+import { logError, makeError } from './http.ts';
+import type { ModelRequest } from './modelRequest.ts';
+import { createThoughtStreamTracker } from './thoughts.ts';
+import { estimateStopped, usageCost } from './usageLimits.ts';
+
+function extractTitle(html: string): string | undefined {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (!match) return undefined;
+  const raw = match[1].replace(/\s+/g, ' ').trim();
+  if (!raw || raw.length > 80) return undefined;
+  return raw;
+}
+
+function classifyUpstreamError(err: unknown): ApiErrorResponse {
+  const anyErr = err as { status?: number; code?: string | number; message?: string };
+  const status = typeof anyErr?.status === 'number' ? anyErr.status : undefined;
+  const rawMessage = typeof anyErr?.message === 'string' ? anyErr.message : '';
+
+  if (status === 429 || /rate.?limit|quota|resource.?exhausted/i.test(rawMessage)) {
+    return makeError(
+      'RATE_LIMITED',
+      'Limit požiadaviek pre AI službu bol dočasne dosiahnutý. Skús to o chvíľu znova.',
+      true,
+    );
+  }
+  if (status === 401 || status === 403 || /api.?key|unauthorized|permission/i.test(rawMessage)) {
+    return makeError(
+      'UNAUTHORIZED',
+      'Server nemá platný kľúč GEMINI_API_KEY. Skontroluj nastavenie v Settings > Secrets.',
+      false,
+    );
+  }
+  if (status === 400 || /invalid.?argument|bad.?request/i.test(rawMessage)) {
+    return makeError(
+      'VALIDATION_ERROR',
+      'Požiadavka obsahovala nepodporované dáta alebo prílohu.',
+      false,
+    );
+  }
+  return makeError(
+    'INTERNAL_ERROR',
+    'Generovanie cez AI službu sa nepodarilo dokončiť. Skús to znova.',
+    true,
+  );
+}
+
+export interface GenerationOutcome {
+  /** In millionths of a dollar: finished parts report it, an unfinished part is estimated. */
+  cost: number;
+  /** Google did not accept the call, so it costs nothing. */
+  refusedByGoogle: boolean;
+}
+
+export interface GenerationInput {
+  apiKey: string;
+  intent: SubmitIntent;
+  markers: OutputMarkers;
+  model: ModelRequest;
+  signal: AbortSignal;
+  send: (event: GenerateStreamEvent) => void;
+}
+
+/** One answer of the model from the call to a checked page. Every problem ends as an `error` event. */
+export async function runGeneration({
+  apiKey,
+  intent,
+  markers,
+  model,
+  signal,
+  send,
+}: GenerationInput): Promise<GenerationOutcome> {
+  let reportedCost = 0;
+  let receivedChars = 0;
+  let partOpen = true;
+  let created = false;
+  let refusedByGoogle = false;
+  const outcome = (): GenerationOutcome => ({
+    refusedByGoogle,
+    cost: reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
+  });
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const stream = await ai.interactions.create(model.request, { signal });
+
+    const thoughtTracker = createThoughtStreamTracker();
+    let phase: 'text' | 'code' = 'text';
+    let textBuffer = '';
+    let htmlBuffer = '';
+    let emittedTextLength = 0;
+    let suppressedPlanHtml = false;
+    // Only the last `interaction.completed` counts: the SDK continues long answers on its own and
+    // sends one for every part. A stream that just stops leaves this empty.
+    let finalStatus = '';
+
+    // Hold back enough trailing chars so partial markers never leak into assistant chat text.
+    const HOLD_BACK_CHARS = markers.start.length + 16;
+
+    for await (const event of stream) {
+      if (signal.aborted) break;
+
+      const thoughtEvents = thoughtTracker.handleEvent(event);
+      for (const te of thoughtEvents) {
+        if (te.type === 'thought') receivedChars += te.delta.length;
+        send(te);
+      }
+
+      if (event.event_type === 'interaction.created') {
+        finalStatus = '';
+        created = true;
+        partOpen = true;
+      } else if (event.event_type === 'interaction.completed') {
+        finalStatus = event.interaction.status;
+        const cost = usageCost(event.interaction.usage);
+        if (cost !== null) {
+          reportedCost += cost;
+          receivedChars = 0;
+          partOpen = false;
+        }
+      } else if (event.event_type === 'error') {
+        finalStatus = 'failed';
+      }
+
+      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+        for (const closed of thoughtTracker.flush()) {
+          send(closed);
+        }
+        const chunk = event.delta.text;
+        receivedChars += chunk.length;
+
+        if (intent === 'plan') {
+          if (suppressedPlanHtml) continue;
+          textBuffer += chunk;
+          const boundary = findHtmlBoundary(textBuffer, markers.start);
+          if (boundary) {
+            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
+            if (before.length > 0) {
+              emittedTextLength += before.length;
+              send({ type: 'text', delta: before });
+            }
+            textBuffer = '';
+            suppressedPlanHtml = true;
+          } else if (textBuffer.length > HOLD_BACK_CHARS) {
+            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
+            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
+            emittedTextLength += safeSlice.length;
+            send({ type: 'text', delta: safeSlice });
+          }
+          continue;
+        }
+
+        if (phase === 'text') {
+          textBuffer += chunk;
+          const boundary = findHtmlBoundary(textBuffer, markers.start);
+          if (boundary) {
+            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
+            if (before.length > 0) {
+              emittedTextLength += before.length;
+              send({ type: 'text', delta: before });
+            }
+            phase = 'code';
+            htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
+            textBuffer = '';
+            send({ type: 'phase', phase: 'code' });
+          } else if (textBuffer.length > HOLD_BACK_CHARS) {
+            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
+            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
+            emittedTextLength += safeSlice.length;
+            send({ type: 'text', delta: safeSlice });
+          }
+        } else {
+          htmlBuffer += chunk;
+        }
+      }
+    }
+
+    if (signal.aborted) {
+      return outcome();
+    }
+
+    for (const closed of thoughtTracker.flush()) {
+      send(closed);
+    }
+
+    if (phase === 'text' && textBuffer.length > 0) {
+      const boundary = findHtmlBoundary(textBuffer, markers.start);
+      if (boundary) {
+        const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
+        if (before.length > 0) {
+          emittedTextLength += before.length;
+          send({ type: 'text', delta: before });
+        }
+        if (intent !== 'plan') {
+          phase = 'code';
+          htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
+          send({ type: 'phase', phase: 'code' });
+        }
+        textBuffer = '';
+      } else {
+        emittedTextLength += textBuffer.length;
+        send({ type: 'text', delta: textBuffer });
+        textBuffer = '';
+      }
+    }
+
+    const refuse = (reason: string, message: string) => {
+      console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
+      send({ type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
+    };
+    if (finalStatus !== 'completed') {
+      refuse(
+        finalStatus || 'spojenie sa skončilo bez výsledku',
+        finalStatus === 'incomplete'
+          ? 'Odpoveď bola príliš dlhá a AI ju nedokončila. Skús zadanie zjednodušiť alebo rozdeliť.'
+          : 'AI odpoveď nedokončila. Skús to znova.',
+      );
+      return outcome();
+    }
+
+    if (emittedTextLength > MAX_MESSAGE_CONTENT_LENGTH) {
+      refuse('text je príliš dlhý', 'AI napísala príliš dlhý text namiesto aplikácie. Skús to znova.');
+      return outcome();
+    }
+
+    const generated = phase === 'code' ? readGeneratedHtml(htmlBuffer, markers.end) : null;
+    if (generated && !generated.ok) {
+      refuse(generated.reason, 'AI vrátila neúplnú alebo chybnú stránku. Skús to znova.');
+      return outcome();
+    }
+    const cleanedHtml = generated?.html ?? '';
+    const hasHtml = cleanedHtml !== '';
+
+    if (hasHtml) {
+      const suggestedTitle = extractTitle(cleanedHtml);
+      send({
+        type: 'html',
+        html: cleanedHtml,
+        ...(suggestedTitle ? { suggestedTitle } : {}),
+      });
+    } else if (emittedTextLength === 0) {
+      send({
+        type: 'error',
+        error: makeError(
+          'INTERNAL_ERROR',
+          'Model nevrátil žiadny obsah. Skús zadanie mierne spresniť.',
+          true,
+        ),
+      });
+      return outcome();
+    }
+
+    send({
+      type: 'done',
+      hasHtml,
+      summary: hasHtml
+        ? 'Návrh aplikácie je pripravený v náhľade.'
+        : intent === 'plan'
+          ? 'Plán je pripravený bez zmeny kódu.'
+          : 'Odpoveď je dokončená bez novej verzie HTML.',
+    });
+  } catch (err) {
+    if (signal.aborted) {
+      return outcome();
+    }
+    logError('[api/generate] Chyba pri volaní Gemini API:', err);
+    refusedByGoogle = !created;
+    send({ type: 'error', error: classifyUpstreamError(err) });
+  }
+  return outcome();
+}

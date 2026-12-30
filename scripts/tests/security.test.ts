@@ -17,6 +17,7 @@ import {
 } from '../../server/oauthHelpers';
 import { createOutputMarkers } from '../../server/generatedHtml';
 import { buildModelRequest } from '../../server/modelRequest';
+import { createThoughtStreamTracker } from '../../server/thoughts';
 import { GenerateRequestSchema } from '../../shared/contracts/schemas';
 import { OperationType, handleFirestoreError, isQuotaExceededError } from '../../src/lib/firestoreError';
 import { sanitizeActivitySteps } from '../../src/services/persistence/activityCache';
@@ -167,12 +168,12 @@ export async function runSecurityTests() {
   });
 
   suite.test('activity timeline suppresses thought_signature, strips control chars and never leaks into Firestore messages', () => {
-    const serverSrc = readText('server.ts');
     const body = GenerateRequestSchema.parse({ projectId: 'p1', prompt: 'Urob appku' });
     const { request } = buildModelRequest(body, createOutputMarkers());
     assert.equal(request.generation_config.thinking_summaries, 'auto');
     assert.equal(request.store, false);
-    assert.ok(serverSrc.includes("rec.delta.type === 'thought_signature'"));
+    const signature = { event_type: 'step.delta', delta: { type: 'thought_signature', signature: 'tajný podpis' } };
+    assert.deepEqual(createThoughtStreamTracker().handleEvent(signature), []);
 
     const cloudSrc = readText('src/services/persistence/cloudStore.ts');
     const msgWrite = /batch\.set\(msgRef,\s*\{([\s\S]*?)\}\)/.exec(cloudSrc);
