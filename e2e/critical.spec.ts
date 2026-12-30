@@ -8,13 +8,16 @@ type State = {
   saveStatus: string;
   liveHtml: string | null;
   generating: boolean;
-  messages: Array<{ id: string; text: string }>;
+  messages: Array<{ id: string; role: string; text: string }>;
   snapshots: Snap[];
   generate: (text: string, a: undefined, b: unknown[], intent: string) => void;
   duplicateProject: () => Promise<boolean>;
   saveEditedCode: (html: string, note: string) => void;
   loadSnapshotBodyIfMissing: (id: string) => Promise<string | null>;
   goHome: () => void;
+  goEditor: () => void;
+  setTab: (tab: string) => void;
+  setSubmitIntent: (intent: string) => void;
 };
 declare global {
   interface Window {
@@ -26,22 +29,27 @@ declare global {
 const EMULATOR = /127\.0\.0\.1:8085/;
 const page1 = (n: number | string) => `<!doctype html><html lang="sk"><body><h1>Verzia ${n}</h1></body></html>`;
 
-async function open(page: Page, user: string): Promise<{ tokens: Array<string | undefined> }> {
-  const seen: { tokens: Array<string | undefined> } = { tokens: [] };
+type Sent = { prompt: string; currentHtml: string | null; approvedPlan?: string; history: Array<{ content: string }> };
+type StreamEvent = Record<string, unknown>;
+const answer = (n: number): StreamEvent[] => [
+  { type: 'phase', phase: 'code' },
+  { type: 'text', delta: `Odpoveď ${n}` },
+  { type: 'html', html: page1(n) },
+  { type: 'done', hasHtml: true, summary: 'ok' },
+];
+
+/** Signs in with a fake AI; `respond` gives the events of the n-th request. */
+async function open(page: Page, user: string, respond: (n: number) => StreamEvent[] = answer) {
+  const seen: { tokens: Array<string | undefined>; sent: Sent[] } = { tokens: [], sent: [] };
   let n = 0;
   await page.context().route(/fonts\.(googleapis|gstatic)/, r => r.abort());
   await page.context().route('**/api/generate', async route => {
     seen.tokens.push(route.request().headers()['authorization']);
+    seen.sent.push(route.request().postDataJSON() as Sent);
     n += 1;
-    const events = [
-      { type: 'phase', phase: 'code' },
-      { type: 'text', delta: `Odpoveď ${n}` },
-      { type: 'html', html: page1(n) },
-      { type: 'done', hasHtml: true, summary: 'ok' },
-    ];
     await route.fulfill({
       contentType: 'text/event-stream',
-      body: events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
+      body: respond(n).map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
     });
   });
   await signIn(page, user);
@@ -206,11 +214,13 @@ test('F2.9: work bigger than localStorage survives a reload without the cloud', 
   await open(page, user('big'));
   await generate(page, 'Základ');
   await page.context().route(EMULATOR, r => r.abort());
+  await page.context().setOffline(true);
   for (let i = 0; i < 16; i++) {
     await page.evaluate(n => window.__store.getState().saveEditedCode(`<p>${n}</p>${'ľ'.repeat(400_000)}`, 'veľké'), i);
   }
   await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('local');
   await page.evaluate(() => localStorage.clear());
+  await page.context().setOffline(false);
   await page.context().unroute(EMULATOR);
   await reload(page);
   const { snapshots } = await state(page);
@@ -239,4 +249,58 @@ test('K4: the app calls AI with the ID token and the server refuses callers with
     data: { projectId: 'p1', prompt: 'Vytvor appku', intent: 'code' },
   });
   expect(res.status()).toBe(401);
+});
+
+test('F2.1: unsaved text in the editor is saved as a version and sent to AI', async ({ page }) => {
+  const seen = await open(page, user('dirty'));
+  await generate(page, 'Základ');
+  await page.evaluate(() => window.__store.getState().setTab('code'));
+  await page.getByLabel(/^Editor súboru/).fill(page1('rukou'));
+  await page.evaluate(() => window.__store.getState().generate('Uprav to', undefined, [], 'code'));
+  await expect.poll(async () => (await state(page)).snapshots.length, { timeout: 20_000 }).toBe(3);
+  expect((await state(page)).snapshots.map(s => s.html)).toEqual([page1(1), page1('rukou'), page1(2)]);
+  expect(seen.sent[1].currentHtml).toBe(page1('rukou'));
+});
+
+test('F2.2: an answer that never finished keeps the old version and can be sent again', async ({ page }) => {
+  const seen = await open(page, user('cut'), n => (n === 2 || n === 3 ? answer(n).slice(0, 3) : answer(n)));
+  await generate(page, 'Základ');
+  await page.evaluate(() => window.__store.getState().generate('Druhé zadanie', undefined, [], 'code'));
+  const retry = page.getByRole('button', { name: 'Skúsiť znova' });
+  await expect(retry).toBeVisible();
+  expect((await state(page)).liveHtml).toBe(page1(1));
+  expect((await state(page)).snapshots).toHaveLength(1);
+  await retry.click();
+  await expect.poll(() => seen.sent.length).toBe(3);
+  await expect(retry).toBeVisible();
+
+  // The question must survive even when the page is closed before it is answered.
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).messages.map(m => m.text)).toEqual(['Základ', 'Odpoveď 1', 'Druhé zadanie']);
+  await page.evaluate(() => window.__store.getState().setSubmitIntent('code'));
+  await page.getByRole('button', { name: 'Skúsiť znova' }).click();
+  await expect.poll(async () => (await state(page)).liveHtml, { timeout: 20_000 }).toBe(page1(4));
+  expect((await state(page)).messages.map(m => m.text)).toEqual(['Základ', 'Odpoveď 1', 'Druhé zadanie', 'Odpoveď 4']);
+  expect(seen.sent[3].prompt).toBe('Druhé zadanie');
+  expect(seen.sent[3].history.map(h => h.content)).toEqual(['Základ', 'Odpoveď 1']);
+});
+
+test('F2.5: a template always starts a new project', async ({ page }) => {
+  await open(page, user('tpl'));
+  await generate(page, 'Môj projekt');
+  const first = (await state(page)).projectId;
+  await page.evaluate(() => window.__store.getState().goHome());
+  await page.locator('#homeChips button').first().click();
+  await expect.poll(async () => (await state(page)).liveHtml, { timeout: 20_000 }).toBe(page1(2));
+  const second = await state(page);
+  expect(second.projectId).not.toBe(first);
+  expect(second.snapshots).toHaveLength(1);
+
+  await page.evaluate(() => window.__store.getState().goEditor());
+  await page.getByRole('button', { name: 'Použiť šablónu' }).first().click();
+  await expect.poll(async () => (await state(page)).liveHtml, { timeout: 20_000 }).toBe(page1(3));
+  expect((await state(page)).snapshots).toHaveLength(1);
+  expect((await state(page)).projectId).not.toBe(second.projectId);
 });

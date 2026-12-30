@@ -57,6 +57,8 @@ export function Sidebar({ activeTab, onSelect, onOpenProjects, accountInfo }: Si
           type="button"
           onClick={() =>
             navigateAndClose(() => {
+              const { saveOpenEditor } = useStore.getState();
+              if (saveOpenEditor && !saveOpenEditor()) return;
               newProject();
               goHome();
             })

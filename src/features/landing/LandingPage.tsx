@@ -63,7 +63,7 @@ export function LandingPage({
   accountInfo?: ActiveAccountInfo;
   onOpenProjects?: () => void;
 }) {
-  const generate = useStore(s => s.generate);
+  const generateInNewProject = useStore(s => s.generateInNewProject);
   const isPublic = useStore(s => s.isPublic);
   const togglePublic = useStore(s => s.togglePublic);
   const generationMode = useStore(s => s.generationMode);
@@ -159,7 +159,7 @@ export function LandingPage({
   const submit = () => {
     const value = promptDraft.trim();
     if (!online || !value || busy) return;
-    generate(value);
+    void generateInNewProject(value);
   };
 
   const handleOpenProject = async (projectId: string) => {
@@ -197,7 +197,7 @@ export function LandingPage({
                         setPendingTemplate({ kind: item.kind, label: item.label, prompt: item.prompt });
                         return;
                       }
-                      generate(item.prompt, item.kind);
+                      void generateInNewProject(item.prompt, item.kind);
                     }}
                     className="min-h-[38px] px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] hover:border-[var(--border-strong)] disabled:opacity-50 text-[13px] font-medium text-[var(--text)] inline-flex items-center gap-2 transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
                   >
@@ -245,7 +245,7 @@ export function LandingPage({
                       const combined = `${pendingTemplate.prompt}\n\n${promptDraft.trim()}`;
                       const kind = pendingTemplate.kind;
                       setPendingTemplate(null);
-                      generate(combined, kind);
+                      void generateInNewProject(combined, kind);
                     }}
                     className="min-h-[34px] px-3 rounded-[10px] bg-[var(--accent)] text-[12px] font-semibold text-[var(--accent-ink)] whitespace-nowrap"
                   >
@@ -256,7 +256,7 @@ export function LandingPage({
                     onClick={() => {
                       const { prompt, kind } = pendingTemplate;
                       setPendingTemplate(null);
-                      generate(prompt, kind);
+                      void generateInNewProject(prompt, kind);
                     }}
                     className="min-h-[34px] px-3 rounded-[10px] bg-[var(--amber)] text-[12px] font-semibold text-[#1a1100] whitespace-nowrap"
                   >

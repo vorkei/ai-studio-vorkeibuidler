@@ -69,6 +69,8 @@ export interface Message {
   role: 'user' | 'assistant';
   text: string;
   done?: boolean;
+  /** The answer did not finish. It stays only on the screen: never saved and never sent to AI. */
+  failed?: boolean;
   /** Client-only intent metadata (never written to Firestore messages doc). */
   intent?: SubmitIntent;
   /** Client-only activity timeline steps (never written to Firestore messages doc). */
@@ -98,6 +100,12 @@ export interface ToastItem {
   id: string;
   msg: string;
   kind: string;
+}
+
+export interface GenerateOptions {
+  approvedPlan?: string;
+  /** The question is already in the conversation. */
+  retry?: boolean;
 }
 
 export interface AppState {
@@ -141,6 +149,8 @@ export interface AppState {
   loadingOlderMessages: boolean;
   loadingOlderSnapshots: boolean;
   loadingSnapshotBodyId: string | null;
+  /** Saves the text typed in an open code editor as a version; null when nothing is unsaved. */
+  saveOpenEditor: (() => boolean) | null;
 
   /* UI menus & panels */
   settingsOpen: boolean;
@@ -177,7 +187,13 @@ export interface AppState {
     kindOverride?: AppKind,
     attachments?: ComposerAttachment[],
     intentOverride?: SubmitIntent,
+    options?: GenerateOptions,
   ) => void;
+  /** Sends the last question again after its answer failed or never came. */
+  retryGeneration: () => void;
+  /** Starts from an empty project, so a template or a new idea never lands in the open one. */
+  generateInNewProject: (prompt: string, kind?: AppKind) => Promise<void>;
+  setSaveOpenEditor: (save: (() => boolean) | null) => void;
   createSnapshot: (kind: string, prompt: string, html: string) => Snapshot;
   manualSnapshot: () => void;
   saveEditedCode: (html: string, promptNote?: string, files?: VfsFile[]) => Snapshot | null;
@@ -241,6 +257,16 @@ function writeSavedSubmitIntent(intent: SubmitIntent): void {
 }
 
 let activeGenerationAbort: AbortController | null = null;
+/** Parts of the last question that are not in the conversation; needed to send it again. */
+let lastRequest: {
+  messageId: string;
+  kind?: AppKind;
+  intent: SubmitIntent;
+  attachments: ComposerAttachment[];
+  approvedPlan?: string;
+} | null = null;
+/** The question shown when the person approves a plan; the plan itself travels separately. */
+export const BUILD_PLAN_PROMPT = 'Vytvor aplikáciu podľa schváleného plánu.';
 const pendingWrites = new Map<string, Promise<boolean>>();
 let cloudDraftTimer: number | null = null;
 let cloudMessagesCursor: FirestoreCursor | null = null;
@@ -312,6 +338,11 @@ function buildVfs(snapshots: Snapshot[]): Record<string, VfsFile[]> {
 export function hasPendingCloudSync(projectId?: string): boolean {
   if (projectId) return cloudSyncPendingProjects.has(projectId);
   return cloudSyncPendingProjects.size > 0;
+}
+
+/** Messages worth keeping: an answer that is still coming or did not finish is not one of them. */
+function finishedMessages(messages: Message[]): Message[] {
+  return messages.filter(m => m.done !== false && !m.failed);
 }
 
 function resetCloudCursors(): void {
@@ -435,6 +466,7 @@ export const useStore = create<AppState>((set, get) => ({
   loadingOlderMessages: false,
   loadingOlderSnapshots: false,
   loadingSnapshotBodyId: null,
+  saveOpenEditor: null,
 
   settingsOpen: false,
   mobileSidebarOpen: false,
@@ -505,6 +537,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  setSaveOpenEditor: saveOpenEditor => set({ saveOpenEditor }),
   setSettingsOpen: settingsOpen => set({ settingsOpen }),
   setMobileSidebarOpen: mobileSidebarOpen => set({ mobileSidebarOpen }),
   setLegacyKeyScrubbed: legacyKeyScrubbed => set({ legacyKeyScrubbed }),
@@ -579,19 +612,64 @@ export const useStore = create<AppState>((set, get) => ({
 
   dismissToast: id => set(state => ({ toasts: state.toasts.filter(item => item.id !== id) })),
 
-  generate: (prompt, kindOverride, attachments = [], intentOverride) => {
+  retryGeneration: () => {
+    const { messages, generating } = get();
+    const question = messages.findLast(m => m.role === 'user');
+    if (!question || generating) return;
+    const known = lastRequest?.messageId === question.id ? lastRequest : null;
+    if (!known && question.text.includes('[Príloha ')) {
+      get().toast('Prílohy sa po obnovení stránky nezachovali. Pošli zadanie s nimi ešte raz.', 'warn');
+      return;
+    }
+    const previous = messages[messages.indexOf(question) - 1];
+    get().generate(question.text, known?.kind, known?.attachments, known?.intent, {
+      retry: true,
+      approvedPlan:
+        known?.approvedPlan ??
+        (question.text === BUILD_PLAN_PROMPT && previous?.role === 'assistant' ? previous.text : undefined),
+    });
+  },
+
+  generateInNewProject: async (prompt, kind) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      get().toast('Bez pripojenia je generovanie vypnuté.', 'warn');
+      return;
+    }
+    const { generating, messages, snapshots, projectId, saveOpenEditor, submitIntent } = get();
+    if (generating || !prompt.trim()) return;
+    if (messages.length > 0 || snapshots.length > 0) {
+      if (saveOpenEditor && !saveOpenEditor()) return;
+      if (get().saveStatus !== 'server' && get().saveStatus !== 'local') void get().persistNow();
+      // The local part is enough; the cloud part finishes on its own.
+      await localWrites.get(projectId);
+      if (get().projectId !== projectId) return;
+      if (get().saveStatus === 'error' || get().saveStatus === 'conflict') return;
+      get().newProject();
+    }
+    // A template has no plan to approve, the person expects the app itself.
+    get().generate(prompt, kind, [], kind && submitIntent === 'plan' ? 'code' : undefined);
+  },
+
+  generate: (prompt, kindOverride, attachments = [], intentOverride, options = {}) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       get().toast('Bez pripojenia je generovanie vypnuté.', 'warn');
       return;
     }
     const text = prompt.trim();
     if (!text || get().generating) return;
+    // Text typed in the editor becomes a version first, and AI continues from that version.
+    const saveOpenEditor = get().saveOpenEditor;
+    if (saveOpenEditor && !saveOpenEditor()) return;
 
     const kind =
       kindOverride && KIND_INFO[kindOverride]
         ? { kind: kindOverride, ...KIND_INFO[kindOverride] }
         : detectKind(text);
 
+    if (options.retry) {
+      set(state => ({ messages: finishedMessages(state.messages) }));
+    }
+    const question = options.retry ? get().messages.findLast(m => m.role === 'user') : undefined;
     const stateBefore = get();
     const projectId = stateBefore.projectId;
     const projectTitle = stateBefore.projectTitle;
@@ -599,7 +677,7 @@ export const useStore = create<AppState>((set, get) => ({
     const activeIntent: SubmitIntent = intentOverride ?? stateBefore.submitIntent;
     const currentHtml = stateBefore.liveHtml;
     const history = stateBefore.messages
-      .filter(m => m.done !== false && m.text.trim().length > 0)
+      .filter(m => m !== question && !m.failed && m.done !== false && m.text.trim().length > 0)
       .slice(-8)
       .map(m => ({
         role: m.role,
@@ -621,7 +699,14 @@ export const useStore = create<AppState>((set, get) => ({
     const controller = new AbortController();
     activeGenerationAbort = controller;
 
-    get().addMsg('user', text);
+    const { id: questionId } = question ?? get().addMsg('user', text);
+    lastRequest = {
+      messageId: questionId,
+      kind: kindOverride,
+      intent: activeIntent,
+      attachments,
+      approvedPlan: options.approvedPlan,
+    };
     const startTs = Date.now();
     const liveSnap = stateBefore.liveId
       ? stateBefore.snapshots.find(s => s.id === stateBefore.liveId)
@@ -666,6 +751,8 @@ export const useStore = create<AppState>((set, get) => ({
       autoRestoredDraft: null,
     });
     if (typeof document !== 'undefined') document.body.dataset.mode = 'work';
+    // The question is saved right away, so closing the page before the answer does not lose it.
+    void get().persistNow();
     get().log(
       activeIntent === 'plan'
         ? `Pripravujem plán bez zmeny kódu (${GENERATION_MODE_LABELS[generationMode]})…`
@@ -680,10 +767,10 @@ export const useStore = create<AppState>((set, get) => ({
       persistenceScope().epoch === epoch &&
       get().projectId === projectId;
 
-    const updateAssistant = (updater: (prev: string) => string, done = false) => {
+    const updateAssistant = (updater: (prev: string) => string, done = false, failed = false) => {
       set(state => ({
         messages: state.messages.map(m =>
-          m.id === assistantMsgId ? { ...m, text: updater(m.text), done } : m,
+          m.id === assistantMsgId ? { ...m, text: updater(m.text), done, ...(failed ? { failed } : {}) } : m,
         ),
       }));
     };
@@ -718,7 +805,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
         return closed;
       });
-      updateAssistant(prev => (prev.trim() ? `${prev.trim()}\n\n${message}` : message), true);
+      updateAssistant(prev => (prev.trim() ? `${prev.trim()}\n\n${message}` : message), true, true);
       set({ generating: false, streamingPhase: 'idle' });
       persistActivityForProject();
       get().log(message, 'err');
@@ -726,7 +813,6 @@ export const useStore = create<AppState>((set, get) => ({
     };
 
     void (async () => {
-      let createdSnap: Snapshot | null = null;
       try {
         // Prepare attachment payloads (encode image bytes lazily right before fetch).
         const payloadAttachments: AttachmentContract[] = [];
@@ -796,6 +882,8 @@ export const useStore = create<AppState>((set, get) => ({
         let buffer = '';
         let finished = false;
         let receivedError = false;
+        // The page becomes a version only after the server confirms the whole answer.
+        let page: { html: string; suggestedTitle?: string } | null = null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -867,42 +955,40 @@ export const useStore = create<AppState>((set, get) => ({
                 // Defense in depth: never mutate preview or snapshots during plan mode.
                 continue;
               }
-              const snapTs = Date.now();
-              const snap = get().createSnapshot(kind.kind, text, event.html);
-              createdSnap = snap;
-              const files = filesFor({ kind: kind.kind, html: event.html });
+              page = { html: event.html, suggestedTitle: event.suggestedTitle };
+            } else if (event.type === 'done') {
+              if (event.hasHtml && !page && activeIntent !== 'plan') break;
+              finished = true;
+              const doneTs = Date.now();
+              const createdSnap = page ? get().createSnapshot(kind.kind, text, page.html) : null;
               updateAssistantSteps(prev => {
-                const closed = finalizeRunningSteps(prev, 'done', snapTs);
-                if (closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
+                const closed = finalizeRunningSteps(prev, 'done', doneTs);
+                if (!createdSnap || closed.length >= MAX_ACTIVITY_STEPS_PER_MESSAGE) return closed;
                 return [
                   ...closed,
                   {
-                    id: `artifact_${snap.id}`,
+                    id: `artifact_${createdSnap.id}`,
                     kind: 'artifact',
-                    title: `Nová verzia v${snap.v}`,
+                    title: `Nová verzia v${createdSnap.v}`,
                     detail: 'Uložené do histórie a otvorené v náhľade',
                     status: 'done',
-                    startedAt: snapTs,
-                    endedAt: snapTs,
+                    startedAt: doneTs,
+                    endedAt: doneTs,
                   },
                 ];
               });
-              persistActivityForProject();
-              set(state => ({
-                liveHtml: event.html,
-                liveId: snap.id,
-                viewing: null,
-                vfs: { ...state.vfs, [snap.id]: files },
-                tab: 'preview',
-                projectTitle:
-                  state.projectTitle === 'Nový projekt'
-                    ? (event.suggestedTitle?.trim() || kind.name)
-                    : state.projectTitle,
-              }));
-            } else if (event.type === 'done') {
-              finished = true;
-              const doneTs = Date.now();
-              updateAssistantSteps(prev => finalizeRunningSteps(prev, 'done', doneTs));
+              if (createdSnap) {
+                const suggestedTitle = page?.suggestedTitle?.trim();
+                set(state => ({
+                  liveHtml: createdSnap.html,
+                  liveId: createdSnap.id,
+                  viewing: null,
+                  vfs: { ...state.vfs, [createdSnap.id]: filesFor(createdSnap) },
+                  tab: 'preview',
+                  projectTitle:
+                    state.projectTitle === 'Nový projekt' ? suggestedTitle || kind.name : state.projectTitle,
+                }));
+              }
               updateAssistant(prev => (prev.trim() ? prev : event.summary), true);
               set({ generating: false, streamingPhase: 'idle' });
               persistActivityForProject();
@@ -919,18 +1005,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
 
         if (!finished && !receivedError && isStillActive()) {
-          const endTs = Date.now();
-          updateAssistantSteps(prev => finalizeRunningSteps(prev, 'done', endTs));
-          updateAssistant(
-            prev => (prev.trim() ? prev : 'Odpoveď bola dokončená.'),
-            true,
-          );
-          set({ generating: false, streamingPhase: 'idle' });
-          persistActivityForProject();
-          if (createdSnap) {
-            void get().persistNow();
-            get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
-          }
+          failGeneration('Odpoveď neprišla celá. Posledná verzia ostala bez zmeny.');
         }
       } catch (err) {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
@@ -952,6 +1027,7 @@ export const useStore = create<AppState>((set, get) => ({
             });
             updateAssistant(
               prev => (prev.trim() ? prev : 'Generovanie bolo zastavené.'),
+              true,
               true,
             );
             set({ generating: false, streamingPhase: 'idle' });
@@ -1357,7 +1433,7 @@ export const useStore = create<AppState>((set, get) => ({
               vfs,
               projectId: targetProjectId,
             });
-            get().setMode(live ? 'work' : 'home');
+            get().setMode(live || get().messages.length > 0 ? 'work' : 'home');
             if (merged?.remoteChanged) {
               get().toast('Spojil som zmeny z dvoch zariadení. Všetky verzie sú v histórii.', 'ok');
             }
@@ -1449,7 +1525,7 @@ export const useStore = create<AppState>((set, get) => ({
               checkpoint(get(), true, false);
             }
             if (reload) checkpoint(get());
-            get().setMode(live ? 'work' : 'home');
+            get().setMode(live || get().messages.length > 0 ? 'work' : 'home');
             return;
           }
         } else if (cloudDraft && cloudDraft.promptDraft.trim()) {
@@ -1677,7 +1753,7 @@ export const useStore = create<AppState>((set, get) => ({
           liveSnapshotId: current.liveId,
           publishedUrl: null,
           isPublic: current.isPublic,
-          conversation: current.messages.map(m => ({
+          conversation: finishedMessages(current.messages).map(m => ({
             id: m.id,
             role: m.role,
             content: m.text,
@@ -1722,11 +1798,11 @@ export const useStore = create<AppState>((set, get) => ({
             isPublic: current.isPublic,
             liveSnapshotId: current.liveId,
             clearHomeDraft: shouldClearDraft,
-            messages: current.messages.map(m => ({
+            messages: finishedMessages(current.messages).map(m => ({
               id: m.id,
               role: m.role,
               text: m.text,
-              done: Boolean(m.done ?? true),
+              done: true,
             })),
             snapshots: current.snapshots.map(s => ({ ...s, projectId: current.projectId, pinned: !!s.pinned })),
           }, () => {
@@ -1964,7 +2040,7 @@ export const useStore = create<AppState>((set, get) => ({
           liveSnapshotId: current.liveId ? (backupIds.get(current.liveId) ?? null) : null,
           publishedUrl: null,
           isPublic: false,
-          conversation: current.messages.map(m => ({ role: m.role, content: m.text })),
+          conversation: finishedMessages(current.messages).map(m => ({ role: m.role, content: m.text })),
         },
         snapshots: backupSnaps,
         files: backupFiles.map(f => ({
