@@ -24,6 +24,7 @@ NODE_ENV=production npm start
 | Premenná | Načo je |
 |---|---|
 | `GEMINI_API_KEY` | volanie modelu Gemini na serveri |
+| `GEMINI_MODEL` | názov modelu, predvolene `gemini-helium`. Denný strop nákladov počíta s jeho cenami |
 | `APP_URL` | verejná adresa appky, z nej vzniká aj návratová adresa GitHub prihlásenia |
 | `SESSION_SECRET` | šifruje GitHub tokeny a podpisuje cookies. V produkcii povinný, aspoň 32 náhodných bajtov (`openssl rand -hex 32`) |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub OAuth aplikácia pre export, návratová adresa je `<APP_URL>/auth/callback` |
@@ -61,6 +62,7 @@ TypeScript a React kontroluje oxlint, lebo `typescript-eslint` zatiaľ nepodporu
 | `src/` | React klient |
 | `shared/contracts/` | spoločné schémy klienta a servera |
 | `firestore.rules`, `security_spec.md` | pravidlá databázy a útoky, ktoré musia odmietnuť |
+| `Dockerfile`, `docs/NASADENIE.md` | kontajner pre Cloud Run, postup nasadenia a návratu |
 | `docs/STAV.md` | priebeh prác a dôkazy |
 | `aistudio/` | kópia inej aplikácie, nie je súčasťou tejto a nemení sa |
 

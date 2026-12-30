@@ -6,6 +6,7 @@
 - `design.spec.ts`: každú obrazovku v štyroch šírkach (axe, dotykové plochy, písmo polí, nadpis, posun do strán), so `SNIMKY=/priečinok` uloží aj snímky,
 - `comfort.spec.ts`: ovládanie iba klávesnicou, okná a fokus, oznámenia, rozloženie pracoviska a pohyb,
 - `pwa.spec.ts`: zostavenú appku, teda rýchlosť prvého otvorenia, otvorenie bez spojenia a prechod na novú verziu,
+- `account.spec.ts`: stránku účtu, export všetkých údajov a zmazanie účtu,
 - `rules.spec.ts`: `firestore.rules` v emulátore, teda 16 útokov zo `security_spec.md` a operácie, ktoré vlastník potrebuje.
 
 Produkčnej databázy ani modelu Gemini sa nedotknú.
@@ -13,3 +14,5 @@ Produkčnej databázy ani modelu Gemini sa nedotknú.
 Potrebujú `npm ci`, Javu 11 alebo novšiu (emulátory Firebase) a `npx playwright install chromium`.
 
 Zmenené pravidlá vyskúšaš bez prepísania súboru: `RULES_FILE=cesta/k/pravidlam npx playwright test rules`.
+
+Tie isté testy proti hotovému kontajneru spúšťa job `container` v CI. Ručne: `E2E_BASE_URL=http://localhost:3000 npm run test:e2e`, obraz musí byť zostavený s `--build-arg VITE_E2E=1`.
