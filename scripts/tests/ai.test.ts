@@ -8,39 +8,10 @@ import { applyPatch } from '../../server/patch';
 import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
 import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
+import { answer, createFakeGemini, markers, type Hop, type ModelRequest } from './fakeGemini';
 import { createSuite, isDirectRun } from './helpers';
 
-/** One answer of the fake Gemini server. A missing `status` closes the connection without an end. */
-interface Hop {
-  text?: string[];
-  status?: string;
-  token?: string;
-  httpStatus?: number;
-  usage?: Record<string, number>;
-  delayMs?: number;
-}
-
-interface ModelRequest {
-  model: string;
-  system_instruction: string;
-  generation_config: { max_output_tokens?: number; thinking_level?: string };
-  input: Array<{ type: string; text?: string }>;
-}
-
 const PAGE = '<!doctype html><html lang="sk"><head><title>Úlohy</title></head><body><h1>Úlohy</h1></body></html>';
-
-function markers(request: ModelRequest) {
-  const text = request.input.map(part => part.text ?? '').join('\n');
-  return {
-    start: /Začiatočný oddeľovač: (\S+)/.exec(text)?.[1] ?? '<<<VORKEI_HTML>>>',
-    end: /Koncový oddeľovač: (\S+)/.exec(text)?.[1] ?? '<<<VORKEI_END>>>',
-  };
-}
-
-const answer = (html: string) => (request: ModelRequest) => {
-  const { start, end } = markers(request);
-  return `Hotovo.\n${start}\n${html}\n${end}`;
-};
 
 /** Runs one /api/generate call through the real SDK against a local server that speaks the Gemini protocol. */
 async function generate(
@@ -50,40 +21,7 @@ async function generate(
   store: ServerStore = createMemoryStore(records),
   options: { signal?: AbortSignal; onModelClosed?: () => void } = {},
 ): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number; raw: string; encoding: string | null }> {
-  const requests: ModelRequest[] = [];
-  const model = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', chunk => (raw += chunk));
-    req.on('end', async () => {
-      const request = JSON.parse(raw) as ModelRequest;
-      const hop = respond(request, requests.length);
-      requests.push(request);
-      if (hop.httpStatus) {
-        res.writeHead(hop.httpStatus, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: { code: hop.httpStatus, message: 'fake' } }));
-        return;
-      }
-      res.on('close', () => options.onModelClosed?.());
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      const send = (event: { event_type: string } & Record<string, unknown>) =>
-        res.write(`event: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`);
-      const id = `i${requests.length}`;
-      send({ event_type: 'interaction.created', interaction: { id, status: 'in_progress' } });
-      if (hop.delayMs) await new Promise(resolve => setTimeout(resolve, hop.delayMs));
-      send({ event_type: 'step.start', index: 0, step: { type: 'model_output' } });
-      for (const text of hop.text ?? []) {
-        send({ event_type: 'step.delta', index: 0, delta: { type: 'text', text } });
-      }
-      send({ event_type: 'step.stop', index: 0 });
-      if (hop.status) {
-        send({
-          event_type: 'interaction.completed',
-          interaction: { id, status: hop.status, ...(hop.usage ? { usage: hop.usage } : {}), ...(hop.token ? { continuation_token: hop.token } : {}) },
-        });
-      }
-      res.end();
-    });
-  });
+  const { server: model, requests } = createFakeGemini(respond, options.onModelClosed);
   const listen = (server: http.Server) =>
     new Promise<string>(resolve =>
       server.listen(0, '127.0.0.1', () => {
