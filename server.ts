@@ -14,8 +14,6 @@ import {
   MAX_MESSAGE_CONTENT_LENGTH,
   type ApiErrorResponse,
   type GenerateStreamEvent,
-  type GenerationMode,
-  type SubmitIntent,
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
@@ -24,7 +22,6 @@ import { securityHeaders } from './server/securityHeaders.ts';
 import { logError, makeError, readJsonBody, requireUser } from './server/http.ts';
 import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
-  MAX_OUTPUT_TOKENS,
   createUsageLimits,
   estimateReservation,
   estimateStopped,
@@ -32,7 +29,8 @@ import {
   usageCost,
   type Admission,
 } from './server/usageLimits.ts';
-import { createOutputMarkers, formatOutputMarkers, readGeneratedHtml } from './server/generatedHtml.ts';
+import { createOutputMarkers, findHtmlBoundary, readGeneratedHtml } from './server/generatedHtml.ts';
+import { buildModelRequest } from './server/modelRequest.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,8 +49,6 @@ if (isMainEntry && IS_PROD) {
   }
 }
 
-const MODEL_NAME = 'gemini-helium';
-
 /** Proxies close a silent connection; a comment line keeps it open while the model is thinking. */
 const heartbeatMs = () => Number(process.env.SSE_HEARTBEAT_MS) || 15_000;
 
@@ -60,12 +56,6 @@ let shuttingDown = false;
 /** Ends the answers that are still running when the server has to stop. */
 const runningAnswers = new Set<() => void>();
 export const endRunningAnswers = () => runningAnswers.forEach(end => end());
-
-const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
-  fast: 'low',
-  balanced: 'medium',
-  deep: 'high',
-};
 
 /**
  * A quick brake per address, in this process only. It runs before the sign-in check, so strangers
@@ -221,66 +211,6 @@ function extractTitle(html: string): string | undefined {
   return raw;
 }
 
-export function buildSystemInstruction(hasCurrentHtml: boolean, intent: SubmitIntent): string {
-  if (intent === 'plan') {
-    const planLines = [
-      'Si skúsený frontend architekt pre nástroj VORKEI.',
-      'Vždy odpovedaj v slovenčine.',
-      'REŽIM PLÁNOVANIA (BEZ ZMENY KÓDU):',
-      '- Tvojou jedinou úlohou je pripraviť stručný, jasný a akčný plán riešenia priamo do chatu.',
-      '- Popíš: (1) cieľ úpravy alebo novej obrazovky, (2) navrhované rozloženie / sekcie, (3) kľúčové interaktívne prvky a (4) konkrétne kroky realizácie.',
-      '- Použi prehľadné odrážky alebo krátke sekcie v markdown formáte.',
-      '- NIKDY nevypisuj oddeľovače, kompletné HTML dokumenty (<!doctype html>, <html>) ani dlhé bloky kódu.',
-      '- Ak je požiadavka nejasná, navrhni rozumné predvolené riešenie a uveď 1–2 voliteľné doplňujúce otázky na koniec.',
-    ];
-    if (hasCurrentHtml) {
-      planLines.push(
-        '- Používateľ už má existujúcu aplikáciu (`currentHtml`). V pláne zohľadni jej aktuálnu štruktúru a uveď, ktoré časti zostanú zachované a čo presne sa zmení.',
-      );
-    }
-    return planLines.join('\n');
-  }
-
-  const base = [
-    'Si skúsený frontend architekt pre nástroj VORKEI.',
-    'Vždy odpovedaj v slovenčine (text vysvetlenia aj viditeľné texty v aplikácii).',
-  ];
-
-  if (intent === 'auto') {
-    base.push(
-      'AUTOMATICKÝ REŽIM:',
-      '- Ak sa používateľ iba pýta otázku, žiada analýzu, odporúčanie alebo plán bez zadania upraviť/vytvoriť kód, odpovedaj iba čistým slovenským textom/plánom bez oddeľovača a bez HTML.',
-      `- Ak používateľ žiada vytvoriť, navrhnúť, upraviť alebo opraviť aplikáciu, použi presný dvojfázový formát nižšie.`,
-    );
-  }
-
-  base.push(
-    'Formát výstupu pre generovanie alebo úpravu kódu je prísne dvojfázový:',
-    `1. Najprv napíš stručné, prirodzené vysvetlenie pre používateľa (1 až 3 krátke vety, bez HTML značiek a bez markdown kódových blokov).`,
-    '2. Potom na novom riadku vypíš presný začiatočný oddeľovač, ktorý je na konci správy používateľa.',
-    '3. Hneď za oddeľovačom vypíš kompletný, samostatne funkčný HTML dokument začínajúci <!doctype html> až po </html>.',
-    '4. Na úplný koniec na samostatnom riadku vypíš presný koncový oddeľovač z konca správy používateľa.',
-    'Pravidlá pre vygenerované HTML:',
-    '- Vlož všetko CSS do <style> a všetok JavaScript do <script> (žiadne neexistujúce lokálne súbory ani rozbité externé obrázky).',
-    '- Dizajn musí byť čistý, responzívny (mobil od 360px, tablet aj desktop), kontrastný a prístupný (bez horizontálneho pretekania).',
-    '- Použi výhradne zmysluplný slovenský obsah, funkčné interaktívne prvky a čistú typografiu.',
-    '- Vyhni sa `alert()`, `confirm()` a `prompt()` — používaj vlastné modály alebo inline správy.',
-    '- Nikdy neobaluj HTML do ```html blokov.',
-  );
-
-  if (hasCurrentHtml) {
-    base.push(
-      'REŽIM ITERATÍVNEJ ÚPRAVY:',
-      '- Používateľ upravuje existujúcu aplikáciu (dostaneš aktuálne `currentHtml`).',
-      '- Zachovaj všetky existujúce fungujúce sekcie, štýly, interaktivitu a štruktúru.',
-      '- Zmeň iba tie časti, ktoré používateľ požaduje (alebo oprav chyby, na ktoré upozornil).',
-      '- Výsledok musí byť opäť celý kompletný dokument <!doctype html>...</html>, nie iba úryvok ani diff.',
-    );
-  }
-
-  return base.join('\n');
-}
-
 function classifyUpstreamError(err: unknown): ApiErrorResponse {
   const anyErr = err as { status?: number; code?: string | number; message?: string };
   const status = typeof anyErr?.status === 'number' ? anyErr.status : undefined;
@@ -312,30 +242,6 @@ function classifyUpstreamError(err: unknown): ApiErrorResponse {
     'Generovanie cez AI službu sa nepodarilo dokončiť. Skús to znova.',
     true,
   );
-}
-
-const FALLBACK_HTML_PATTERNS: RegExp[] = [
-  /```html\s*\n?\s*<!doctype\s+html/i,
-  /```html\s*\n?\s*<html[\s>]/i,
-  /<!doctype\s+html/i,
-  /<html[\s>]/i,
-];
-
-function findHtmlBoundary(
-  buffer: string,
-  startMarker: string,
-): { markerIndex: number; skipLength: number } | null {
-  const explicit = buffer.indexOf(startMarker);
-  if (explicit !== -1) {
-    return { markerIndex: explicit, skipLength: startMarker.length };
-  }
-  for (const pattern of FALLBACK_HTML_PATTERNS) {
-    const match = pattern.exec(buffer);
-    if (match) {
-      return { markerIndex: match.index, skipLength: 0 };
-    }
-  }
-  return null;
 }
 
 /** A compressed event stream would wait in a buffer and the answer would arrive in one piece. */
@@ -440,64 +346,9 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   }
 
   const data = parsed.data;
-  const intent: SubmitIntent = data.intent;
-  const hasCurrentHtml = typeof data.currentHtml === 'string' && data.currentHtml.trim().length > 0;
-  const thinkingLevel = THINKING_BY_MODE[data.mode];
-
-  // Assemble multimodal input array strictly on the server.
-  const inputParts: Array<
-    | { type: 'text'; text: string }
-    | { type: 'image'; mime_type: string; data: string }
-  > = [];
-
-  const textSections: string[] = [];
-  if (data.projectTitle && data.projectTitle.trim()) {
-    textSections.push(`Názov projektu: ${data.projectTitle.trim()}`);
-  }
-  if (data.history && data.history.length > 0) {
-    const recent = data.history.slice(-8);
-    textSections.push(
-      'Predchádzajúca konverzácia:\n' +
-        recent.map(turn => `${turn.role === 'user' ? 'Používateľ' : 'VORKEI'}: ${turn.content}`).join('\n'),
-    );
-  }
-  if (hasCurrentHtml && data.currentHtml) {
-    textSections.push(`Aktuálne HTML aplikácie (currentHtml):\n${data.currentHtml}`);
-  }
-
-  for (const att of data.attachments) {
-    if (att.kind === 'text' && att.textContent) {
-      textSections.push(`[Textová príloha: ${att.name}]\n${att.textContent}`);
-    }
-  }
-
-  if (data.approvedPlan) {
-    textSections.push(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
-  }
-  textSections.push(`Aktuálne zadanie používateľa:\n${data.prompt}`);
-  inputParts.push({ type: 'text', text: textSections.join('\n\n') });
-
-  for (const att of data.attachments) {
-    if (att.kind === 'image' && att.dataBase64) {
-      inputParts.push({
-        type: 'image',
-        mime_type: att.mimeType,
-        data: att.dataBase64,
-      });
-    }
-  }
-
+  const { intent } = data;
   const markers = createOutputMarkers();
-  if (intent !== 'plan') {
-    inputParts.push({ type: 'text', text: formatOutputMarkers(markers) });
-  }
-
-  const systemInstruction = buildSystemInstruction(hasCurrentHtml, intent);
-  const inputChars = inputParts.reduce(
-    (sum, part) => sum + (part.type === 'text' ? part.text.length : 0),
-    systemInstruction.length,
-  );
-  const imageCount = inputParts.filter(part => part.type === 'image').length;
+  const { request, inputChars, imageCount } = buildModelRequest(data, markers);
 
   const usageConfig = readUsageConfig();
   const usageLimits = createUsageLimits(getServerStore(), usageConfig);
@@ -571,18 +422,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    const stream = await ai.interactions.create({
-      model: MODEL_NAME,
-      input: inputParts,
-      system_instruction: systemInstruction,
-      generation_config: {
-        thinking_level: thinkingLevel,
-        thinking_summaries: 'auto',
-        max_output_tokens: MAX_OUTPUT_TOKENS,
-      },
-      store: false,
-      stream: true,
-    }, { signal: abortController.signal });
+    const stream = await ai.interactions.create(request, { signal: abortController.signal });
 
     const thoughtTracker = createThoughtStreamTracker();
     let phase: 'text' | 'code' = 'text';

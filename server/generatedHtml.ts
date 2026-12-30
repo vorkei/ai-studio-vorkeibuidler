@@ -18,6 +18,31 @@ export function formatOutputMarkers(markers: OutputMarkers): string {
   return `Začiatočný oddeľovač: ${markers.start}\nKoncový oddeľovač: ${markers.end}`;
 }
 
+const FALLBACK_HTML_PATTERNS: RegExp[] = [
+  /```html\s*\n?\s*<!doctype\s+html/i,
+  /```html\s*\n?\s*<html[\s>]/i,
+  /<!doctype\s+html/i,
+  /<html[\s>]/i,
+];
+
+/** Where the page starts: at the marker, or at the document itself when the model left the marker out. */
+export function findHtmlBoundary(
+  buffer: string,
+  startMarker: string,
+): { markerIndex: number; skipLength: number } | null {
+  const explicit = buffer.indexOf(startMarker);
+  if (explicit !== -1) {
+    return { markerIndex: explicit, skipLength: startMarker.length };
+  }
+  for (const pattern of FALLBACK_HTML_PATTERNS) {
+    const match = pattern.exec(buffer);
+    if (match) {
+      return { markerIndex: match.index, skipLength: 0 };
+    }
+  }
+  return null;
+}
+
 export type HtmlCheck = { ok: true; html: string } | { ok: false; reason: string };
 
 // End tags that HTML itself allows to leave out, and formatting tags the parser repairs without harm.

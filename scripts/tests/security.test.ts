@@ -15,6 +15,9 @@ import {
   renderOAuthCallbackHtml,
   verifySessionCookieValue,
 } from '../../server/oauthHelpers';
+import { createOutputMarkers } from '../../server/generatedHtml';
+import { buildModelRequest } from '../../server/modelRequest';
+import { GenerateRequestSchema } from '../../shared/contracts/schemas';
 import { OperationType, handleFirestoreError, isQuotaExceededError } from '../../src/lib/firestoreError';
 import { sanitizeActivitySteps } from '../../src/services/persistence/activityCache';
 import { ROOT, collectFiles, createSuite, isDirectRun, readText } from './helpers';
@@ -165,7 +168,10 @@ export async function runSecurityTests() {
 
   suite.test('activity timeline suppresses thought_signature, strips control chars and never leaks into Firestore messages', () => {
     const serverSrc = readText('server.ts');
-    assert.ok(serverSrc.includes("thinking_summaries: 'auto'"));
+    const body = GenerateRequestSchema.parse({ projectId: 'p1', prompt: 'Urob appku' });
+    const { request } = buildModelRequest(body, createOutputMarkers());
+    assert.equal(request.generation_config.thinking_summaries, 'auto');
+    assert.equal(request.store, false);
     assert.ok(serverSrc.includes("rec.delta.type === 'thought_signature'"));
 
     const cloudSrc = readText('src/services/persistence/cloudStore.ts');

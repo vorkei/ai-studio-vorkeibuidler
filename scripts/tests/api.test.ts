@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
   app,
-  buildSystemInstruction,
   createThoughtStreamTracker,
   extractThoughtSummaryText,
   resetRateLimits,
 } from '../../server';
+import { buildSystemInstruction } from '../../server/prompts';
 import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { MAX_GENERATE_BODY_BYTES } from '../../shared/contracts/schemas';
