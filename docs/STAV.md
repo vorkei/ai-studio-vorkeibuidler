@@ -48,6 +48,7 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 4.4 Pravdivé rozhranie, denný zostatok zo servera | hotovo | `e2e/navigation.spec.ts` F4.4, `npm run test:limits` | `159246d`, `6a52b58` |
 | 4.5 Prehľad zmien pred exportom do GitHubu | hotovo, živý GitHub NEOVERENÝ | `npm run test:github`, `e2e/github.spec.ts` | `ff0f3e1` |
 | 4 Hotovo podľa zadania: od prihlásenia po verziu 1 pri 390 a 1 440 px | hotovo | `e2e/navigation.spec.ts` F4 done | `6a52b58` |
+| 4 Kontroly: prerušené mazanie projektu sa v cloude nedokončilo | opravené; zlyhávalo v 1 až 2 behoch z 5. Pravidlá odmietnu zmazať dokument, ktorý už neexistuje, a s ním celú dávku. Klient si po odmietnutí znova načíta, čo zostalo; `firestore.rules` sa nemenili | `e2e/critical.spec.ts` F2.10 „a deletion finishes…“ (pred opravou padal vždy), pôvodný test 24/24 | `fc0eff3` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
