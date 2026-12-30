@@ -25,10 +25,18 @@ NODE_ENV=production npm start
 |---|---|
 | `GEMINI_API_KEY` | volanie modelu Gemini na serveri |
 | `APP_URL` | verejná adresa appky, z nej vzniká aj návratová adresa GitHub prihlásenia |
-| `SESSION_SECRET` | podpis prihlasovacích cookies pre GitHub |
+| `SESSION_SECRET` | šifruje GitHub tokeny a podpisuje cookies. V produkcii povinný, aspoň 32 náhodných bajtov (`openssl rand -hex 32`) |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub OAuth aplikácia pre export, návratová adresa je `<APP_URL>/auth/callback` |
+| `SERVER_STORE` | `firestore` alebo `memory`, kde sú GitHub pripojenia a limity. V produkcii predvolene `firestore`, server vtedy potrebuje rolu `roles/datastore.user` |
+| `DAILY_REQUESTS_PER_ACCOUNT` | požiadavky na AI za deň na jeden účet, predvolene 50 |
+| `DAILY_COST_LIMIT_USD` | odhadovaná cena AI za deň pre všetkých spolu, predvolene 10 |
+| `FRAME_ANCESTORS` | stránky, ktoré smú appku v produkcii zobraziť v ráme, oddelené čiarkou |
 | `PORT` | port servera, predvolene 3000 |
 | `DISABLE_HMR` | `true` vypne živé obnovovanie, nastavuje ho AI Studio |
+
+V produkcii sa server bez `GEMINI_API_KEY`, `APP_URL` alebo `SESSION_SECRET` nespustí a napíše, čo chýba. Či beží, povie `/healthz` alebo `/health`.
+
+Staré záznamy v kolekcii `serverState` môže mazať Firestore sám, ak sa na poli `ttl` zapne pravidlo TTL. Bez neho appka funguje rovnako, len sa nemažú.
 
 Verejná konfigurácia Firebase je v `firebase-applet-config.json`.
 
