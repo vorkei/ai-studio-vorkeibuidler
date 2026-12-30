@@ -5,6 +5,7 @@ import { Sidebar } from '../components/Sidebar';
 import { SignOutDialog } from '../components/SignOutDialog';
 import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
+import { Notice, Toasts, Wordmark } from '../components/ui';
 import { LandingPage } from '../features/landing/LandingPage';
 import { testConnection } from '../lib/firebase';
 import { stopNavigation } from '../lib/navigation';
@@ -34,11 +35,15 @@ const ProjectLibrary = lazy(() =>
   import('../components/ProjectLibrary').then(m => ({ default: m.ProjectLibrary })),
 );
 
-function ViewFallback() {
+/** Every screen has exactly one h1, also the one that only waits. */
+function Waiting({ full = false, children }: { full?: boolean; children: string }) {
   return (
-    <main className="flex-1 min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
-      <p className="text-[13.5px] text-[var(--muted)] vk-shimmer-text" role="status">
-        Načítavam pohľad…
+    <main className={`${full ? 'h-[100dvh]' : 'flex-1 min-h-0'} w-full bg-canvas text-ink flex flex-col items-center justify-center gap-2 px-6`}>
+      <h1>
+        <Wordmark className="text-title" />
+      </h1>
+      <p className="text-ui text-muted animate-breathe" role="status">
+        {children}
       </p>
     </main>
   );
@@ -52,7 +57,6 @@ export function AppShell() {
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const openLibrary = useCallback(() => setLibraryOpen(true), []);
-  const [sidebarTab, setSidebarTab] = useState('overview');
   const online = useOnline();
   const wasOfflineRef = useRef(false);
   const syncingRef = useRef(false);
@@ -205,7 +209,7 @@ export function AppShell() {
     void runSync();
   }, [online, mayOpenEditor, readyAccount, accountKey]);
 
-  // Keyboard shortcuts and outside click handling
+  // Keyboard shortcuts of the whole app
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -217,62 +221,32 @@ export function AppShell() {
         e.preventDefault();
         (document.getElementById('promptInput') || document.getElementById('homeInput'))?.focus();
       }
-      if (e.key === 'Escape') {
-        setLibraryOpen(false);
-        useStore.getState().setSettingsOpen(false);
-      }
-    };
-    const onDocClick = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.('.pop-wrap')) return;
-      useStore.getState().setSettingsOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    document.addEventListener('click', onDocClick);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('click', onDocClick);
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, [mode, libraryOpen, manualSnapshot]);
 
   if (authState.state === 'unavailable') {
     return (
-      <main className="h-[100dvh] w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
-        <div className="vk-glass rounded-[18px] px-7 py-6 text-center space-y-3 max-w-sm shadow-2xl" role="alert">
-          <div className="text-[20px] font-bold tracking-tight">
-            VORKEI<span className="text-[var(--accent)]">.</span>
-          </div>
-          <p className="text-[14px] text-[var(--danger)]">
-            {authState.message ?? 'Služba prihlásenia je momentálne nedostupná.'}
-          </p>
-        </div>
+      <main className="h-[100dvh] w-full bg-canvas text-ink flex flex-col items-center justify-center gap-4 px-6">
+        <h1>
+          <Wordmark className="text-title" />
+        </h1>
+        <Notice tone="error" role="alert" className="max-w-md">
+          {authState.message ?? 'Služba prihlásenia je momentálne nedostupná.'}
+        </Notice>
       </main>
     );
   }
 
-  if (
-    authState.state === 'checking' ||
-    (mayOpenEditor && readyAccount !== accountKey)
-  ) {
-    return (
-      <main className="h-[100dvh] w-full bg-[var(--bg-canvas)] text-[var(--text)] flex items-center justify-center px-6 overflow-hidden">
-        <div className="text-center space-y-2.5" role="status">
-          <div className="text-[20px] font-bold tracking-tight">
-            VORKEI<span className="text-[var(--accent)]">.</span>
-          </div>
-          <p className="text-[13.5px] text-[var(--muted)] vk-shimmer-text">
-            Pripravujem pracovisko…
-          </p>
-        </div>
-      </main>
-    );
+  if (authState.state === 'checking' || (mayOpenEditor && readyAccount !== accountKey)) {
+    return <Waiting full>Pripravujem pracovisko…</Waiting>;
   }
 
   if (authState.state === 'anonymous') {
     return <LoginScreen />;
   }
 
-  const accountLabel =
-    authState.state === 'authenticated' ? authState.user.name.split(' ')[0] : 'Pilot';
   const accountInfo =
     authState.state === 'authenticated'
       ? {
@@ -293,27 +267,14 @@ export function AppShell() {
         };
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text)] flex">
-      <Sidebar
-        activeTab={sidebarTab}
-        onSelect={setSidebarTab}
-        onOpenProjects={openLibrary}
-        accountInfo={accountInfo}
-      />
+    <div className="h-[100dvh] w-full overflow-hidden bg-canvas text-ink flex">
+      <Sidebar projectsOpen={libraryOpen} onOpenProjects={openLibrary} accountInfo={accountInfo} />
 
-      <div className="flex-1 min-w-0 flex flex-col h-[100dvh] overflow-hidden bg-[var(--bg-canvas)]">
-        <TopBar
-          onOpenProjects={openLibrary}
-          accountLabel={accountLabel}
-          accountInfo={accountInfo}
-        />
+      <div className="flex-1 min-w-0 flex flex-col h-[100dvh] overflow-hidden bg-canvas">
+        <TopBar onOpenProjects={openLibrary} accountInfo={accountInfo} />
 
-        {mode === 'home' && (
-          <LandingPage
-            onOpenProjects={openLibrary}
-          />
-        )}
-        <Suspense fallback={<ViewFallback />}>
+        {mode === 'home' && <LandingPage onOpenProjects={openLibrary} />}
+        <Suspense fallback={<Waiting>Načítavam pohľad…</Waiting>}>
           {mode === 'work' && <Workspace />}
           {mode === 'editor' && <EditorDashboard />}
         </Suspense>
@@ -325,27 +286,9 @@ export function AppShell() {
         </Suspense>
       )}
 
-      <div
-        id="toasts"
-        aria-live="polite"
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-5 z-[60] flex flex-col items-end gap-2 pointer-events-none sm:max-w-[360px]"
-      >
-        {toasts.map(toast => (
-          <div
-            key={toast.id}
-            className={`vk-glass vk-fade-slide-in rounded-[999px] px-4 py-2 text-[12.5px] font-medium shadow-2xl border ${
-              toast.kind === 'err'
-                ? 'border-[var(--danger)]/45 text-[var(--danger)]'
-                : toast.kind === 'warn'
-                  ? 'border-[var(--amber)]/45 text-[var(--amber)]'
-                  : 'border-[var(--accent)]/40 text-[var(--accent)]'
-            }`}
-          >
-            {toast.msg}
-          </div>
-        ))}
-      </div>
-      <SWUpdateToast />
+      <Toasts items={toasts}>
+        <SWUpdateToast />
+      </Toasts>
       <SignOutDialog />
     </div>
   );

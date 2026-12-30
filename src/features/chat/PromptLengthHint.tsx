@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { FileText, ListTree } from 'lucide-react';
-import { MobileBottomSheet } from '../../components/MobileBottomSheet';
+import { Button, Dialog, Textarea } from '../../components/ui';
 import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
 import { formatCount } from '../../lib/utils';
 import {
@@ -40,14 +40,11 @@ export function PromptLengthHint({
   const over = length > MAX_PROMPT_LENGTH;
   if (length <= SPLIT_OFFER_LENGTH && !fields) return null;
 
-  const action =
-    'min-h-[44px] sm:min-h-[32px] px-2.5 rounded-[10px] text-[12px] font-medium inline-flex items-center gap-1.5 text-[var(--accent)] hover:bg-white/[0.06] transition-colors';
-
   return (
     <>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--muted)]">
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted">
         {over ? (
-          <span role="alert" className="text-[var(--danger)]">
+          <span role="alert" className="text-danger">
             Zadanie má {formatCount(length)} znakov, zmestí sa {formatCount(MAX_PROMPT_LENGTH)}. Skráť ho alebo
             ho prilož ako súbor.
           </span>
@@ -58,21 +55,23 @@ export function PromptLengthHint({
               : 'Dlhé zadanie môžeš rozdeliť, AI sa v ňom lepšie vyzná.'}
           </span>
         )}
-        <span className="ml-auto flex items-center gap-1">
-          <button type="button" className={action} onClick={() => setFields(parseFields(value))}>
-            <ListTree className="w-3.5 h-3.5" aria-hidden="true" />
+        <span className="ml-auto flex flex-wrap items-center gap-1">
+          <Button
+            variant="ghost"
+            icon={<ListTree className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => setFields(parseFields(value))}
+          >
             Rozdeliť do polí
-          </button>
+          </Button>
           {over && (
-            <button type="button" className={action} onClick={onAttach}>
-              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+            <Button variant="ghost" icon={<FileText className="w-4 h-4" aria-hidden="true" />} onClick={onAttach}>
               {attachLabel}
-            </button>
+            </Button>
           )}
         </span>
       </div>
 
-      <MobileBottomSheet open={fields !== null} onClose={() => setFields(null)} title="Rozdeliť zadanie">
+      <Dialog open={fields !== null} onClose={() => setFields(null)} title="Rozdeliť zadanie">
         {fields && (
           <form
             className="flex flex-col gap-3"
@@ -84,28 +83,25 @@ export function PromptLengthHint({
           >
             {PROMPT_FIELDS.map(field => (
               <div key={field}>
-                <label htmlFor={`${formId}-${field}`} className="block text-[13px] font-medium text-[var(--text)]">
+                <label htmlFor={`${formId}-${field}`} className="block text-ui font-medium text-ink">
                   {field}
                 </label>
-                <textarea
+                <Textarea
                   id={`${formId}-${field}`}
                   rows={3}
                   value={fields[field]}
                   placeholder={FIELD_HINTS[field]}
                   onChange={e => setFields({ ...fields, [field]: e.target.value })}
-                  className="mt-1 w-full resize-y rounded-[12px] border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-[14px] leading-[1.45] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--border-strong)]"
+                  className="mt-1"
                 />
               </div>
             ))}
-            <button
-              type="submit"
-              className="min-h-[44px] rounded-[12px] bg-[var(--text)] text-[var(--bg-canvas)] text-[14px] font-semibold"
-            >
+            <Button type="submit" variant="primary" size="md">
               Použiť v zadaní
-            </button>
+            </Button>
           </form>
         )}
-      </MobileBottomSheet>
+      </Dialog>
     </>
   );
 }

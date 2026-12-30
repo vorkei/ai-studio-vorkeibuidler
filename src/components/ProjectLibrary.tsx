@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FolderOpen, Loader2, Search, ShieldCheck, Trash2, X } from 'lucide-react';
+import { FolderOpen, Trash2, X } from 'lucide-react';
 import { fuzzyFilterItems } from '../features/editor/fuzzy';
 import { formatRelativeTime } from '../lib/utils';
 import type { FirestoreCursor } from '../services/persistence/cloudStore';
@@ -19,9 +19,10 @@ import {
   loadAccountProjects,
   removeLocalProject,
 } from '../services/persistence/projectStore';
-import { PROJECTS_PATH, useBackToClose } from '../lib/navigation';
+import { PROJECTS_PATH } from '../lib/navigation';
 import { openLocalWorkspace } from '../services/projects/workspace';
 import { useStore } from '../stores/useAppStore';
+import { Button, Dialog, EmptyState, IconButton, Input, Notice, Skeleton } from './ui';
 
 interface ProjectLibraryProps {
   onClose: () => void;
@@ -33,6 +34,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
   const [deletedElsewhere, setDeletedElsewhere] = useState<StoredProject[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [cloudFailed, setCloudFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<FirestoreCursor | null>(null);
@@ -46,6 +48,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     void listDeletedElsewhere().then(setDeletedElsewhere);
     if (scopeKind === 'account' && userId) {
       setLoading(true);
+      setCloudFailed(false);
       void loadAccountProjects(userId, { pageSize: 15 })
         .then(page => {
           setProjects(page.projects);
@@ -55,6 +58,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
         .catch(() => {
           setCursor(null);
           setHasMore(false);
+          setCloudFailed(true);
           void loadProjects().then(setProjects);
         })
         .finally(() => setLoading(false));
@@ -64,8 +68,6 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     setHasMore(false);
     void loadProjects().then(setProjects);
   }, [scopeKind, userId]);
-
-  useBackToClose(true, onClose, PROJECTS_PATH);
 
   const handleLoadMore = () => {
     if (scope.kind !== 'account' || !scope.userId || !cursor || loadingMore) return;
@@ -133,264 +135,149 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     useStore.getState().toast('Lokálna záloha bola vyčistená', 'ok');
   };
 
+  const LIST = 'divide-y divide-line rounded-lg border border-line bg-surface overflow-hidden';
+  const ROW = 'pl-4 pr-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1';
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-[6px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="library-title"
-      onClick={onClose}
+    <Dialog
+      open
+      onClose={onClose}
+      path={PROJECTS_PATH}
+      title="Moje projekty"
+      closeLabel="Zavrieť zoznam projektov"
+      width="lg"
+      footer={
+        confirmWipe ? (
+          <>
+            <span className="mr-auto text-ui text-muted">Vymaže projekty uložené v tomto prehliadači.</span>
+            <Button onClick={() => setConfirmWipe(false)}>Zrušiť</Button>
+            <Button variant="danger" onClick={() => void handleWipeCurrentAccount()}>
+              Potvrdiť vyčistenie
+            </Button>
+          </>
+        ) : (
+          <Button variant="ghost" className="mr-auto -ml-3" onClick={() => setConfirmWipe(true)}>
+            Vyčistiť lokálne zálohy
+          </Button>
+        )
+      }
     >
-      <div
-        className="vk-glass vk-fade-slide-in w-full max-w-[660px] max-h-[86dvh] overflow-hidden rounded-[22px] shadow-[0_28px_70px_rgba(0,0,0,0.72)] flex flex-col"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between gap-4 shrink-0">
-          <div className="min-w-0">
-            <h2 id="library-title" className="text-[17px] font-semibold text-[var(--text)]">
-              Moje projekty
-            </h2>
-            <p className="text-[12px] text-[var(--muted)] truncate">
-              Uložené projekty a koncepty v tvojom účte
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Zavrieť zoznam projektov"
-            className="vk-circle-btn"
-          >
-            <X className="w-4 h-4" />
-          </button>
+      <div className="space-y-6">
+        <div className="relative">
+          <Input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Hľadať projekt"
+            aria-label="Hľadať projekt"
+            className="pr-11"
+          />
+          {query && (
+            <IconButton label="Vymazať vyhľadávanie" className="absolute right-0 inset-y-0 my-auto" onClick={() => setQuery('')}>
+              <X aria-hidden="true" />
+            </IconButton>
+          )}
         </div>
 
-        {/* Search bar (diacritics-insensitive) */}
-        <div className="px-5 pt-3.5 pb-1 shrink-0">
-          <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-[999px] border border-[var(--border)] bg-[var(--bg-terminal)] focus-within:border-[var(--border-strong)] transition-colors">
-            <Search className="w-4 h-4 text-[var(--muted)] shrink-0" aria-hidden="true" />
-            <input
-              type="text"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Hľadať projekt (bez diakritiky)…"
-              aria-label="Hľadať projekt"
-              className="flex-1 bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
+        {cloudFailed && (
+          <Notice tone="warn" role="status" actions={<Button onClick={refresh}>Skúsiť znova</Button>}>
+            Cloud neodpovedá. Vidíš iba projekty z tohto zariadenia.
+          </Notice>
+        )}
+
+        <section className="space-y-3">
+          <h3 className="text-ui font-semibold">
+            Uložené projekty ({filteredProjects.length}
+            {!query && hasMore ? '+' : ''})
+          </h3>
+          {loading ? (
+            <div role="status" aria-label="Načítavam projekty" className="space-y-2">
+              <Skeleton className="h-14" />
+              <Skeleton className="h-14" />
+              <Skeleton className="h-14" />
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <EmptyState
+              icon={<FolderOpen aria-hidden="true" />}
+              title={query.trim() ? `Pre „${query}“ sa nič nenašlo` : 'Zatiaľ tu nemáš žiadne projekty'}
             />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Vymazať vyhľadávanie"
-                className="text-[var(--muted)] hover:text-[var(--text)] p-1"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto vk-scroll-clean p-5 space-y-6">
-          {/* Saved projects */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
-              <FolderOpen className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-              <h3>
-                Uložené projekty ({filteredProjects.length}
-                {!query && hasMore ? '+' : ''})
-              </h3>
-            </div>
-            {loading ? (
-              <div className="flex items-center gap-2 text-[13px] text-[var(--muted)] py-3">
-                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
-                <span>Načítavam projekty…</span>
-              </div>
-            ) : filteredProjects.length === 0 ? (
-              <p className="text-[13px] text-[var(--muted)] py-3">
-                {query.trim()
-                  ? `Pre „${query}“ sa nenašiel žiadny projekt.`
-                  : 'Zatiaľ tu nemáš uložené žiadne projekty.'}
-              </p>
-            ) : (
-              <div className="space-y-3">
-                <div className="divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)] bg-[var(--bg-terminal)] overflow-hidden">
-                  {filteredProjects.map(project => {
-                    const isConfirming = confirmDeleteId === project.id;
-                    return (
-                      <div
-                        key={project.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-medium text-[var(--text)] truncate">
-                            {project.title}
-                          </div>
-                          <div className="text-[12px] text-[var(--muted)] font-mono tabular-nums">
-                            {formatRelativeTime(project.updatedAt)}
-                          </div>
-                        </div>
-
-                        {isConfirming ? (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[11.5px] text-[var(--danger)] hidden sm:inline">
-                              Vymazať?
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="min-h-[34px] px-2.5 rounded-[10px] border border-[var(--border-strong)] text-[12px] text-[var(--text)]"
-                            >
-                              Nie
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteProject(project.id)}
-                              className="min-h-[34px] px-2.5 rounded-[10px] bg-[var(--danger)] text-[12px] font-semibold text-white"
-                            >
-                              Vymazať
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(project.id)}
-                              aria-label={`Vymazať projekt ${project.title}`}
-                              className="min-w-[36px] min-h-[36px] rounded-[10px] border border-[var(--border)] hover:border-[var(--danger)]/45 hover:bg-[var(--danger-soft)] text-[var(--muted)] hover:text-[var(--danger)] flex items-center justify-center transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleOpen(project.id)}
-                              className="min-h-[36px] px-3.5 rounded-[10px] bg-[var(--surface-elevated)] hover:bg-white/[0.14] border border-[var(--border)] text-[12.5px] font-medium text-[var(--text)] whitespace-nowrap transition-colors"
-                            >
-                              Otvoriť
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                {hasMore && !query && (
-                  <button
-                    type="button"
-                    disabled={loadingMore}
-                    onClick={handleLoadMore}
-                    className="w-full min-h-[40px] rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] disabled:opacity-60 text-[12.5px] font-medium text-[var(--text)] flex items-center justify-center gap-2 transition-colors"
-                  >
-                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-                    <span>{loadingMore ? 'Načítavam…' : 'Načítať ďalšie projekty'}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </section>
-
-          {deletedElsewhere.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
-                <Trash2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                <h3>Vymazané na inom zariadení ({deletedElsewhere.length})</h3>
-              </div>
-              <p className="text-[13px] text-[var(--muted)]">
-                Kópia je už len v tomto prehliadači. Ulož ju ako nový projekt, alebo ju zahoď.
-              </p>
-              <div className="divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)] bg-[var(--bg-terminal)] overflow-hidden">
-                {deletedElsewhere.map(project => (
-                  <div key={project.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 text-[13.5px] font-medium text-[var(--text)] truncate">
-                      {project.title}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleDiscardDeleted(project.id)}
-                        className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[10px] text-[12.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)]"
-                      >
-                        Zahodiť
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleKeepDeleted(project.id)}
-                        className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-[10px] bg-[var(--surface-elevated)] hover:bg-white/[0.14] border border-[var(--border)] text-[12.5px] font-medium text-[var(--text)]"
-                      >
-                        Uložiť ako nový projekt
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Local recovery drafts */}
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
-              <ShieldCheck className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-              <h3>Lokálne zálohy ({journals.length})</h3>
-            </div>
-            {journals.length === 0 ? (
-              <p className="text-[13px] text-[var(--muted)] py-1">
-                Všetky zmeny sú uložené, žiadne lokálne zálohy nečakajú.
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)] bg-[var(--bg-terminal)] overflow-hidden">
-                {journals.map(entry => (
-                  <div key={entry.key} className="px-4 py-3 space-y-1">
-                    <div className="flex items-center justify-between gap-3 text-[12.5px]">
-                      <span className="font-medium text-[var(--text)] truncate">{entry.projectTitle}</span>
-                      <span className="font-mono tabular-nums text-[var(--muted)] whitespace-nowrap shrink-0">
-                        {formatRelativeTime(entry.savedAt)}
-                      </span>
-                    </div>
-                    <div className="text-[12px] text-[var(--muted)] truncate">
-                      {entry.promptDraft || '(bez textu)'}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-
-        <div className="px-5 py-3.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-          {confirmWipe ? (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmWipe(false)}
-                className="min-h-[38px] px-3 rounded-[10px] border border-[var(--border-strong)] text-[12.5px] text-[var(--text)]"
-              >
-                Zrušiť
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleWipeCurrentAccount()}
-                className="min-h-[38px] px-3 rounded-[10px] bg-[var(--danger)] text-[12.5px] font-semibold text-white"
-              >
-                Potvrdiť vyčistenie
-              </button>
-            </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmWipe(true)}
-              className="min-h-[38px] px-3 rounded-[10px] border border-[var(--danger)]/35 hover:bg-[var(--danger-soft)] text-[12.5px] font-medium text-[var(--danger)] flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Vyčistiť lokálne zálohy
-            </button>
+            <>
+              <ul className={LIST}>
+                {filteredProjects.map(project => (
+                  <li key={project.id} className={ROW}>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-ui font-medium truncate">{project.title}</div>
+                      <div className="text-caption text-muted">{formatRelativeTime(project.updatedAt)}</div>
+                    </div>
+                    {confirmDeleteId === project.id ? (
+                      <div className="flex items-center gap-2">
+                        <Button onClick={() => setConfirmDeleteId(null)}>Nechať</Button>
+                        <Button variant="danger" onClick={() => void handleDeleteProject(project.id)}>
+                          Vymazať
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <IconButton
+                          label={`Vymazať projekt ${project.title}`}
+                          onClick={() => setConfirmDeleteId(project.id)}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </IconButton>
+                        <Button onClick={() => void handleOpen(project.id)}>Otvoriť</Button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {hasMore && !query && (
+                <Button className="w-full" busy={loadingMore} disabled={loadingMore} onClick={handleLoadMore}>
+                  {loadingMore ? 'Načítavam…' : 'Načítať ďalšie projekty'}
+                </Button>
+              )}
+            </>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[38px] px-4 rounded-[999px] bg-[var(--surface-elevated)] hover:bg-white/[0.14] border border-[var(--border)] text-[13px] font-medium text-[var(--text)] whitespace-nowrap"
-          >
-            Zavrieť
-          </button>
-        </div>
+        </section>
+
+        {deletedElsewhere.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="text-ui font-semibold">Vymazané na inom zariadení ({deletedElsewhere.length})</h3>
+            <p className="text-ui text-muted">
+              Kópia je už len v tomto prehliadači. Ulož ju ako nový projekt, alebo ju zahoď.
+            </p>
+            <ul className={LIST}>
+              {deletedElsewhere.map(project => (
+                <li key={project.id} className={ROW}>
+                  <span className="min-w-0 text-ui font-medium truncate">{project.title}</span>
+                  <div className="flex items-center gap-2">
+                    <Button variant="ghost" onClick={() => void handleDiscardDeleted(project.id)}>
+                      Zahodiť
+                    </Button>
+                    <Button onClick={() => void handleKeepDeleted(project.id)}>Uložiť ako nový projekt</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {journals.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="text-ui font-semibold">Lokálne zálohy ({journals.length})</h3>
+            <ul className={LIST}>
+              {journals.map(entry => (
+                <li key={entry.key} className="px-4 py-3">
+                  <div className="flex items-center justify-between gap-3 text-ui">
+                    <span className="font-medium truncate">{entry.projectTitle}</span>
+                    <span className="text-caption text-muted whitespace-nowrap">{formatRelativeTime(entry.savedAt)}</span>
+                  </div>
+                  <div className="text-caption text-muted truncate">{entry.promptDraft || '(bez textu)'}</div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

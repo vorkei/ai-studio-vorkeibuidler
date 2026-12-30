@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, PlusSquare, Share } from 'lucide-react';
-import { MobileBottomSheet } from './MobileBottomSheet';
+import { Button, Dialog, IconButton } from './ui';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -79,7 +79,7 @@ export interface PWAInstallButtonProps {
 
 /**
  * Non-intrusive PWA install action supporting Chromium beforeinstallprompt
- * and a concise iOS Safari "Add to Home Screen" guide inside MobileBottomSheet.
+ * and a concise iOS Safari "Add to Home Screen" guide in a window.
  * Hidden automatically when already running in standalone mode.
  */
 export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps) {
@@ -100,62 +100,47 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
 
   const label = isInstallable ? 'Nainštalovať aplikáciu' : 'Pridať na plochu';
 
+  const icon = <Download className="w-4 h-4" aria-hidden="true" />;
+
   return (
     <>
       {variant === 'sidebar' ? (
-        <button
-          type="button"
-          onClick={handleClick}
-          className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[12.5px] font-medium text-[var(--text)] transition-colors whitespace-nowrap"
-        >
-          <Download className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-          <span className="truncate">{label}</span>
-        </button>
+        <Button className="w-full" icon={icon} onClick={handleClick}>
+          {label}
+        </Button>
       ) : (
-        <button
-          type="button"
-          onClick={handleClick}
-          aria-label={label}
-          title={label}
-          className="vk-circle-btn md:w-auto md:px-3 md:rounded-[999px] gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-          <span className="hidden md:inline">{isInstallable ? 'Inštalovať' : 'Na plochu'}</span>
-        </button>
+        <IconButton label={label} onClick={handleClick}>
+          {icon}
+        </IconButton>
       )}
 
-      <MobileBottomSheet
+      <Dialog
         open={iosGuideOpen}
         onClose={() => setIosGuideOpen(false)}
-        title="Pridať VORKEI na plochu (iOS)"
-      >
-        <div className="space-y-3 text-[13px] text-[var(--text)] leading-relaxed">
-          <p className="text-[var(--muted)]">
-            V Safari na iPhone alebo iPade nainštaluješ VORKEI v dvoch krátkych krokoch:
-          </p>
-          <ol className="space-y-2.5">
-            <li className="flex items-start gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3">
-              <Share className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                1. Klepni na tlačidlo <strong className="text-[var(--text)]">Zdieľať</strong> v dolnej lište Safari.
-              </span>
-            </li>
-            <li className="flex items-start gap-3 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3">
-              <PlusSquare className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                2. Posuň nižšie a zvoľ <strong className="text-[var(--text)]">Pridať na plochu</strong>.
-              </span>
-            </li>
-          </ol>
-          <button
-            type="button"
-            onClick={() => setIosGuideOpen(false)}
-            className="w-full min-h-[44px] rounded-[999px] bg-[var(--accent)] hover:brightness-110 text-[var(--accent-ink)] text-[13px] font-semibold transition"
-          >
+        title="Pridať VORKEI na plochu"
+        description="V Safari na iPhone alebo iPade to trvá dva kroky."
+        width="sm"
+        footer={
+          <Button variant="primary" onClick={() => setIosGuideOpen(false)}>
             Rozumiem
-          </button>
-        </div>
-      </MobileBottomSheet>
+          </Button>
+        }
+      >
+        <ol className="space-y-2 text-ui">
+          <li className="flex items-start gap-3 rounded-md border border-line bg-surface p-3">
+            <Share className="w-4 h-4 text-muted shrink-0 mt-1" aria-hidden="true" />
+            <span>
+              1. Klepni na tlačidlo <strong>Zdieľať</strong> v lište Safari.
+            </span>
+          </li>
+          <li className="flex items-start gap-3 rounded-md border border-line bg-surface p-3">
+            <PlusSquare className="w-4 h-4 text-muted shrink-0 mt-1" aria-hidden="true" />
+            <span>
+              2. Posuň nižšie a zvoľ <strong>Pridať na plochu</strong>.
+            </span>
+          </li>
+        </ol>
+      </Dialog>
     </>
   );
 }
