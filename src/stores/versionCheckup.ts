@@ -10,9 +10,7 @@ import { checkPreview, repairPrompt, type PreviewIssue } from '../features/works
 import { errorKind } from '../../shared/errorKind';
 import { fetchWithIdToken } from '../services/auth';
 import { readGenerateStream } from '../services/generateStream';
-import type { Snapshot, useStore } from './useAppStore';
-
-type Store = Pick<typeof useStore, 'getState' | 'setState'>;
+import type { Snapshot, Store } from './app/types';
 
 export interface CheckupHooks {
   /** False once the person moved on: another project, version, account, or their own change of the code. */

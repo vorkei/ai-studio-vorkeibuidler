@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { FIRESTORE_LIMITS } from '../../src/services/persistence/cloudStore';
 import { VERSION_BODY_MAX_BYTES } from '../../src/services/persistence/versionBody';
-import { ROOT, createSuite, isDirectRun, readText } from './helpers';
+import { ROOT, createSuite, isDirectRun, readCloudStore } from './helpers';
 
 // What firestore.rules allow and refuse is tested in the emulator: e2e/rules.spec.ts.
 export async function runFirestoreTests() {
@@ -19,7 +19,7 @@ export async function runFirestoreTests() {
   });
 
   suite.test('cloudStore messages payload strictly matches Firestore hasOnly whitelist', () => {
-    const cloudSrc = readText('src/services/persistence/cloudStore.ts');
+    const cloudSrc = readCloudStore();
     const msgWriteMatch = /batch\.set\(msgRef,\s*\{([\s\S]*?)\}\)/.exec(cloudSrc);
     assert.ok(msgWriteMatch, 'Expected batch.set(msgRef, ...) in cloudStore.ts');
     assert.ok(!msgWriteMatch[1].includes('intent'), 'Client-only intent must never be written to Firestore messages');
@@ -28,7 +28,7 @@ export async function runFirestoreTests() {
   });
 
   suite.test('cloudStore uses bounded caches, LRU snapshot bodies, and skips no-op bundle writes', () => {
-    const cloudSrc = readText('src/services/persistence/cloudStore.ts');
+    const cloudSrc = readCloudStore();
     assert.ok(cloudSrc.includes('CACHE_LIMITS'), 'Expected CACHE_LIMITS for bounded in-memory caches');
     assert.ok(cloudSrc.includes('snapshotBodyCache'), 'Expected LRU snapshotBodyCache');
     assert.ok(cloudSrc.includes('recentProjectsCache'), 'Expected short-TTL recentProjectsCache');

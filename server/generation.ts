@@ -8,10 +8,14 @@ import {
 import { findHtmlBoundary, type OutputMarkers } from './generatedHtml.ts';
 import { readAnswer } from './patch.ts';
 import { findLostParts } from './appStructure.ts';
-import { logError, makeError } from './http.ts';
+import { makeError } from './http.ts';
+import { log, logError } from './log.ts';
 import type { ModelRequest } from './modelRequest.ts';
 import { createThoughtStreamTracker } from './thoughts.ts';
 import { estimateStopped, usageCost } from './usageLimits.ts';
+
+/** What follows the colon can quote the page, so it stays out of the log. */
+const withoutDetail = (reason: string) => reason.split(':')[0];
 
 function extractTitle(html: string): string | undefined {
   const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
@@ -276,7 +280,7 @@ export async function runGeneration({
 
     const refuse = (reason: string, message: string) => {
       result = 'refused';
-      console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
+      log('WARNING', '[api/generate] Odpoveď odmietnutá', { reason: withoutDetail(reason) });
       send({ type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
     };
     if (finalStatus !== 'completed') {
@@ -298,7 +302,7 @@ export async function runGeneration({
     if (generated && !generated.ok && model.source?.patch) {
       if (mayRetry) {
         result = 'refused';
-        console.warn(`[api/generate] Zmeny sa nedali použiť: ${generated.reason}`);
+        log('WARNING', '[api/generate] Zmeny sa nedali použiť', { reason: withoutDetail(generated.reason) });
         const answer = htmlBuffer.split(markers.end)[0].trim().slice(0, 20_000);
         return { ...outcome(), unusable: { reason: generated.reason, answer } };
       }

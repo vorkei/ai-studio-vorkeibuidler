@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { log } from './log.ts';
 import { getServerStore } from './store.ts';
 import { decryptSecret, encryptSecret } from './tokenCrypto.ts';
 
@@ -29,7 +30,8 @@ function getSessionSigningSecret(): string {
   if (configured) return configured;
   if (process.env['NODE_ENV'] === 'production' && !globalStore.__vorkeiSessionSecretWarned) {
     globalStore.__vorkeiSessionSecretWarned = true;
-    console.warn(
+    log(
+      'WARNING',
       '[oauth] SESSION_SECRET nie je nastavený v produkcii — používam dočasný podpisovací kľúč v RAM, takže reštart servera odhlási aktívne GitHub relácie.',
     );
   }

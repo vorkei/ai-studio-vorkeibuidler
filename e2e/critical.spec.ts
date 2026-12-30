@@ -506,3 +506,19 @@ test('a version deleted just before the sign-in was renewed stays deleted', asyn
     expect(await page.evaluate(id => window.__store.getState().deleteSnapshot(id), oldest.id)).toBe(true);
   });
 });
+
+test('templates never show the newest code as an older version that did not load', async ({ page }) => {
+  await open(page, user('unloaded'));
+  await generate(page, 'Prvá');
+  await generate(page, 'Druhá');
+  await page.evaluate(() => {
+    const store = window.__store as unknown as { setState: (f: (s: Record<string, unknown>) => object) => void };
+    store.setState(s => ({ viewing: { ...(s.snapshots as object[])[0], html: '' } }));
+    window.__store.getState().goEditor();
+  });
+  await expect(page.getByRole('heading', { name: 'Šablóny projektov' })).toBeVisible();
+  const code = page.getByLabel('HTML kód aktívneho projektu');
+  await expect(code).toBeHidden();
+  await page.evaluate(() => window.__store.getState().backToLive());
+  await expect(code).toHaveValue(page1(2));
+});

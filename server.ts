@@ -14,11 +14,13 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
-import { productionProblems, readPublicOrigin } from './server/config.ts';
+import { productionProblems, readModel, readPublicOrigin } from './server/config.ts';
 import { securityHeaders } from './server/securityHeaders.ts';
-import { logError, makeError, readJsonBody, requireUser } from './server/http.ts';
+import { makeError, readJsonBody, requireUser } from './server/http.ts';
+import { log, logError } from './server/log.ts';
 import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
+  PRICED_MODEL,
   createUsageLimits,
   readUsageConfig,
   type Admission,
@@ -38,7 +40,7 @@ const isMainEntry =
 if (isMainEntry && IS_PROD) {
   const problems = productionProblems();
   if (problems.length > 0) {
-    console.error(`Server sa nespustil. Oprav nastavenia:\n- ${problems.join('\n- ')}`);
+    log('ERROR', `Server sa nespustil. Oprav nastavenia:\n- ${problems.join('\n- ')}`);
     process.exit(1);
   }
 }
@@ -119,10 +121,7 @@ function compressExceptStreams() {
 function logAnswer(data: GenerateRequestContract, { result, status, ms, htmlChars, lostParts, cost, tokens }: GenerationOutcome) {
   const usd = Math.round(cost / 100) / 10_000;
   const edit = Boolean(data.currentHtml?.trim());
-  console.log(
-    '[api/generate]',
-    JSON.stringify({ result, status, ms, intent: data.intent, mode: data.mode, edit, htmlChars, lostParts, ...tokens, usd }),
-  );
+  log('INFO', '[api/generate]', { result, status, ms, intent: data.intent, mode: data.mode, edit, htmlChars, lostParts, ...tokens, usd });
 }
 
 export const app = express();
@@ -402,13 +401,16 @@ async function startServer(): Promise<void> {
   app.use(handleUnexpectedError);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`VORKEI server beží na http://0.0.0.0:${PORT} (${IS_PROD ? 'produkcia' : 'vývoj'})`);
+    log('INFO', `VORKEI server beží na http://0.0.0.0:${PORT} (${IS_PROD ? 'produkcia' : 'vývoj'})`);
   });
   if (!IS_PROD) return;
 
   stopOnSignal(server);
+  if (readModel() !== PRICED_MODEL) {
+    log('WARNING', `GEMINI_MODEL nie je ${PRICED_MODEL}. Denný strop nákladov sa stále počíta podľa jeho cien.`);
+  }
   if (serverStoreKind() === 'memory') {
-    console.warn('SERVER_STORE=memory: limity a GitHub pripojenia platia iba pre tento jeden server a po reštarte sa stratia.');
+    log('WARNING', 'SERVER_STORE=memory: limity a GitHub pripojenia platia iba pre tento jeden server a po reštarte sa stratia.');
     return;
   }
   try {

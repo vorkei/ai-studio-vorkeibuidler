@@ -150,6 +150,13 @@ export async function walkScreens(page: Page, visit: Visit): Promise<void> {
   await shown('18-ucet');
   await page.keyboard.press('Escape');
 
+  await page.goto('/account');
+  await expect(page.getByRole('heading', { name: 'Účet a údaje' })).toBeVisible({ timeout: 20_000 });
+  await shown('20-ucet-a-udaje');
+  await page.getByRole('button', { name: 'Zmazať účet' }).click();
+  await shown('21-zmazanie-uctu');
+  await closeTop();
+
   await page.context().setOffline(true);
   await page.evaluate(() => window.__store.getState().goHome());
   await shown('19-offline');

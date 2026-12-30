@@ -21,6 +21,7 @@ export type State = {
   loadSnapshotBodyIfMissing: (id: string) => Promise<string | null>;
   goHome: () => void;
   goEditor: () => void;
+  backToLive: () => void;
   setTab: (tab: string) => void;
   setSubmitIntent: (intent: string) => void;
   setPromptDraft: (text: string) => void;
@@ -142,4 +143,35 @@ export async function cloudHasProject(projectId: string): Promise<boolean> {
 export async function deleteFromCloud(name: string): Promise<void> {
   const answer = await fetch(CLOUD + name, { method: 'DELETE', headers: AS_ADMIN });
   if (!answer.ok) throw new Error(`Emulator: ${answer.status} ${await answer.text()}`);
+}
+
+export const accountId = (page: Page) =>
+  page.evaluate(async () => (await indexedDB.databases()).map(d => /^vorkei-account-(.+)$/.exec(d.name ?? '')?.[1]).find(Boolean)!);
+
+/** Every document of the account in the cloud, also under a project that is already gone. */
+export async function cloudPaths(uid: string): Promise<string[]> {
+  const root = `${CLOUD}projects/demo-vorkei/databases/(default)/documents/`;
+  const list = async (collection: string): Promise<string[]> => {
+    const answer = await fetch(`${root}${collection}?pageSize=300&showMissing=true`, { headers: AS_ADMIN });
+    if (!answer.ok) throw new Error(`Emulator: ${answer.status} ${await answer.text()}`);
+    const { documents = [] } = (await answer.json()) as { documents?: Array<{ name: string }> };
+    return documents.map(({ name }) => name.split('/documents/')[1]);
+  };
+  const owned = (await Promise.all(['private', 'drafts', 'deletedProjects', 'projects'].map(c => list(`users/${uid}/${c}`)))).flat();
+  const parts = owned
+    .filter(path => path.includes('/projects/'))
+    .flatMap(path => ['messages', 'snapshots', 'snapshotBodies'].map(c => list(`${path}/${c}`)));
+  return [...owned, ...(await Promise.all(parts)).flat()];
+}
+
+/** Whether the sign-in service still knows the account. */
+export async function accountExists(email: string): Promise<boolean> {
+  const answer = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/demo-vorkei/accounts:query', {
+    method: 'POST',
+    headers: { ...AS_ADMIN, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!answer.ok) throw new Error(`Emulator: ${answer.status} ${await answer.text()}`);
+  const { userInfo = [] } = (await answer.json()) as { userInfo?: Array<{ email?: string }> };
+  return userInfo.some(info => info.email === email);
 }

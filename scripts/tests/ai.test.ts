@@ -21,6 +21,7 @@ interface Hop {
 }
 
 interface ModelRequest {
+  model: string;
   system_instruction: string;
   generation_config: { max_output_tokens?: number; thinking_level?: string };
   input: Array<{ type: string; text?: string }>;
@@ -147,6 +148,17 @@ export async function runAiTests() {
     assert.equal(html?.html, PAGE);
     assert.equal(html?.suggestedTitle, 'Úlohy');
     assert.deepEqual(events.at(-1)?.type, 'done');
+  });
+
+  suite.test('the model can be changed by GEMINI_MODEL', async () => {
+    const respond = (request: ModelRequest) => ({ text: [answer(PAGE)(request)], status: 'completed' });
+    assert.equal((await generate(respond)).requests[0].model, 'gemini-helium');
+    process.env['GEMINI_MODEL'] = 'gemini-other';
+    try {
+      assert.equal((await generate(respond)).requests[0].model, 'gemini-other');
+    } finally {
+      delete process.env['GEMINI_MODEL'];
+    }
   });
 
   suite.test('the start marker may arrive split into single characters', async () => {
@@ -348,6 +360,21 @@ export async function runAiTests() {
         assert.ok(last?.type === 'error' && last.error.retryable && /včas/.test(last.error.message), name);
       });
     }
+  });
+
+  suite.test('a refused answer leaves no piece of the page in the log', async () => {
+    const lines: string[] = [];
+    const original = console.warn;
+    console.warn = (...parts: unknown[]) => void lines.push(parts.map(String).join(' '));
+    try {
+      const page = PAGE.replace('</body>', '<script type="application/json">tajnosti Jana Nováka</script></body>');
+      const { events } = await generate(request => ({ text: [answer(page)(request)], status: 'completed' }));
+      assertRefused(events, 'chybný JSON');
+    } finally {
+      console.warn = original;
+    }
+    assert.match(lines.join(' '), /chyba v skripte/);
+    assert.doesNotMatch(lines.join(' '), /tajn/);
   });
 
   suite.test('the log says what an answer cost and how it ended, never what was asked', async () => {
