@@ -109,6 +109,7 @@ async function generate(
   } finally {
     // The server under test must close the connection itself.
     if (options.signal) await new Promise(resolve => setTimeout(resolve, 500));
+    setServerStore(createMemoryStore());
     model.closeAllConnections();
     api.closeAllConnections();
     model.close();
