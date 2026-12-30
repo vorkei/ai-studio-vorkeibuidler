@@ -15,6 +15,7 @@ export default defineConfig({
         'npx -y firebase-tools@13.35.1 emulators:start --only auth,firestore --project demo-vorkei --config e2e/firebase.json',
       url: 'http://127.0.0.1:8085',
       timeout: 120_000,
+      stdout: 'pipe',
       reuseExistingServer: true,
     },
     ...(process.env.E2E_BASE_URL
