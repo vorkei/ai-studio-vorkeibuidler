@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FolderOpen, Loader2, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { fuzzyFilterItems } from '../features/editor/fuzzy';
 import { formatRelativeTime } from '../lib/utils';
@@ -37,12 +37,13 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
   const scope = persistenceScope();
+  const { kind: scopeKind, userId } = scope;
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setJournals(listRecoveryEntriesForCurrentScope());
-    if (scope.kind === 'account' && scope.userId) {
+    if (scopeKind === 'account' && userId) {
       setLoading(true);
-      void loadCloudProjects(scope.userId, { pageSize: 15 })
+      void loadCloudProjects(userId, { pageSize: 15 })
         .then(page => {
           setProjects(page.projects);
           setCursor(page.lastDoc);
@@ -59,7 +60,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     setCursor(null);
     setHasMore(false);
     void loadProjects().then(setProjects);
-  };
+  }, [scopeKind, userId]);
 
   const handleLoadMore = () => {
     if (scope.kind !== 'account' || !scope.userId || !cursor || loadingMore) return;
@@ -81,7 +82,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
 
   useEffect(() => {
     refresh();
-  }, [scope.databaseName, scope.kind, scope.userId]);
+  }, [refresh]);
 
   const filteredProjects = useMemo(() => {
     if (!query.trim()) return projects;

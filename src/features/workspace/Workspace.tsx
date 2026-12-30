@@ -113,7 +113,11 @@ export function Workspace() {
 
   const accountScope = persistenceScope().databaseName ?? 'locked';
   const isolationKey = `${accountScope}:${projectId}`;
-  const bridgeToken = useMemo(() => createBridgeToken(), [isolationKey]);
+  // A fresh token for every account and project, so an old preview can never talk to a new one.
+  const { bridgeToken } = useMemo(
+    () => ({ isolationKey, bridgeToken: createBridgeToken() }),
+    [isolationKey],
+  );
 
   const [mobilePane, setMobilePane] = useState<MobilePane>('chat');
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);

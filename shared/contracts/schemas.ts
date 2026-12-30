@@ -259,7 +259,7 @@ function isSafeBranchName(branch: string): boolean {
   if (!branch || branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.lock')) {
     return false;
   }
-  if (branch.includes('..') || branch.includes('@{') || /[\s~^:?*\[\\]/.test(branch)) {
+  if (branch.includes('..') || branch.includes('@{') || /[\s~^:?*[\\]/.test(branch)) {
     return false;
   }
   return true;
