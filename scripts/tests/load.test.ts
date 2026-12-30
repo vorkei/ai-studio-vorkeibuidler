@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { app, checkRateLimit, resetRateLimits } from '../../server';
+import { setTokenVerifier } from '../../server/firebaseAuth';
 import { lineDiff } from '../../src/lib/projectDiff';
 import { fuzzyFilterItems } from '../../src/features/editor/fuzzy';
 import { FIRESTORE_LIMITS } from '../../src/services/persistence/cloudStore';
@@ -66,6 +67,7 @@ export async function runLoadTests() {
 
   suite.test('40 concurrent GET /api/github/status requests return 200 cleanly without errors', async () => {
     resetRateLimits();
+    setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
     const server = http.createServer(app);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -80,7 +82,7 @@ export async function runLoadTests() {
     try {
       const t0 = Date.now();
       const responses = await Promise.all(
-        Array.from({ length: 40 }, () => fetch(url)),
+        Array.from({ length: 40 }, () => fetch(url, { headers: { Authorization: 'Bearer test' } })),
       );
       const elapsed = Date.now() - t0;
       for (const res of responses) {

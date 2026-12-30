@@ -30,3 +30,7 @@ export function formatRelativeTime(timestamp: number): string {
   if (diffDays < 7) return `pred ${diffDays} dňami`;
   return new Date(timestamp).toLocaleDateString('sk-SK');
 }
+
+export function formatCount(count: number): string {
+  return count.toLocaleString('sk-SK');
+}

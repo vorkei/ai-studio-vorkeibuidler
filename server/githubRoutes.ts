@@ -1,12 +1,11 @@
-import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import {
   GitHubPushRequestSchema,
-  type ApiErrorResponse,
   type GitHubPushResult,
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
+import { logError, makeError, readJsonBody, requireUser } from './http.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -19,13 +18,15 @@ import {
   isGitHubOAuthConfigured,
   renderOAuthCallbackHtml,
   saveGitHubSession,
-  signSessionCookieValue,
+  type GitHubSession,
 } from './oauthHelpers.ts';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_SCOPE = 'repo read:user';
+/** The whole exported project in one request. */
+const MAX_PUSH_BODY_BYTES = 12 * 1024 * 1024;
 
 const BASE_COOKIE_OPTIONS = {
   httpOnly: true,
@@ -42,17 +43,6 @@ const STATE_COOKIE_BASE = {
   partitioned: true,
   path: '/auth/callback',
 };
-
-function makeError(
-  code: ApiErrorResponse['code'],
-  message: string,
-  retryable: boolean,
-  fieldErrors?: Record<string, string>,
-): ApiErrorResponse {
-  return fieldErrors
-    ? { ok: false, code, message, retryable, fieldErrors }
-    : { ok: false, code, message, retryable };
-}
 
 function encodeBranchRef(branch: string): string {
   return branch.split('/').map(encodeURIComponent).join('/');
@@ -100,22 +90,87 @@ async function githubRequest<T>(
   return { ok: true, status: response.status, data: parsed, errorText: '' };
 }
 
+/** Cancels the token at GitHub, so that a copy of it is useless. The local record is deleted either way. */
+async function revokeGitHubToken(accessToken: string): Promise<void> {
+  const clientId = process.env['GITHUB_CLIENT_ID']?.trim() ?? '';
+  const clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim() ?? '';
+  try {
+    const response = await fetch(`${GITHUB_API_BASE}/applications/${encodeURIComponent(clientId)}/token`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'VORKEI-App',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ access_token: accessToken }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok && response.status !== 404) {
+      console.warn(`[github] Token sa nepodarilo zrušiť na GitHube (stav ${response.status}).`);
+    }
+  } catch (err) {
+    logError('[github] Token sa nepodarilo zrušiť na GitHube', err);
+  }
+}
+
+const sessionCookie = (req: Request) => req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+
+const storageError = () =>
+  makeError('INTERNAL_ERROR', 'Pripojenie ku GitHubu sa teraz nedá overiť. Skús to o chvíľu znova.', true);
+
+type SignedInHandler = (req: Request, res: Response, uid: string) => Promise<void>;
+
+/** Every GitHub route works only for a signed-in account; state-changing ones also check the origin. */
+const signedIn = (handler: SignedInHandler) => async (req: Request, res: Response) => {
+  if (req.method !== 'GET' && !isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json(makeError('UNAUTHORIZED', 'Neplatný pôvod požiadavky (Origin).', false));
+    return;
+  }
+  const uid = await requireUser(req, res, 'Najprv sa prihlás do VORKEI.');
+  if (!uid) return;
+  try {
+    await handler(req, res, uid);
+  } catch (err) {
+    logError(`[${req.path}]`, err);
+    if (!res.headersSent) res.status(503).json(storageError());
+  }
+};
+
+/** Answers the request itself and returns null when this account has no GitHub connection here. */
+async function requireGitHub(req: Request, res: Response, uid: string): Promise<GitHubSession | null> {
+  const session = await getGitHubSession(sessionCookie(req), uid);
+  if (session === 'foreign') {
+    res.status(403).json(
+      makeError('UNAUTHORIZED', 'Tento GitHub účet pripojil iný používateľ. Pripoj svoj vlastný.', false),
+    );
+    return null;
+  }
+  if (session === 'none') {
+    res.status(401).json(makeError('UNAUTHORIZED', 'Najprv pripoj svoj GitHub účet.', false));
+    return null;
+  }
+  return session;
+}
+
 export function registerGitHubRoutes(app: Express): void {
   // 1. OAuth configuration & session status (never leaks tokens or secrets)
-  app.get('/api/github/status', (req: Request, res: Response) => {
+  app.get('/api/github/status', signedIn(async (req, res, uid) => {
     const configured = isGitHubOAuthConfigured();
-    const session = getGitHubSession(req.cookies?.[SESSION_COOKIE_NAME] as string | undefined);
+    const session = await getGitHubSession(sessionCookie(req), uid);
+    const connected = configured && typeof session === 'object';
     const status: GitHubStatus = {
       configured,
-      connected: Boolean(configured && session),
+      connected,
       callbackUrl: getRedirectUri('/auth/callback'),
-      ...(session ? { user: session.user } : {}),
+      ...(connected ? { user: session.user } : {}),
     };
     res.json(status);
-  });
+  }));
 
   // 2. Mint single-use CSRF state + browser-bound nonce cookie and return GitHub authorize URL
-  const handleAuthUrl = (_req: Request, res: Response) => {
+  const handleAuthUrl = signedIn(async (_req, res, uid) => {
     const clientId = process.env['GITHUB_CLIENT_ID']?.trim();
     if (!isGitHubOAuthConfigured() || !clientId) {
       res.status(500).json(
@@ -128,7 +183,7 @@ export function registerGitHubRoutes(app: Express): void {
       return;
     }
 
-    const { state, nonce } = createOAuthState();
+    const { state, nonce } = await createOAuthState(uid);
     res.cookie(STATE_COOKIE_NAME, nonce, {
       ...STATE_COOKIE_BASE,
       maxAge: 10 * 60 * 1000,
@@ -141,7 +196,7 @@ export function registerGitHubRoutes(app: Express): void {
       state,
     });
     res.json({ url: `${GITHUB_AUTHORIZE_URL}?${params.toString()}` });
-  };
+  });
   app.get('/api/github/url', handleAuthUrl);
   app.get('/api/auth/url', handleAuthUrl);
 
@@ -154,7 +209,15 @@ export function registerGitHubRoutes(app: Express): void {
 
     res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
 
-    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+    let uid: string | null = null;
+    try {
+      uid = error || !code ? null : await consumeOAuthState(state, stateNonce);
+    } catch (err) {
+      logError('[auth/callback]', err);
+      res.status(500).type('html').send(renderOAuthCallbackHtml(false, storageError().message));
+      return;
+    }
+    if (!uid || !code) {
       res
         .status(400)
         .type('html')
@@ -207,20 +270,19 @@ export function registerGitHubRoutes(app: Express): void {
         throw new Error('Nepodarilo sa načítať profil prihláseného GitHub účtu.');
       }
 
-      const sessionId = crypto.randomBytes(32).toString('hex');
-      saveGitHubSession(sessionId, tokenData.access_token, {
+      const cookieValue = await saveGitHubSession(uid, tokenData.access_token, {
         login: userResp.data.login,
         name: userResp.data.name ?? null,
         avatarUrl: userResp.data.avatar_url,
       });
 
-      res.cookie(SESSION_COOKIE_NAME, signSessionCookieValue(sessionId), {
+      res.cookie(SESSION_COOKIE_NAME, cookieValue, {
         ...BASE_COOKIE_OPTIONS,
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
       res.type('html').send(renderOAuthCallbackHtml(true));
     } catch (err) {
-      console.error('[auth/callback] GitHub OAuth chyba:', err);
+      logError('[auth/callback]', err);
       // Avoid 502/503/504 because the reverse proxy intercepts them with warmup.html.
       res
         .status(500)
@@ -235,14 +297,9 @@ export function registerGitHubRoutes(app: Express): void {
   });
 
   // 4. List repositories accessible to the connected GitHub account
-  app.get('/api/github/repos', async (req: Request, res: Response) => {
-    const session = getGitHubSession(req.cookies?.[SESSION_COOKIE_NAME] as string | undefined);
-    if (!session) {
-      res.status(401).json(
-        makeError('UNAUTHORIZED', 'Najprv pripoj svoj GitHub účet.', false),
-      );
-      return;
-    }
+  app.get('/api/github/repos', signedIn(async (req, res, uid) => {
+    const session = await requireGitHub(req, res, uid);
+    if (!session) return;
 
     try {
       const reposResp = await githubRequest<
@@ -260,7 +317,7 @@ export function registerGitHubRoutes(app: Express): void {
 
       if (!reposResp.ok || !Array.isArray(reposResp.data)) {
         if (reposResp.status === 401) {
-          deleteGitHubSession(req.cookies?.[SESSION_COOKIE_NAME] as string | undefined);
+          await deleteGitHubSession(sessionCookie(req));
           res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
           res.status(401).json(
             makeError('UNAUTHORIZED', 'GitHub session vypršala. Pripoj účet znova.', false),
@@ -285,38 +342,31 @@ export function registerGitHubRoutes(app: Express): void {
       }));
       res.json({ ok: true, data: repos });
     } catch (err) {
-      console.error('[api/github/repos] chyba:', err);
+      logError('[api/github/repos]', err);
       res.status(500).json(
         makeError('INTERNAL_ERROR', 'Chyba spojenia s GitHub API.', true),
       );
     }
-  });
+  }));
 
   // 5. Disconnect & clear HttpOnly session cookie (strict Origin CSRF validation)
-  app.post('/api/github/disconnect', (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
-      res.status(403).json(makeError('UNAUTHORIZED', 'Neplatný pôvod požiadavky (Origin).', false));
+  app.post('/api/github/disconnect', signedIn(async (req, res, uid) => {
+    const session = await getGitHubSession(sessionCookie(req), uid);
+    if (session === 'foreign') {
+      await requireGitHub(req, res, uid);
       return;
     }
-    deleteGitHubSession(req.cookies?.[SESSION_COOKIE_NAME] as string | undefined);
+    await deleteGitHubSession(sessionCookie(req));
     res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+    if (session !== 'none') await revokeGitHubToken(session.accessToken);
     res.json({ ok: true });
-  });
+  }));
 
   // 6. Create optional new repository and commit all cleaned VFS files in a single Git commit
-  app.post('/api/github/push', async (req: Request, res: Response) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
-      res.status(403).json(makeError('UNAUTHORIZED', 'Neplatný pôvod požiadavky (Origin).', false));
-      return;
-    }
-
-    const session = getGitHubSession(req.cookies?.[SESSION_COOKIE_NAME] as string | undefined);
-    if (!session) {
-      res.status(401).json(
-        makeError('UNAUTHORIZED', 'Najprv pripoj svoj GitHub účet.', false),
-      );
-      return;
-    }
+  app.post('/api/github/push', signedIn(async (req, res, uid) => {
+    const session = await requireGitHub(req, res, uid);
+    if (!session) return;
+    if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
 
     const parsed = GitHubPushRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -577,10 +627,10 @@ export function registerGitHubRoutes(app: Express): void {
       };
       res.json({ ok: true, data: result });
     } catch (err) {
-      console.error('[api/github/push] chyba:', err);
+      logError('[api/github/push]', err);
       res.status(500).json(
         makeError('INTERNAL_ERROR', 'Nahrávanie projektu na GitHub zlyhalo.', true),
       );
     }
-  });
+  }));
 }

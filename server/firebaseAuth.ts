@@ -1,3 +1,4 @@
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 const JWKS_URL =
@@ -41,4 +42,13 @@ export function createFirebaseTokenVerifier(
 export function readBearerToken(header: string | undefined): string | null {
   const match = /^Bearer ([A-Za-z0-9_\-.]+)$/.exec(header?.trim() ?? '');
   return match ? match[1] : null;
+}
+
+let currentVerifier: TokenVerifier = createFirebaseTokenVerifier(firebaseConfig.projectId);
+
+export const verifyIdToken: TokenVerifier = token => currentVerifier(token);
+
+/** Replaces the Google-backed verifier; used only by the test suite. */
+export function setTokenVerifier(verifier: TokenVerifier): void {
+  currentVerifier = verifier;
 }

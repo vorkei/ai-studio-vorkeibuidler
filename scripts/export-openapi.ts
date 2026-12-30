@@ -6,6 +6,7 @@ import {
   ApiErrorResponseSchema,
   AttachmentSchema,
   CONTRACT_VERSION,
+  DailyUsageSchema,
   DraftRecordSchema,
   GenerateRequestSchema,
   GenerateStreamEventSchema,
@@ -42,6 +43,7 @@ const openApiDoc = {
       GenerationMode: toSchema(GenerationModeSchema),
       GenerateRequest: toSchema(GenerateRequestSchema),
       GenerateStreamEvent: toSchema(GenerateStreamEventSchema),
+      DailyUsageResponseEnvelope: toSchema(createApiResponseSchema(DailyUsageSchema)),
       GitHubStatus: toSchema(GitHubStatusSchema),
       GitHubRepo: toSchema(GitHubRepoSchema),
       GitHubPushRequest: toSchema(GitHubPushRequestSchema),
@@ -121,6 +123,29 @@ const openApiDoc = {
             content: {
               'application/json': {
                 schema: { $ref: '#/components/schemas/ApiErrorResponse' },
+              },
+            },
+          },
+          '401': {
+            description: 'Chýba platný Firebase ID token v hlavičke Authorization',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorResponse' },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/usage': {
+      get: {
+        summary: 'Zostávajúci denný počet požiadaviek na AI pre prihlásený účet',
+        responses: {
+          '200': {
+            description: 'Denný limit, zostatok a čas obnovenia',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/DailyUsageResponseEnvelope' },
               },
             },
           },

@@ -1,3 +1,4 @@
+import { errorKind } from '../../shared/errorKind';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -5,12 +6,6 @@ import {
   type User,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
-
-export interface QuotaInfo {
-  used: number;
-  limit: number;
-  remaining: number;
-}
 
 export interface AuthUser {
   id: string;
@@ -35,7 +30,7 @@ export type AuthStatus =
   | { state: 'unavailable'; message?: string }
   | { state: 'anonymous' }
   | { state: 'disabled' }
-  | { state: 'authenticated'; user: AuthUser; emailVerified: boolean; quota?: QuotaInfo };
+  | { state: 'authenticated'; user: AuthUser; emailVerified: boolean };
 
 export const AUTH_CHANGED_EVENT = 'vorkei:auth-changed';
 
@@ -75,7 +70,7 @@ export function subscribeAuthState(callback: (status: AuthStatus) => void): () =
       });
     },
     error => {
-      console.error('Firebase Auth listener error:', error);
+      console.error('Firebase Auth listener error:', errorKind(error));
       callback({
         state: 'unavailable',
         message: 'Nepodarilo sa overiť prihlásenie. Obnovte stránku a skúste to znova.',

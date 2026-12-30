@@ -1,3 +1,4 @@
+import { errorKind } from '../../shared/errorKind';
 import { RefreshCw, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
@@ -11,7 +12,7 @@ export function SWUpdateToast() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisterError(error) {
-      console.warn('Registrácia Service Workera zlyhala:', error);
+      console.warn('Registrácia Service Workera zlyhala:', errorKind(error));
     },
   });
 

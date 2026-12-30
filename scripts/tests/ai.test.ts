@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { app, resetRateLimits, setTokenVerifier } from '../../server';
+import { app, endRunningAnswers, resetRateLimits } from '../../server';
+import { setTokenVerifier } from '../../server/firebaseAuth';
 import { GenerateStreamEventSchema, type GenerateStreamEvent } from '../../shared/contracts/schemas';
+import { createMemoryStore, setServerStore, type ServerStore, type StoredDoc } from '../../server/store';
 import { createSuite, isDirectRun } from './helpers';
 
 /** One answer of the fake Gemini server. A missing `status` closes the connection without an end. */
@@ -10,10 +12,13 @@ interface Hop {
   status?: string;
   token?: string;
   httpStatus?: number;
+  usage?: Record<string, number>;
+  delayMs?: number;
 }
 
 interface ModelRequest {
   system_instruction: string;
+  generation_config: { max_output_tokens?: number };
   input: Array<{ type: string; text?: string }>;
 }
 
@@ -36,12 +41,15 @@ const answer = (html: string) => (request: ModelRequest) => {
 async function generate(
   respond: (request: ModelRequest, hop: number) => Hop,
   body: Record<string, unknown> = {},
-): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number }> {
+  records = new Map<string, StoredDoc>(),
+  store: ServerStore = createMemoryStore(records),
+  options: { signal?: AbortSignal; onModelClosed?: () => void } = {},
+): Promise<{ events: GenerateStreamEvent[]; requests: ModelRequest[]; status: number; raw: string; encoding: string | null }> {
   const requests: ModelRequest[] = [];
   const model = http.createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => (raw += chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       const request = JSON.parse(raw) as ModelRequest;
       const hop = respond(request, requests.length);
       requests.push(request);
@@ -50,11 +58,13 @@ async function generate(
         res.end(JSON.stringify({ error: { code: hop.httpStatus, message: 'fake' } }));
         return;
       }
+      res.on('close', () => options.onModelClosed?.());
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (event: { event_type: string } & Record<string, unknown>) =>
         res.write(`event: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`);
       const id = `i${requests.length}`;
       send({ event_type: 'interaction.created', interaction: { id, status: 'in_progress' } });
+      if (hop.delayMs) await new Promise(resolve => setTimeout(resolve, hop.delayMs));
       send({ event_type: 'step.start', index: 0, step: { type: 'model_output' } });
       for (const text of hop.text ?? []) {
         send({ event_type: 'step.delta', index: 0, delta: { type: 'text', text } });
@@ -63,7 +73,7 @@ async function generate(
       if (hop.status) {
         send({
           event_type: 'interaction.completed',
-          interaction: { id, status: hop.status, ...(hop.token ? { continuation_token: hop.token } : {}) },
+          interaction: { id, status: hop.status, ...(hop.usage ? { usage: hop.usage } : {}), ...(hop.token ? { continuation_token: hop.token } : {}) },
         });
       }
       res.end();
@@ -81,20 +91,25 @@ async function generate(
   process.env['GEMINI_API_KEY'] = 'test';
   process.env['GOOGLE_GEMINI_BASE_URL'] = await listen(model);
   resetRateLimits();
+  setServerStore(store);
   setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
   try {
     const response = await fetch(`${await listen(api)}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
       body: JSON.stringify({ projectId: 'p1', prompt: 'Zoznam úloh', intent: 'code', ...body }),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     const text = await response.text();
     const events = text
       .split('\n\n')
       .filter(frame => frame.startsWith('data:'))
       .map(frame => GenerateStreamEventSchema.parse(JSON.parse(frame.slice(5))));
-    return { events, requests, status: response.status };
+    return { events, requests, status: response.status, raw: text, encoding: response.headers.get('content-encoding') };
   } finally {
+    // The server under test must close the connection itself.
+    if (options.signal) await new Promise(resolve => setTimeout(resolve, 500));
+    setServerStore(createMemoryStore());
     model.closeAllConnections();
     api.closeAllConnections();
     model.close();
@@ -229,6 +244,128 @@ export async function runAiTests() {
     const html = PAGE.replace('<h1>', '<p>&lt;&lt;</p><!-- <<<VORKEI_END>>> --><h1>');
     const { events } = await generate(request => ({ text: [answer(html)(request)], status: 'completed' }));
     assert.equal(events.find(event => event.type === 'html')?.html, html);
+  });
+
+  suite.test('the approved plan reaches the model whole, a longer request is refused', async () => {
+    const approvedPlan = `Plán ${'ľ'.repeat(20_000)} koniec`;
+    const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+      approvedPlan,
+    });
+    assert.ok(JSON.stringify(requests[0]).includes(approvedPlan));
+    const refused = await generate(() => ({ text: [] }), { prompt: 'a'.repeat(8_001) });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.requests.length, 0);
+  });
+
+  suite.test('an endless text is refused instead of being cut', async () => {
+    const { events } = await generate(() => ({ text: ['a'.repeat(40_001)], status: 'completed' }), { intent: 'plan' });
+    assertRefused(events, 'dlhý text');
+  });
+
+  const spent = (records: Map<string, StoredDoc>) =>
+    Number([...records].find(([key]) => key.startsWith('cost:'))?.[1]['micros']);
+  const withEnv = async (env: Record<string, string>, fn: () => Promise<void>) => {
+    Object.assign(process.env, env);
+    try {
+      await fn();
+    } finally {
+      for (const name of Object.keys(env)) delete process.env[name];
+    }
+  };
+
+  suite.test('the daily limits stop a request before it reaches the model', async () => {
+    const plan = () => ({ text: ['Plán'], status: 'completed', usage: { total_input_tokens: 10 } });
+    await withEnv({ DAILY_REQUESTS_PER_ACCOUNT: '1' }, async () => {
+      const records = new Map<string, StoredDoc>();
+      assert.equal((await generate(plan, { intent: 'plan' }, records)).status, 200);
+      const second = await generate(plan, { intent: 'plan' }, records);
+      assert.equal(second.status, 429);
+      assert.equal(second.requests.length, 0);
+    });
+    await withEnv({ DAILY_COST_LIMIT_USD: '0.1' }, async () => {
+      const refused = await generate(plan, { intent: 'plan' });
+      assert.equal(refused.status, 429);
+      assert.equal(refused.requests.length, 0);
+    });
+  });
+
+  suite.test('the day is charged with the reported price of every part, and the output is bounded', async () => {
+    const records = new Map<string, StoredDoc>();
+    const { requests } = await generate(
+      (_request, hop) => ({
+        text: ['Plán'],
+        usage: { total_input_tokens: 1000, total_output_tokens: 100, total_thought_tokens: 100 },
+        ...(hop === 0 ? { status: 'requires_continuation', token: 't1' } : { status: 'completed' }),
+      }),
+      { intent: 'plan' },
+      records,
+    );
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].generation_config.max_output_tokens, 65_536);
+    assert.equal(spent(records), 2 * (1000 * 1.5 + 200 * 7.5));
+  });
+
+  suite.test('a call that Google refused is free, a broken one is charged by an estimate', async () => {
+    const refused = new Map<string, StoredDoc>();
+    const { events } = await generate(() => ({ httpStatus: 400 }), {}, refused);
+    assert.equal(events.at(-1)?.type, 'error');
+    assert.equal(spent(refused), 0);
+    const broken = new Map<string, StoredDoc>();
+    await generate(() => ({ text: ['Začiatok'] }), { intent: 'plan' }, broken);
+    assert.ok(spent(broken) > 0 && spent(broken) < 65_536 * 7.5);
+  });
+
+  suite.test('a silent stream stays open and is never compressed', async () => {
+    await withEnv({ SSE_HEARTBEAT_MS: '20' }, async () => {
+      const { events, raw, encoding } = await generate(
+        request => ({ text: [answer(PAGE)(request)], status: 'completed', delayMs: 200 }),
+      );
+      assert.equal(encoding, null);
+      assert.ok(raw.split(': ping').length > 4, 'počas ticha majú chodiť udržiavacie riadky');
+      assert.equal(events.at(-1)?.type, 'done');
+    });
+  });
+
+  suite.test('stopping in the browser stops the call to Google at once', async () => {
+    const stop = new AbortController();
+    const started = Date.now();
+    let closedAfter = 0;
+    await generate(
+      () => {
+        setTimeout(() => stop.abort(), 100);
+        return { delayMs: 3000, text: ['neskoro'], status: 'completed' };
+      },
+      { intent: 'plan' },
+      undefined,
+      undefined,
+      { signal: stop.signal, onModelClosed: () => (closedAfter = Date.now() - started) },
+    ).catch((err: unknown) => assert.ok(stop.signal.aborted, String(err)));
+    assert.ok(closedAfter > 0 && closedAfter < 400, `spojenie s modelom trvalo ${closedAfter} ms`);
+  });
+
+  suite.test('a server that has to stop tells the person to try again', async () => {
+    const { events } = await generate(
+      () => {
+        setTimeout(endRunningAnswers, 100);
+        return { delayMs: 2000, text: ['neskoro'], status: 'completed' };
+      },
+      { intent: 'plan' },
+    );
+    assertRefused(events, 'reštart servera');
+    assert.equal(events.filter(event => event.type === 'error').length, 1);
+  });
+
+  suite.test('without the shared storage nothing is sent to the model', async () => {
+    const down = async () => {
+      throw new Error('storage down');
+    };
+    const { requests, status } = await generate(() => ({ text: [] }), {}, undefined, {
+      get: down,
+      set: down,
+      transact: down,
+    });
+    assert.equal(status, 503);
+    assert.equal(requests.length, 0);
   });
 
   return suite.run();

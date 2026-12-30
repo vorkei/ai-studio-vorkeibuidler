@@ -39,8 +39,6 @@ export {
 export { MessagesList, type MessagesListProps } from './MessagesList';
 export { ChatComposer, type ChatComposerProps, type ComposerPrefill } from './ChatComposer';
 export {
-  PASTE_TEXT_CHAR_THRESHOLD,
-  PASTE_TEXT_LINE_THRESHOLD,
   createFileAttachment,
   createTextAttachment,
   formatBytes,

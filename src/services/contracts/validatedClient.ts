@@ -90,10 +90,7 @@ export function validateAndAuthorizeDraft(
   if (parsed.data.ownerScope !== activeOwnerScope.trim()) {
     const msg =
       'Koncept patrí inému účtu — obnova bola okamžite zablokovaná kvôli ochrane dát.';
-    console.warn('[VORKEI contract guard] ownerScope mismatch blocked', {
-      expected: activeOwnerScope,
-      received: parsed.data.ownerScope,
-    });
+    console.warn('[VORKEI contract guard] ownerScope mismatch blocked');
     onSecurityWarning?.(msg, {
       expected: activeOwnerScope,
       received: parsed.data.ownerScope,

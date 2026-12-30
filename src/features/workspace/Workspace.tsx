@@ -24,8 +24,9 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import type { VfsFile } from '../../lib/vfs/filesFor';
+import { rememberedPane, rememberPane, useBackToClose } from '../../lib/navigation';
 import { persistenceScope } from '../../services/persistence/db';
-import { useStore } from '../../stores/useAppStore';
+import { BUILD_PLAN_PROMPT, useStore } from '../../stores/useAppStore';
 import {
   ChatComposer,
   ChatProvider,
@@ -70,7 +71,8 @@ function createBridgeToken(): string {
   return `vk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-type MobilePane = 'chat' | 'preview' | 'code' | 'history';
+const MOBILE_PANES = ['chat', 'preview', 'code', 'history'] as const;
+type MobilePane = (typeof MOBILE_PANES)[number];
 
 export function Workspace() {
   const projectId = useStore(s => s.projectId);
@@ -121,7 +123,7 @@ export function Workspace() {
     [isolationKey],
   );
 
-  const [mobilePane, setMobilePane] = useState<MobilePane>('chat');
+  const [mobilePane, setMobilePane] = useState<MobilePane>(() => MOBILE_PANES.find(pane => pane === rememberedPane()) ?? 'chat');
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
@@ -152,6 +154,9 @@ export function Workspace() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prefillSeqRef = useRef(0);
   const checkAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => rememberPane(mobilePane), [mobilePane]);
+  useBackToClose(historyDrawerOpen, () => setHistoryDrawerOpen(false));
 
   const queuePrefill = useCallback((text: string) => {
     prefillSeqRef.current += 1;
@@ -240,10 +245,12 @@ export function Workspace() {
   }, [hasUnsavedCode, commitCodeEdits, setSaveOpenEditor]);
 
   const discardCodeEdits = useCallback(() => {
+    // Otherwise the action that follows would still save the discarded text.
+    setSaveOpenEditor(null);
     setCodeDrafts({});
     setEditNote('');
     setPendingAction(null);
-  }, []);
+  }, [setSaveOpenEditor]);
 
   const guardUnsaved = useCallback(
     (label: string, run: () => void) => {
@@ -382,7 +389,7 @@ export function Workspace() {
 
   const handleFollowUp = useCallback(
     (text: string, attachments?: ComposerAttachment[]) => {
-      generate(text, undefined, attachments);
+      return generate(text, undefined, attachments);
     },
     [generate],
   );
@@ -391,11 +398,7 @@ export function Workspace() {
     (planText: string) => {
       const trimmed = planText.trim();
       if (!trimmed || generating) return;
-      const prompt = `Vygeneruj kompletný kód aplikácie podľa nasledujúceho schváleného plánu:\n\n${trimmed}`.slice(
-        0,
-        4000,
-      );
-      generate(prompt, undefined, [], 'code');
+      generate(BUILD_PLAN_PROMPT, undefined, [], 'code', { approvedPlan: trimmed });
     },
     [generate, generating],
   );
@@ -1149,8 +1152,7 @@ export function Workspace() {
                   type="button"
                   onClick={() => {
                     const run = pendingAction.run;
-                    commitCodeEdits();
-                    run();
+                    if (commitCodeEdits()) run();
                   }}
                   className="h-7 px-2.5 rounded-[8px] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
                 >
@@ -1279,7 +1281,8 @@ export function Workspace() {
               <ErrorBoundary scopeLabel="Náhľad projektu" resetKeys={[isolationKey, activeSnap?.id]} compact>
                 <iframe
                   ref={iframeRef}
-                  key={isolationKey}
+                  // A new frame for new content: changing it in place would add a step to the Back button.
+                  key={`${isolationKey}:${activeSnap?.id}:${html ? 'full' : 'empty'}`}
                   title="Náhľad projektu"
                   sandbox="allow-scripts"
                   srcDoc={previewDoc}

@@ -23,6 +23,7 @@ export interface RecoveryChanges {
     role: 'user' | 'assistant';
     text: string;
     done?: boolean;
+    seq?: number;
     intent?: 'plan' | 'code' | 'auto';
     steps?: ActivityStep[];
   }>;
@@ -66,6 +67,7 @@ export interface CheckpointSource {
     role: 'user' | 'assistant';
     text: string;
     done?: boolean;
+    seq?: number;
     failed?: boolean;
     intent?: 'plan' | 'code' | 'auto';
     steps?: ActivityStep[];

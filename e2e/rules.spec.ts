@@ -7,6 +7,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import { test } from '@playwright/test';
 import {
+  Bytes,
   collection,
   deleteDoc,
   doc,
@@ -148,7 +149,9 @@ test.describe('útoky zo security_spec.md sú odmietnuté', () => {
     await seed();
     const db = as('u1');
     await assertFails(updateDoc(doc(db, P), { title: 'x'.repeat(500), updatedAt: now() }));
-    await assertFails(setDoc(doc(db, 'users/u1/drafts/current'), draft({ promptDraft: 'x'.repeat(10_001) })));
+    await assertFails(setDoc(doc(db, 'users/u1/drafts/current'), draft({ promptDraft: 'x'.repeat(120_001) })));
+    await assertFails(setDoc(doc(db, `${P}/messages/m2`), message({ id: 'm2', content: 'x'.repeat(120_001) })));
+    await assertFails(setDoc(doc(db, `${P}/snapshots/s2`), snapshot({ id: 's2', prompt: 'x'.repeat(24_001) })));
   });
 
   test('10. správa a verzia bez projektu', async () => {
@@ -167,7 +170,9 @@ test.describe('útoky zo security_spec.md sú odmietnuté', () => {
   test('12. priveľké HTML a záporná verzia', async () => {
     await seed();
     const db = as('u1');
-    await assertFails(setDoc(doc(db, `${P}/snapshotBodies/s2`), body({ id: 's2', html: 'x'.repeat(500_001) })));
+    await assertFails(setDoc(doc(db, `${P}/snapshotBodies/s2`), body({ id: 's2', html: 'x'.repeat(921_601) })));
+    await assertFails(setDoc(doc(db, `${P}/snapshotBodies/s2`), body({ id: 's2', files: 'x'.repeat(921_601) })));
+    await assertFails(setDoc(doc(db, `${P}/snapshotBodies/s2`), body({ id: 's2', gz: 'text' })));
     await assertFails(setDoc(doc(db, `${P}/snapshots/s2`), snapshot({ id: 's2', v: -1 })));
   });
 
@@ -270,6 +275,50 @@ test.describe('vlastník môže pracovať', () => {
     await assertSucceeds(updateDoc(doc(db, 'users/u1/drafts/current'), { promptDraft: 'Iné', savedAt: now() }));
   });
 
+  test('uloží najdlhšie zadanie, odpoveď aj poznámku so samou diakritikou', async () => {
+    await seed();
+    const db = as('u1');
+    const sk = (length: number) => 'ľščťžýáíéúäôňďŕ'.repeat(Math.ceil(length / 15)).slice(0, length);
+    await assertSucceeds(setDoc(doc(db, `${P}/messages/m2`), message({ id: 'm2', content: sk(7_999), seq: 5 })));
+    await assertSucceeds(setDoc(doc(db, `${P}/messages/m3`), message({ id: 'm3', role: 'assistant', content: sk(40_000) })));
+    // Three bytes per character are the worst case, whichever way the rules count the length.
+    await assertSucceeds(setDoc(doc(db, `${P}/messages/m4`), message({ id: 'm4', content: '€'.repeat(40_000) })));
+    await assertSucceeds(setDoc(doc(db, `${P}/snapshots/s2`), snapshot({ id: 's2', prompt: '€'.repeat(8_000) })));
+    await assertSucceeds(updateDoc(doc(db, `${P}/snapshots/s1`), { prompt: sk(8_000) }));
+    await assertSucceeds(setDoc(doc(db, 'users/u1/drafts/current'), draft({ promptDraft: sk(40_000) })));
+  });
+
+  test('uloží verziu s viacerými súbormi aj zbalenú', async () => {
+    await seed();
+    const db = as('u1');
+    await assertSucceeds(setDoc(doc(db, `${P}/snapshotBodies/s2`), body({ id: 's2', files: '[]' })));
+    const gz = Bytes.fromUint8Array(new Uint8Array(1_000));
+    await assertSucceeds(setDoc(doc(db, `${P}/snapshotBodies/s3`), body({ id: 's3', html: '', gz })));
+    await assertFails(setDoc(doc(db, `${P}/messages/m2`), message({ id: 'm2', seq: 'prvá' })));
+  });
+
+  test('zmazaný projekt už nikto nenahrá späť', async () => {
+    await seed();
+    const db = as('u1');
+    const mark = { id: 'p1', ownerId: 'u1', deviceId: 'zariadenie-1', deletedAt: now() };
+    const path = 'users/u1/deletedProjects/p1';
+    await assertFails(setDoc(doc(as('u2'), path), { ...mark, ownerId: 'u2' }));
+    await assertFails(setDoc(doc(as('u1', false), path), mark));
+    await assertFails(setDoc(doc(db, path), { ...mark, extra: true }));
+    await assertFails(setDoc(doc(db, path), { ...mark, deletedAt: Timestamp.fromMillis(1_000) }));
+    await assertSucceeds(setDoc(doc(db, path), mark));
+    // An interrupted deletion runs again.
+    await assertSucceeds(setDoc(doc(db, path), mark));
+    await assertFails(getDoc(doc(as('u2'), path)));
+    await assertSucceeds(getDoc(doc(db, path)));
+
+    await assertFails(updateDoc(doc(db, P), { title: 'Späť', updatedAt: now() }));
+    await assertFails(setDoc(doc(db, `${P}/messages/m2`), message({ id: 'm2' })));
+    await assertSucceeds(deleteDoc(doc(db, P)));
+    await assertFails(setDoc(doc(db, P), project()));
+    await assertSucceeds(setDoc(doc(db, 'users/u1/projects/p2'), project({ id: 'p2' })));
+  });
+
   test('zmaže všetko svoje', async () => {
     await seed();
     const db = as('u1');
@@ -277,4 +326,16 @@ test.describe('vlastník môže pracovať', () => {
       await assertSucceeds(deleteDoc(doc(db, path)));
     }
   });
+});
+
+test('záznamy servera sú pre prehliadač zatvorené', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await context.firestore().doc('serverState/usage:x').set({ requests: 1, uid: 'u1' });
+  });
+  for (const db of [as('u1'), anonymous()]) {
+    await assertFails(getDoc(doc(db, 'serverState/usage:x')));
+    await assertFails(getDocs(collection(db, 'serverState')));
+    await assertFails(setDoc(doc(db, 'serverState/usage:x'), { requests: 0 }));
+    await assertFails(deleteDoc(doc(db, 'serverState/usage:x')));
+  }
 });

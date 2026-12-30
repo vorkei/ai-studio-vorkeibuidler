@@ -6,10 +6,10 @@ import {
   createThoughtStreamTracker,
   extractThoughtSummaryText,
   resetRateLimits,
-  setTokenVerifier,
 } from '../../server';
-import { createFirebaseTokenVerifier } from '../../server/firebaseAuth';
+import { createFirebaseTokenVerifier, setTokenVerifier } from '../../server/firebaseAuth';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
+import { MAX_GENERATE_BODY_BYTES } from '../../shared/contracts/schemas';
 import { createSuite, isDirectRun } from './helpers';
 
 async function withEphemeralServer<T>(fn: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -103,6 +103,9 @@ export async function runApiTests() {
           }
         }
         assert.equal((await post(null, 'Vytvor appku')).status, 401);
+        // The body of a stranger is not even read.
+        const unread = await fetch(`${baseUrl}/api/generate`, { method: 'POST', body: '{broken' });
+        assert.equal(unread.status, 401);
       });
 
       setTokenVerifier(
@@ -202,6 +205,15 @@ export async function runApiTests() {
       assert.equal(hugeBody.ok, false);
       assert.equal(hugeBody.code, 'PAYLOAD_TOO_LARGE');
 
+      // A body over the limit is refused while it is being read
+      const overLimit = await fetch(`${baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test' },
+        body: JSON.stringify({ prompt: 'a'.repeat(MAX_GENERATE_BODY_BYTES) }),
+      });
+      assert.equal(overLimit.status, 413);
+      assert.equal(((await overLimit.json()) as { code: string }).code, 'PAYLOAD_TOO_LARGE');
+
       // Malformed JSON -> 400 VALIDATION_ERROR
       const badJsonRes = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
@@ -221,7 +233,9 @@ export async function runApiTests() {
     try {
       await withEphemeralServer(async baseUrl => {
         // Status never leaks secrets or access tokens
-        const statusRes = await fetch(`${baseUrl}/api/github/status`);
+        setTokenVerifier(async () => ({ ok: true, uid: 'user-1' }));
+        const signedIn = { Authorization: 'Bearer test' };
+        const statusRes = await fetch(`${baseUrl}/api/github/status`, { headers: signedIn });
         assert.equal(statusRes.status, 200);
         const statusRaw = await statusRes.text();
         const statusJson = JSON.parse(statusRaw) as Record<string, unknown>;
@@ -232,7 +246,7 @@ export async function runApiTests() {
         assert.ok(!('clientSecret' in statusJson));
 
         // Repos requires authentication
-        const reposRes = await fetch(`${baseUrl}/api/github/repos`);
+        const reposRes = await fetch(`${baseUrl}/api/github/repos`, { headers: signedIn });
         assert.equal(reposRes.status, 401);
         const reposBody = (await reposRes.json()) as { ok: boolean; code: string };
         assert.equal(reposBody.ok, false);
@@ -254,6 +268,7 @@ export async function runApiTests() {
         const validOriginPushRes = await fetch(`${baseUrl}/api/github/push`, {
           method: 'POST',
           headers: {
+            ...signedIn,
             Origin: 'https://vorkei.test',
             'Content-Type': 'application/json',
           },

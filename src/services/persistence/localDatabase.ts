@@ -1,3 +1,4 @@
+import { errorKind } from '../../../shared/errorKind';
 import type { StoredFile, StoredProject, StoredSnapshot } from './db';
 
 /** Everything this device keeps about one project. */
@@ -15,7 +16,7 @@ interface ProjectDatabase {
   read(id: string): Promise<ProjectRecord | null>;
   /** Reads, decides and writes in one step, so two open tabs cannot overwrite each other. */
   edit(id: string, edit: EditProject): Promise<void>;
-  clear(): Promise<void>;
+  close(): void;
 }
 
 /* ---------- localStorage: the old place, and the fallback where IndexedDB is not available ---------- */
@@ -61,7 +62,7 @@ function openLegacy(name: string): ProjectDatabase {
       }
       window.localStorage.setItem(LEGACY_PREFIX + name, JSON.stringify(all));
     },
-    clear: async () => window.localStorage.removeItem(LEGACY_PREFIX + name),
+    close: () => {},
   };
 }
 
@@ -163,12 +164,7 @@ async function openIndexedDb(name: string): Promise<ProjectDatabase> {
       }
       await done;
     },
-    clear: async () => {
-      const { projects, content, done } = await begin('readwrite');
-      projects.clear();
-      content.clear();
-      await done;
-    },
+    close: () => connection.close(),
   };
 }
 
@@ -211,7 +207,7 @@ function database(name: string): Promise<ProjectDatabase> {
         return next;
       } catch (err) {
         // Private mode, disabled storage or a failed move: the old copy is still complete.
-        console.warn('IndexedDB nie je dostupná, projekty ostávajú v localStorage:', err);
+        console.warn('IndexedDB nie je dostupná, projekty ostávajú v localStorage:', errorKind(err));
         return openLegacy(name);
       }
     })();
@@ -237,13 +233,18 @@ export async function editProject(name: string | null, id: string, edit: EditPro
     await (await database(name)).edit(id, edit);
     return true;
   } catch (err) {
-    console.warn('Zápis do lokálneho úložiska zlyhal:', err);
+    console.warn('Zápis do lokálneho úložiska zlyhal:', errorKind(err));
     return false;
   }
 }
 
-export async function clearProjects(name: string | null): Promise<void> {
-  if (available(name)) await (await database(name)).clear();
+/** Other tabs close their connection on their own, see `onversionchange`. */
+export async function deleteLocalDatabase(name: string): Promise<void> {
+  const opened = databases.get(name);
+  databases.delete(name);
+  (await opened)?.close();
+  if (typeof window.indexedDB === 'undefined') return;
+  await settled(window.indexedDB.deleteDatabase(name));
 }
 
 /** Tests open the same database again as a freshly loaded page would. */

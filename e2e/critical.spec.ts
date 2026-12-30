@@ -1,114 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-
-/* The page exposes these two hooks only when it is served with VITE_E2E=1. */
-type Snap = { id: string; v: number; html: string };
-type State = {
-  projectId: string;
-  projectTitle: string;
-  saveStatus: string;
-  liveHtml: string | null;
-  generating: boolean;
-  messages: Array<{ id: string; role: string; text: string }>;
-  snapshots: Snap[];
-  generate: (text: string, a: undefined, b: unknown[], intent: string) => void;
-  duplicateProject: () => Promise<boolean>;
-  saveEditedCode: (html: string, note: string) => void;
-  loadSnapshotBodyIfMissing: (id: string) => Promise<string | null>;
-  goHome: () => void;
-  goEditor: () => void;
-  setTab: (tab: string) => void;
-  setSubmitIntent: (intent: string) => void;
-};
-declare global {
-  interface Window {
-    __signIn: (sub: string) => Promise<unknown>;
-    __store: { getState: () => State };
-  }
-}
-
-const EMULATOR = /127\.0\.0\.1:8085/;
-const page1 = (n: number | string) => `<!doctype html><html lang="sk"><body><h1>Verzia ${n}</h1></body></html>`;
-
-type Sent = { prompt: string; currentHtml: string | null; approvedPlan?: string; history: Array<{ content: string }> };
-type StreamEvent = Record<string, unknown>;
-const answer = (n: number): StreamEvent[] => [
-  { type: 'phase', phase: 'code' },
-  { type: 'text', delta: `Odpoveď ${n}` },
-  { type: 'html', html: page1(n) },
-  { type: 'done', hasHtml: true, summary: 'ok' },
-];
-
-/** Signs in with a fake AI; `respond` gives the events of the n-th request. */
-async function open(page: Page, user: string, respond: (n: number) => StreamEvent[] = answer) {
-  const seen: { tokens: Array<string | undefined>; sent: Sent[] } = { tokens: [], sent: [] };
-  let n = 0;
-  await page.context().route(/fonts\.(googleapis|gstatic)/, r => r.abort());
-  await page.context().route('**/api/generate', async route => {
-    seen.tokens.push(route.request().headers()['authorization']);
-    seen.sent.push(route.request().postDataJSON() as Sent);
-    n += 1;
-    await route.fulfill({
-      contentType: 'text/event-stream',
-      body: respond(n).map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
-    });
-  });
-  await signIn(page, user);
-  return seen;
-}
-
-async function signIn(page: Page, user: string) {
-  await page.goto('/');
-  await page.waitForFunction(() => '__signIn' in window && '__store' in window);
-  await page.evaluate(u => window.__signIn(u), user);
-  await expect(page.locator('#homeInput, #promptInput').first()).toBeVisible({ timeout: 20_000 });
-}
-
-const state = (page: Page) =>
-  page.evaluate(() => {
-    const { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots, generating } =
-      window.__store.getState();
-    return { projectId, projectTitle, saveStatus, liveHtml, messages, snapshots, generating };
-  });
-
-async function generate(page: Page, text: string, expectStatus = 'server') {
-  const versions = (await state(page)).snapshots.length;
-  await page.evaluate(t => window.__store.getState().generate(t, undefined, [], 'code'), text);
-  // The status alone is not enough: until the answer arrives it still belongs to the previous version.
-  await expect
-    .poll(
-      async () => {
-        const s = await state(page);
-        return { generating: s.generating, versions: s.snapshots.length, saveStatus: s.saveStatus };
-      },
-      { timeout: 20_000 },
-    )
-    .toEqual({ generating: false, versions: versions + 1, saveStatus: expectStatus });
-}
-
-async function reload(page: Page) {
-  await page.reload();
-  await expect(page.locator('#homeInput, #promptInput').first()).toBeVisible({ timeout: 30_000 });
-}
-
-/** Leaves only the sign-in, so the next load has to read everything from the cloud. */
-async function wipeDevice(page: Page) {
-  await page.evaluate(async () => {
-    localStorage.clear();
-    const names = (await indexedDB.databases()).map(d => d.name ?? '').filter(n => n.startsWith('vorkei-'));
-    await Promise.all(
-      names.map(
-        name =>
-          new Promise<void>((resolve, reject) => {
-            const request = indexedDB.deleteDatabase(name);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
-          }),
-      ),
-    );
-  });
-}
-
-const user = (name: string) => `${name}${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+import {
+  EMULATOR,
+  answer,
+  generate,
+  open,
+  page1,
+  reload,
+  state,
+  user,
+  wipeDevice,
+  type StreamEvent,
+} from './support/app.ts';
 
 test('K1: a duplicate keeps the content of every version', async ({ page }) => {
   await open(page, user('dup'));
@@ -303,4 +205,228 @@ test('F2.5: a template always starts a new project', async ({ page }) => {
   await expect.poll(async () => (await state(page)).liveHtml, { timeout: 20_000 }).toBe(page1(3));
   expect((await state(page)).snapshots).toHaveLength(1);
   expect((await state(page)).projectId).not.toBe(second.projectId);
+});
+
+test('F2.9: a project from the old storage opens after the update and reaches the cloud', async ({ page }) => {
+  await open(page, user('old'));
+  const oldKey = await page.evaluate(async () => {
+    const account = (await indexedDB.databases()).map(d => d.name ?? '').find(n => n.startsWith('vorkei-account-'));
+    const version = (id: string, v: number) => ({
+      id, projectId: 'prj_old', v, prompt: `P${v}`, kind: 'saas', time: '10:00', html: `<p>ľščť ${v}</p>`, pinned: false,
+    });
+    const conversation = [
+      { id: 'm1', role: 'user', content: 'Ahoj' },
+      { id: 'm2', role: 'assistant', content: 'Hotovo' },
+    ];
+    const project = {
+      id: 'prj_old', title: 'Starý projekt', createdAt: 1, updatedAt: Date.now(), liveSnapshotId: 'b',
+      publishedUrl: null, isPublic: false, cloudPending: true, conversation,
+    };
+    const key = `vorkei_scoped_db::${account}`;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        projects: { prj_old: project },
+        snapshots: { prj_old: [version('a', 1), version('b', 2)] },
+        files: { prj_old: [] },
+      }),
+    );
+    return key;
+  });
+  await reload(page);
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  const { projectId, liveHtml, snapshots, messages } = await state(page);
+  expect({ projectId, liveHtml }).toEqual({ projectId: 'prj_old', liveHtml: '<p>ľščť 2</p>' });
+  expect([snapshots.length, messages.length]).toEqual([2, 2]);
+  expect(await page.evaluate(key => localStorage.getItem(key), oldKey)).toBeNull();
+});
+
+/** Text the model streams; the plan intent never creates a version. */
+const plan = (text: string): StreamEvent[] => [
+  { type: 'phase', phase: 'text' },
+  { type: 'text', delta: text },
+  { type: 'done', hasHtml: false, summary: 'ok' },
+];
+
+test('F2.4: twenty rounds keep their order after a reload', async ({ page }) => {
+  test.setTimeout(90_000);
+  await open(page, user('order'), n => plan(`Odpoveď ${n}`));
+  const ask = async (n: number) => {
+    await page.evaluate(t => window.__store.getState().generate(t, undefined, [], 'plan'), `Otázka ${n}`);
+    await expect.poll(async () => (await state(page)).messages.at(-1)?.text).toBe(`Odpoveď ${n}`);
+    await expect.poll(async () => (await state(page)).generating).toBe(false);
+  };
+  for (let n = 1; n <= 5; n++) await ask(n);
+  // These rounds reach the cloud in one save, so the server gives all of them the same time.
+  await page.context().route(EMULATOR, r => r.abort());
+  for (let n = 6; n <= 20; n++) await ask(n);
+  await page.waitForTimeout(500);
+  await page.context().unroute(EMULATOR);
+  await reload(page);
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  const expected = Array.from({ length: 20 }, (_, i) => [`Otázka ${i + 1}`, `Odpoveď ${i + 1}`]).flat();
+  expect((await state(page)).messages.map(m => m.text)).toEqual(expected);
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).messages.map(m => m.text)).toEqual(expected);
+});
+
+test('F2.6: the longest request made only of diacritics is sent and kept whole', async ({ page }) => {
+  const seen = await open(page, user('long'));
+  const request = 'ľščťžýáíéúäôňďŕ'.repeat(534).slice(0, 7_999);
+  await page.locator('#homeInput').fill(request);
+  await expect(page.getByText(/7\s999 \/ 8\s000 znakov/)).toBeVisible();
+  await page.evaluate(() => window.__store.getState().setSubmitIntent('code'));
+  await page.locator('#homeSend').click();
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  await expect.poll(async () => (await state(page)).snapshots.length).toBe(1);
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  expect(seen.sent[0].prompt).toBe(request);
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).messages[0].text).toBe(request);
+});
+
+test('F2.6: a longer request is never cut: it can be split or sent as a file', async ({ page }) => {
+  const seen = await open(page, user('over'));
+  const home = page.locator('#homeInput');
+  await home.fill('a'.repeat(4_500));
+  await page.getByRole('button', { name: 'Rozdeliť do polí' }).click();
+  await page.getByLabel('Účel').fill('Evidencia ľudí');
+  await page.getByLabel('Funkcie').fill('Pridať\nVymazať');
+  await page.getByRole('button', { name: 'Použiť v zadaní' }).click();
+  await expect(home).toHaveValue('Účel:\nEvidencia ľudí\n\nFunkcie:\nPridať\nVymazať');
+
+  const long = 'ž'.repeat(9_000);
+  await home.fill(long);
+  await expect(home).toHaveValue(long);
+  await expect(page.locator('#homeSend')).toBeDisabled();
+  await page.evaluate(() => window.__store.getState().setSubmitIntent('code'));
+  await page.getByRole('button', { name: 'Vytvoriť zo súboru' }).click();
+  await expect.poll(async () => (await state(page)).snapshots.length, { timeout: 20_000 }).toBe(1);
+  expect(seen.sent[0].attachments[0].textContent).toBe(long);
+});
+
+test('F2.7: the approved plan is sent whole and separately', async ({ page }) => {
+  const text = `1. ${'Obrazovka so zoznamom. '.repeat(400)}Koniec plánu.`;
+  const seen = await open(page, user('plan'), n => (n === 1 ? plan(text) : answer(n)));
+  await page.evaluate(() => window.__store.getState().generate('Navrhni', undefined, [], 'plan'));
+  await page.getByRole('button', { name: 'Vygenerovať kód' }).click();
+  await expect.poll(async () => (await state(page)).snapshots.length, { timeout: 20_000 }).toBe(1);
+  expect(seen.sent[1].approvedPlan).toBe(text);
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).messages[1].text).toBe(text);
+});
+
+test('F2.8: all files of a version come back from the cloud, also when they are over 1 MB', async ({ page }) => {
+  await open(page, user('files'));
+  await generate(page, 'Základ');
+  const files = (size: number) => [
+    { name: 'index.html', content: page1('viac súborov') },
+    { name: 'styl.css', content: 'ď'.repeat(size) },
+    { name: 'skripty/app.js', content: 'const a = 1;' },
+  ];
+  const save = (size: number) =>
+    page.evaluate(f => window.__store.getState().saveEditedCode(f[0].content, 'súbory', f), files(size));
+  await save(1_000);
+  await save(1_200_000);
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 30_000 }).toBe('server');
+  // A new page from AI keeps the other files.
+  await generate(page, 'Uprav text');
+  await wipeDevice(page);
+  await reload(page);
+  const { snapshots } = await state(page);
+  const read = async (id: string) => {
+    await page.evaluate(i => window.__store.getState().loadSnapshotBodyIfMissing(i), id);
+    const found = await page.evaluate(i => window.__store.getState().vfs[i], id);
+    return found.map(({ name, content }) => ({ name, content }));
+  };
+  expect(await read(snapshots[1].id)).toEqual(files(1_000));
+  expect(await read(snapshots[2].id)).toEqual(files(1_200_000));
+  expect((await read(snapshots[3].id)).map(f => f.name)).toEqual(['index.html', 'styl.css', 'skripty/app.js']);
+});
+
+test('F2.8: a version too big for the cloud stays here, is announced and does not block the others', async ({ page }) => {
+  await open(page, user('huge'));
+  await generate(page, 'Základ');
+  await page.evaluate(() => {
+    const noise = Array.from(crypto.getRandomValues(new Uint8Array(65_000)), b => b.toString(36)).join('');
+    let big = '';
+    while (big.length < 2_000_000) {
+      big += Array.from(crypto.getRandomValues(new Uint8Array(65_000)), b => String.fromCharCode(0x4e00 + b * 64)).join('');
+    }
+    window.__store.getState().saveEditedCode(`<p>${noise}${big}</p>`, 'obrovská');
+  });
+  await expect(page.getByText(/Do cloudu sa nezmestí verzia v2/)).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(html => window.__store.getState().saveEditedCode(html, 'malá'), page1('malá'));
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('local');
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).snapshots.map(s => s.v)).toEqual([1, 3]);
+});
+
+const deleteFirst = async (page: Page) => {
+  await page.evaluate(() => window.__store.getState().goHome());
+  await page.getByRole('button', { name: 'Zobraziť všetky' }).click();
+  await page.getByRole('button', { name: /Vymazať projekt/ }).first().click();
+  await page.getByRole('button', { name: 'Vymazať', exact: true }).click();
+};
+
+test('F2.10: a device with an old copy does not bring a deleted project back', async ({ page, browser }) => {
+  const account = user('grave');
+  await open(page, account);
+  await generate(page, 'Spoločný');
+  const { projectId } = await state(page);
+
+  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const second = await other.newPage();
+  await open(second, account);
+  expect((await state(second)).projectId).toBe(projectId);
+  await second.context().route(EMULATOR, r => r.abort());
+  await second.evaluate(html => window.__store.getState().saveEditedCode(html, 'offline'), page1('offline práca'));
+  await second.waitForTimeout(500);
+
+  await deleteFirst(page);
+  await expect(page.getByText('Projekt bol vymazaný')).toBeVisible();
+
+  await second.context().unroute(EMULATOR);
+  await reload(second);
+  await expect(second.getByText(/bol vymazaný na inom zariadení/)).toBeVisible({ timeout: 20_000 });
+  await reload(page);
+  expect((await state(page)).projectId).not.toBe(projectId);
+
+  // The offline work is still there and can become a project of its own.
+  await reload(second);
+  expect((await state(second)).projectId).not.toBe(projectId);
+  await second.getByRole('button', { name: 'Zobraziť všetky' }).click();
+  await second.getByRole('button', { name: 'Uložiť ako nový projekt' }).click();
+  await expect.poll(async () => (await state(second)).liveHtml, { timeout: 20_000 }).toBe(page1('offline práca'));
+  await expect.poll(async () => (await state(second)).saveStatus, { timeout: 20_000 }).toBe('server');
+  await other.close();
+  await reload(page);
+  expect((await state(page)).liveHtml).toBe(page1('offline práca'));
+});
+
+test('F2.10: a project deleted without a connection disappears from the cloud later', async ({ page }) => {
+  await open(page, user('later'));
+  await generate(page, 'Na zmazanie');
+  const { projectId } = await state(page);
+  await page.evaluate(() => window.__store.getState().goHome());
+  await page.getByRole('button', { name: 'Zobraziť všetky' }).click();
+  await expect(page.getByRole('button', { name: /Vymazať projekt/ })).toBeVisible();
+  await page.context().route(EMULATOR, r => r.abort());
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: /Vymazať projekt/ }).click();
+  await page.getByRole('button', { name: 'Vymazať', exact: true }).click();
+  await expect(page.getByText(/Z cloudu zmizne po obnovení spojenia/)).toBeVisible({ timeout: 20_000 });
+  await page.context().unroute(EMULATOR);
+  await page.context().setOffline(false);
+  await reload(page);
+  expect((await state(page)).projectId).not.toBe(projectId);
+  await page.waitForTimeout(1_500);
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).projectId).not.toBe(projectId);
 });

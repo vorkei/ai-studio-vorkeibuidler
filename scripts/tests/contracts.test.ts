@@ -6,11 +6,14 @@ import {
   AttachmentSchema,
   CONTRACT_VERSION,
   DraftRecordSchema,
-  GenerateRequestSchema,
   GenerateStreamEventSchema,
   GitHubPushRequestSchema,
   MAX_ACTIVITY_DETAIL_LENGTH,
+  GenerateRequestSchema,
+  MAX_GENERATE_BODY_BYTES,
   MAX_IMAGE_BYTES,
+  base64Length,
+  checkAttachments,
   MAX_MESSAGE_CONTENT_LENGTH,
   MAX_TEXT_BYTES,
   MessageSchema,
@@ -205,6 +208,50 @@ export async function runContractsTests() {
   suite.test(`OpenAPI contract export and compatibility check pass (v${CONTRACT_VERSION})`, () => {
     execFileSync('npx', ['tsx', 'scripts/export-openapi.ts'], { cwd: ROOT, stdio: 'pipe' });
     execFileSync('npx', ['tsx', 'scripts/check-contract-compat.ts'], { cwd: ROOT, stdio: 'pipe' });
+  });
+
+  suite.test('one set of attachment limits holds for the browser and the server', () => {
+    const image = (bytes: number, claimed = bytes) => ({
+      id: 'a',
+      kind: 'image' as const,
+      name: 'foto.png',
+      mimeType: 'image/png',
+      sizeBytes: claimed,
+      dataBase64: Buffer.alloc(bytes).toString('base64'),
+    });
+    const MB = 1024 * 1024;
+    const request = (attachments: unknown[]) =>
+      GenerateRequestSchema.safeParse({ projectId: 'p', prompt: 'x', attachments });
+    const message = (attachments: unknown[]) => request(attachments).error?.issues[0]?.message ?? '';
+
+    for (const bytes of [1, 2, 3, 4, MAX_IMAGE_BYTES]) {
+      assert.equal(Buffer.alloc(bytes).toString('base64').length, base64Length(bytes));
+    }
+    assert.ok(request([image(MAX_IMAGE_BYTES)]).success, 'obrázok presne na hranici');
+    assert.match(message([image(MAX_IMAGE_BYTES + 1, 10)]), /5 MB/, 'nepravdivá veľkosť');
+    assert.ok(request([image(5 * MB), image(5 * MB), image(2 * MB)]).success, 'spolu presne 12 MB');
+    assert.match(message([image(5 * MB), image(5 * MB), image(2 * MB + 1)]), /12 MB/);
+    assert.match(message(Array.from({ length: 11 }, () => image(1))), /najviac 10/);
+    assert.match(message([{ ...image(1), mimeType: 'image/svg+xml' }]), /PNG/);
+    assert.match(message([{ ...image(1), dataBase64: undefined }]), /nepodarilo/i);
+    assert.match(message([{ ...image(1), dataBase64: '<svg>' }]), /nepodarilo/i);
+
+    // The browser checks the same thing before it reads the files.
+    const picked = { kind: 'image' as const, name: 'foto.png', mimeType: 'image/png', sizeBytes: 5 * MB };
+    assert.equal(checkAttachments([picked, picked]), null);
+    assert.match(checkAttachments([picked, picked, picked]) ?? '', /12 MB/);
+
+    // The whole request has to fit into the 32 MiB that Cloud Run accepts.
+    assert.ok(MAX_GENERATE_BODY_BYTES < 32 * MB);
+    const fullest = JSON.stringify({
+      projectId: 'p',
+      prompt: 'ž'.repeat(8_000),
+      approvedPlan: 'ž'.repeat(40_000),
+      currentHtml: '"'.repeat(500_000),
+      history: Array.from({ length: 20 }, () => ({ role: 'user', content: 'ž'.repeat(40_000) })),
+      attachments: [image(5 * MB), image(5 * MB), image(2 * MB)],
+    });
+    assert.ok(Buffer.byteLength(fullest) < MAX_GENERATE_BODY_BYTES);
   });
 
   return suite.run();

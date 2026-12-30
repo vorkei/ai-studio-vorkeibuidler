@@ -2,11 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FolderOpen, Loader2, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { fuzzyFilterItems } from '../features/editor/fuzzy';
 import { formatRelativeTime } from '../lib/utils';
-import {
-  deleteCloudProject,
-  loadCloudProjects,
-  type FirestoreCursor,
-} from '../services/persistence/cloudStore';
+import type { FirestoreCursor } from '../services/persistence/cloudStore';
 import {
   clearCurrentAccountData,
   loadProjects,
@@ -18,7 +14,12 @@ import {
   listRecoveryEntriesForCurrentScope,
   type Recovery,
 } from '../services/persistence/recovery';
-import { removeLocalProject } from '../services/persistence/projectStore';
+import {
+  listDeletedElsewhere,
+  loadAccountProjects,
+  removeLocalProject,
+} from '../services/persistence/projectStore';
+import { PROJECTS_PATH, useBackToClose } from '../lib/navigation';
 import { openLocalWorkspace } from '../services/projects/workspace';
 import { useStore } from '../stores/useAppStore';
 
@@ -29,6 +30,7 @@ interface ProjectLibraryProps {
 export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
   const [projects, setProjects] = useState<StoredProject[]>([]);
   const [journals, setJournals] = useState<Recovery[]>([]);
+  const [deletedElsewhere, setDeletedElsewhere] = useState<StoredProject[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -41,9 +43,10 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
 
   const refresh = useCallback(() => {
     setJournals(listRecoveryEntriesForCurrentScope());
+    void listDeletedElsewhere().then(setDeletedElsewhere);
     if (scopeKind === 'account' && userId) {
       setLoading(true);
-      void loadCloudProjects(userId, { pageSize: 15 })
+      void loadAccountProjects(userId, { pageSize: 15 })
         .then(page => {
           setProjects(page.projects);
           setCursor(page.lastDoc);
@@ -62,10 +65,12 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
     void loadProjects().then(setProjects);
   }, [scopeKind, userId]);
 
+  useBackToClose(true, onClose, PROJECTS_PATH);
+
   const handleLoadMore = () => {
     if (scope.kind !== 'account' || !scope.userId || !cursor || loadingMore) return;
     setLoadingMore(true);
-    void loadCloudProjects(scope.userId, { pageSize: 15, cursor })
+    void loadAccountProjects(scope.userId, { pageSize: 15, cursor })
       .then(page => {
         setProjects(prev => {
           const existing = new Set(prev.map(p => p.id));
@@ -95,22 +100,27 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
   };
 
   const handleDeleteProject = async (id: string) => {
-    if (scope.kind === 'account' && scope.userId) {
-      try {
-        await deleteCloudProject(scope.userId, id);
-      } catch {
-        useStore.getState().toast('Projekt sa nepodarilo vymazať.', 'err');
-        return;
-      }
+    setConfirmDeleteId(null);
+    if (await useStore.getState().deleteProject(id)) {
+      setProjects(prev => prev.filter(item => item.id !== id));
     }
+  };
+
+  /** The copy of a project deleted on another device becomes a project of its own. */
+  const handleKeepDeleted = async (id: string) => {
+    await openLocalWorkspace(id);
+    if (useStore.getState().projectId !== id || !(await useStore.getState().saveLocalCopy())) return;
+    await removeLocalProject(id);
+    onClose();
+  };
+
+  const handleDiscardDeleted = async (id: string) => {
     await removeLocalProject(id);
     if (useStore.getState().projectId === id) {
       useStore.getState().newProject();
       useStore.getState().goHome();
     }
-    setConfirmDeleteId(null);
-    setProjects(prev => prev.filter(item => item.id !== id));
-    useStore.getState().toast('Projekt bol vymazaný', 'ok');
+    setDeletedElsewhere(prev => prev.filter(item => item.id !== id));
   };
 
   const handleWipeCurrentAccount = async () => {
@@ -276,6 +286,43 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
               </div>
             )}
           </section>
+
+          {deletedElsewhere.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
+                <Trash2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                <h3>Vymazané na inom zariadení ({deletedElsewhere.length})</h3>
+              </div>
+              <p className="text-[13px] text-[var(--muted)]">
+                Kópia je už len v tomto prehliadači. Ulož ju ako nový projekt, alebo ju zahoď.
+              </p>
+              <div className="divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)] bg-[var(--bg-terminal)] overflow-hidden">
+                {deletedElsewhere.map(project => (
+                  <div key={project.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 text-[13.5px] font-medium text-[var(--text)] truncate">
+                      {project.title}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardDeleted(project.id)}
+                        className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[10px] text-[12.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                      >
+                        Zahodiť
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleKeepDeleted(project.id)}
+                        className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-[10px] bg-[var(--surface-elevated)] hover:bg-white/[0.14] border border-[var(--border)] text-[12.5px] font-medium text-[var(--text)]"
+                      >
+                        Uložiť ako nový projekt
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Local recovery drafts */}
           <section className="space-y-3">

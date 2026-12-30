@@ -6,11 +6,9 @@ import {
   BarChart3,
   ChevronDown,
   Columns3,
-  CreditCard,
   FileText,
   FolderOpen,
   Globe,
-  Lock,
   Plus,
   Sparkles,
   Trash2,
@@ -18,13 +16,17 @@ import {
 } from 'lucide-react';
 import { KIND_INFO, type AppKind } from '../../lib/templates';
 import { formatClockTime, formatRelativeTime } from '../../lib/utils';
-import type { ActiveAccountInfo, QuotaInfo } from '../../services/auth';
-import { loadCloudProjects } from '../../services/persistence/cloudStore';
+import { useDailyUsage } from '../../services/dailyUsage';
+import { loadAccountProjects } from '../../services/persistence/projectStore';
 import { loadProjects, loadSnapshot, persistenceScope, type StoredProject } from '../../services/persistence/db';
 import { clearLegacySessionDraft } from '../../services/persistence/recovery';
 import { openLocalWorkspace } from '../../services/projects/workspace';
 import { useOnline } from '../../services/useOnline';
 import { useStore } from '../../stores/useAppStore';
+import { MAX_PROMPT_LENGTH } from '../../../shared/contracts';
+import { validateAttachment } from '../../services/contracts/validatedClient';
+import { createTextAttachment, formatPromptWithAttachments } from '../chat/attachments';
+import { PromptLengthHint } from '../chat/PromptLengthHint';
 
 const TEMPLATE_ACTIONS: Array<{ kind: AppKind; label: string; prompt: string; icon: typeof Globe }> = [
   { kind: 'saas', label: 'Web pre štúdio', prompt: 'Web pre štúdio s ponukou služieb', icon: Globe },
@@ -37,6 +39,11 @@ const MODEL_OPTIONS = [
   { id: 'fast', label: 'Rýchly' },
   { id: 'balanced', label: 'Vyvážený' },
   { id: 'deep', label: 'Detailný' },
+] as const;
+
+const CREATE_OPTIONS = [
+  { intent: 'code', label: 'Vytvoriť', hint: 'AI rovno vytvorí aplikáciu' },
+  { intent: 'plan', label: 'Najprv plán', hint: 'AI najprv navrhne plán, aplikáciu vytvorí po tvojom súhlase' },
 ] as const;
 
 function projectTypeLabel(kind: string): string | null {
@@ -55,17 +62,13 @@ function projectTypeLabel(kind: string): string | null {
 }
 
 export function LandingPage({
-  quota,
-  accountInfo,
   onOpenProjects,
 }: {
-  quota?: QuotaInfo;
-  accountInfo?: ActiveAccountInfo;
   onOpenProjects?: () => void;
 }) {
   const generateInNewProject = useStore(s => s.generateInNewProject);
-  const isPublic = useStore(s => s.isPublic);
-  const togglePublic = useStore(s => s.togglePublic);
+  const submitIntent = useStore(s => s.submitIntent);
+  const setSubmitIntent = useStore(s => s.setSubmitIntent);
   const generationMode = useStore(s => s.generationMode);
   const setGenerationMode = useStore(s => s.setGenerationMode);
   const promptDraft = useStore(s => s.promptDraft);
@@ -75,6 +78,7 @@ export function LandingPage({
   const dismissAutoRestoredBanner = useStore(s => s.dismissAutoRestoredBanner);
   const busy = useStore(s => s.generating);
   const online = useOnline();
+  const usage = useDailyUsage(online);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const [projects, setProjects] = useState<StoredProject[]>([]);
@@ -108,7 +112,7 @@ export function LandingPage({
     let mounted = true;
     const loader =
       scope.kind === 'account' && scope.userId
-        ? loadCloudProjects(scope.userId, { pageSize: 4 })
+        ? loadAccountProjects(scope.userId, { pageSize: 4 })
             .then(page => page.projects)
             .catch(() => loadProjects())
         : loadProjects();
@@ -148,11 +152,6 @@ export function LandingPage({
     };
   }, [scope.databaseName, scope.kind, scope.userId]);
 
-  const creditsPercent =
-    quota && quota.limit > 0
-      ? Math.min(100, Math.max(0, Math.round((quota.remaining / quota.limit) * 100)))
-      : 0;
-
   const activeModeLabel =
     MODEL_OPTIONS.find(m => m.id === generationMode)?.label ?? 'Vyvážený';
 
@@ -167,6 +166,7 @@ export function LandingPage({
   };
 
   const hasText = promptDraft.trim().length > 0;
+  const fits = promptDraft.trim().length <= MAX_PROMPT_LENGTH;
 
   return (
     <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -267,9 +267,11 @@ export function LandingPage({
             )}
           </section>
 
-          {/* Clean overview cards: Recent Projects + Credits */}
+          {/* Clean overview cards: recent projects and what is left for today */}
           <section
-            className="grid grid-cols-1 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3.5 items-stretch"
+            className={`grid grid-cols-1 gap-3.5 items-stretch ${
+              usage ? 'md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : ''
+            }`}
             aria-label="Prehľad pracoviska"
           >
             {/* Recent projects */}
@@ -322,55 +324,41 @@ export function LandingPage({
               )}
             </div>
 
-            {/* Credits card */}
-            <div className="vk-card p-4 sm:p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text)]">
-                  <CreditCard className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
-                  <h2>Kredity</h2>
-                </div>
-                {accountInfo?.shortLabel && (
-                  <span className="text-[12px] text-[var(--muted)] truncate max-w-[120px]">
-                    {accountInfo.shortLabel}
-                  </span>
-                )}
-              </div>
-
-              <div className="space-y-3">
-                {quota ? (
-                  <>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[30px] font-semibold font-mono tabular-nums text-[var(--text)] leading-none">
-                        {quota.remaining}
-                      </span>
-                      <span className="text-[13px] text-[var(--muted)] font-mono tabular-nums">
-                        / {quota.limit}
-                      </span>
-                    </div>
+            {usage && (
+              <div className="vk-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text)]">
+                  <Sparkles className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
+                  Dnes ešte môžeš
+                </h2>
+                <div className="space-y-3">
+                  <p className="flex items-baseline gap-2">
+                    <span className="text-[30px] font-semibold font-mono tabular-nums text-[var(--text)] leading-none">
+                      {usage.remaining}
+                    </span>
+                    <span className="text-[13px] text-[var(--muted)] tabular-nums">
+                      z {usage.limit} požiadaviek na AI
+                    </span>
+                  </p>
+                  <div
+                    className="h-1.5 w-full rounded-[999px] bg-[var(--surface-elevated)] overflow-hidden"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={usage.limit}
+                    aria-valuenow={usage.remaining}
+                    aria-label="Zostávajúce požiadavky na AI"
+                  >
                     <div
-                      className="h-1.5 w-full rounded-[999px] bg-[var(--surface-elevated)] overflow-hidden"
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={quota.limit}
-                      aria-valuenow={quota.remaining}
-                      aria-label="Zostávajúce kredity"
-                    >
-                      <div
-                        className="h-full bg-[var(--accent)] rounded-[999px] transition-all duration-200"
-                        style={{ width: `${creditsPercent}%` }}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-1">
-                    <div className="text-[20px] font-semibold text-[var(--text)]">Pripravené</div>
-                    <p className="text-[12.5px] text-[var(--muted)]">
-                      Lokálne testovanie bez obmedzenia kreditov.
-                    </p>
+                      className="h-full bg-[var(--accent)] rounded-[999px]"
+                      style={{ width: `${usage.limit > 0 ? (usage.remaining / usage.limit) * 100 : 0}%` }}
+                    />
                   </div>
-                )}
+                  <p className="text-[12.5px] text-[var(--muted)]">
+                    Obnoví sa o{' '}
+                    {new Date(usage.resetsAt).toLocaleTimeString('sk-SK', { hour: 'numeric', minute: '2-digit' })}.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
           </section>
         </div>
       </div>
@@ -418,7 +406,6 @@ export function LandingPage({
               id="homeInput"
               ref={inputRef}
               rows={2}
-              maxLength={4000}
               aria-label="Tvoj nápad"
               value={promptDraft}
               onChange={e => setPromptDraft(e.target.value)}
@@ -435,7 +422,26 @@ export function LandingPage({
               className="v0-clean-textarea w-full resize-none bg-transparent text-[15px] leading-[1.45] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none max-h-[140px]"
             />
 
-            {/* Second row: + quick action, mode pill, privacy toggle, adaptive send circle */}
+            <PromptLengthHint
+              value={promptDraft}
+              onChange={setPromptDraft}
+              attachLabel="Vytvoriť zo súboru"
+              onAttach={() => {
+                const file = createTextAttachment(promptDraft.trim(), 1);
+                const checked = validateAttachment(file);
+                if (!checked.ok) {
+                  useStore.getState().toast(checked.message, 'warn');
+                  return;
+                }
+                void generateInNewProject(
+                  formatPromptWithAttachments('Vytvor aplikáciu podľa priloženého zadania.', [file]),
+                  undefined,
+                  [file],
+                );
+              }}
+            />
+
+            {/* Second row: + quick action, mode pill, create or plan, adaptive send circle */}
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <button
                 type="button"
@@ -494,15 +500,31 @@ export function LandingPage({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={togglePublic}
-                aria-pressed={isPublic}
-                className="h-8 px-2.5 rounded-[999px] text-[12px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.06] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              <div
+                role="radiogroup"
+                aria-label="Čo má AI spraviť"
+                className="h-8 p-0.5 rounded-[999px] border border-[var(--border)] bg-[var(--surface-elevated)] inline-flex items-center"
               >
-                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{isPublic ? 'Verejný' : 'Súkromný'}</span>
-              </button>
+                {CREATE_OPTIONS.map(option => {
+                  // „Automaticky“ is chosen in the project and starts creating right away in most cases.
+                  const active = option.intent === 'plan' ? submitIntent === 'plan' : submitIntent !== 'plan';
+                  return (
+                    <button
+                      key={option.intent}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      title={option.hint}
+                      onClick={() => setSubmitIntent(option.intent)}
+                      className={`h-full px-2.5 rounded-[999px] text-[12.5px] font-medium whitespace-nowrap transition-colors ${
+                        active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               {hasText && lastDraftSavedAt && (
                 <span className="hidden md:inline text-[11.5px] font-mono tabular-nums text-[var(--accent)]">
@@ -550,12 +572,12 @@ export function LandingPage({
                 <button
                   id="homeSend"
                   type="button"
-                  disabled={!online || busy || !hasText}
+                  disabled={!online || busy || !hasText || !fits}
                   onClick={submit}
                   aria-label="Vytvoriť projekt"
                   title="Vytvoriť projekt (Enter / Ctrl+Enter)"
                   className={`w-9 h-9 rounded-[999px] flex items-center justify-center shrink-0 transition-all duration-150 active:scale-[0.94] ${
-                    hasText && online && !busy
+                    hasText && fits && online && !busy
                       ? 'bg-[var(--text)] text-[var(--bg-canvas)] shadow-lg'
                       : 'bg-[var(--surface-elevated)] text-[var(--dim)]'
                   }`}

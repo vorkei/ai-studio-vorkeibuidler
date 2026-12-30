@@ -174,7 +174,6 @@ export interface MessagesListProps {
   onRetry?: () => void;
 }
 
-const JUMP_TO_END_THRESHOLD_PX = 80;
 
 export function MessagesList({
   messages,
@@ -186,7 +185,7 @@ export function MessagesList({
   onGenerateFromPlan,
   onRetry,
 }: MessagesListProps) {
-  const { listRef, distanceFromEnd, handleScroll, scrollToEnd } = useMessageList();
+  const { listRef, handleScroll, scrollToEnd } = useMessageList();
   const { markManySeen } = useDisableFade();
 
   const lastUserRef = useRef<HTMLDivElement | null>(null);
@@ -260,7 +259,22 @@ export function MessagesList({
 
   const lastMessage = messages[messages.length - 1];
   const unanswered = !generating && (lastMessage?.role === 'user' || Boolean(lastMessage?.failed));
-  const showJumpToEnd = messages.length > 0 && distanceFromEnd > JUMP_TO_END_THRESHOLD_PX;
+
+  // The end of the last answer, not the end of the list: below it is only empty space.
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const [endBelow, setEndBelow] = useState(false);
+  useEffect(() => {
+    const list = listRef.current;
+    const end = endRef.current;
+    if (!list || !end) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setEndBelow(entry.boundingClientRect.top >= (entry.rootBounds?.bottom ?? Infinity)),
+      { root: list, rootMargin: `0px 0px -${Math.round(composerHeight)}px 0px` },
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [listRef, composerHeight]);
+  const showJumpToEnd = messages.length > 0 && endBelow;
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
@@ -299,6 +313,8 @@ export function MessagesList({
             );
           })
         )}
+
+        <div ref={endRef} className="h-px" aria-hidden="true" />
 
         {unanswered && onRetry && (
           <div className="flex flex-wrap items-center gap-2.5 px-1">

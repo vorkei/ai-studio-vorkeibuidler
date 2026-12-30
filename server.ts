@@ -1,13 +1,17 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import type http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type NextFunction, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { GoogleGenAI } from '@google/genai';
 import {
   GenerateRequestSchema,
   MAX_ACTIVITY_DETAIL_LENGTH,
+  MAX_GENERATE_BODY_BYTES,
+  MAX_MESSAGE_CONTENT_LENGTH,
   type ApiErrorResponse,
   type GenerateStreamEvent,
   type GenerationMode,
@@ -15,11 +19,19 @@ import {
 } from './shared/contracts/schemas.ts';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { isAllowedGenerateOrigin } from './server/oauthHelpers.ts';
+import { productionProblems } from './server/config.ts';
+import { securityHeaders } from './server/securityHeaders.ts';
+import { logError, makeError, readJsonBody, requireUser } from './server/http.ts';
+import { getServerStore, serverStoreKind } from './server/store.ts';
 import {
-  createFirebaseTokenVerifier,
-  readBearerToken,
-  type TokenVerifier,
-} from './server/firebaseAuth.ts';
+  MAX_OUTPUT_TOKENS,
+  createUsageLimits,
+  estimateReservation,
+  estimateStopped,
+  readUsageConfig,
+  usageCost,
+  type Admission,
+} from './server/usageLimits.ts';
 import { createOutputMarkers, formatOutputMarkers, readGeneratedHtml } from './server/generatedHtml.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,17 +40,26 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+const isMainEntry =
+  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+
+if (isMainEntry && IS_PROD) {
+  const problems = productionProblems();
+  if (problems.length > 0) {
+    console.error(`Server sa nespustil. Oprav nastavenia:\n- ${problems.join('\n- ')}`);
+    process.exit(1);
+  }
+}
+
 const MODEL_NAME = 'gemini-helium';
 
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8'),
-) as { projectId: string };
-let verifyIdToken: TokenVerifier = createFirebaseTokenVerifier(firebaseConfig.projectId);
+/** Proxies close a silent connection; a comment line keeps it open while the model is thinking. */
+const heartbeatMs = () => Number(process.env.SSE_HEARTBEAT_MS) || 15_000;
 
-/** Replaces the Google-backed verifier; used only by the test suite. */
-export function setTokenVerifier(verifier: TokenVerifier): void {
-  verifyIdToken = verifier;
-}
+let shuttingDown = false;
+/** Ends the answers that are still running when the server has to stop. */
+const runningAnswers = new Set<() => void>();
+export const endRunningAnswers = () => runningAnswers.forEach(end => end());
 
 const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   fast: 'low',
@@ -46,6 +67,10 @@ const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   deep: 'high',
 };
 
+/**
+ * A quick brake per address, in this process only. It runs before the sign-in check, so strangers
+ * cannot make the server write to the shared storage. The limits per account are in usageLimits.ts.
+ */
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 20;
 const rateBuckets = new Map<string, number[]>();
@@ -72,17 +97,6 @@ export function checkRateLimit(clientKey: string): boolean {
     }
   }
   return true;
-}
-
-function makeError(
-  code: ApiErrorResponse['code'],
-  message: string,
-  retryable: boolean,
-  fieldErrors?: Record<string, string>,
-): ApiErrorResponse {
-  return fieldErrors
-    ? { ok: false, code, message, retryable, fieldErrors }
-    : { ok: false, code, message, retryable };
 }
 
 function humanizeZodMessage(path: ReadonlyArray<PropertyKey>, message: string): string {
@@ -324,38 +338,35 @@ function findHtmlBoundary(
   return null;
 }
 
+/** A compressed event stream would wait in a buffer and the answer would arrive in one piece. */
+function compressExceptStreams() {
+  return compression({
+    filter: (req, res) =>
+      !String(res.getHeader('Content-Type')).startsWith('text/event-stream') && compression.filter(req, res),
+  });
+}
+
 export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use((_req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  next();
+app.use(securityHeaders(IS_PROD));
+// Cloud Run keeps some addresses ending in "z" for itself, so outside monitoring can use /health.
+app.get(['/healthz', '/health'], (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(shuttingDown ? 503 : 200).json({ ok: !shuttingDown });
 });
+app.use(compressExceptStreams());
 app.use(cookieParser());
-app.use(express.json({ limit: '12mb' }));
-
-// Return discriminated Slovak JSON envelope for malformed or oversized JSON bodies.
-app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-  const anyErr = err as { type?: string; status?: number };
-  if (anyErr?.type === 'entity.too.large' || anyErr?.status === 413) {
-    res.status(413).json(
-      makeError(
-        'PAYLOAD_TOO_LARGE',
-        'Požiadavka alebo priložené súbory presahujú povolenú veľkosť.',
-        false,
-      ),
-    );
-    return;
+app.get('/api/usage', async (req: Request, res: Response) => {
+  const uid = await requireUser(req, res, 'Prihlás sa, aby si videl zostatok na dnes.');
+  if (!uid) return;
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    res.json({ ok: true, data: await createUsageLimits(getServerStore(), readUsageConfig()).today(uid) });
+  } catch (err) {
+    logError('[api/usage]', err);
+    res.status(503).json(makeError('INTERNAL_ERROR', 'Zostatok sa teraz nedá zistiť.', true));
   }
-  if (err instanceof SyntaxError && 'body' in err) {
-    res.status(400).json(
-      makeError('VALIDATION_ERROR', 'Neplatný formát JSON požiadavky.', false),
-    );
-    return;
-  }
-  next(err);
 });
 
 app.post('/api/generate', async (req: Request, res: Response) => {
@@ -389,37 +400,14 @@ app.post('/api/generate', async (req: Request, res: Response) => {
   }
 
   // Only signed-in accounts may spend AI credit.
-  const token = readBearerToken(req.get('authorization'));
-  const identity = token ? await verifyIdToken(token) : null;
-  if (!identity?.ok) {
-    if (identity?.reason === 'unavailable') {
-      res.status(503).json(
-        makeError('INTERNAL_ERROR', 'Prihlásenie sa teraz nedá overiť. Skús to o chvíľu znova.', true),
-      );
-      return;
-    }
-    res.status(401).json(
-      makeError(
-        'UNAUTHORIZED',
-        identity?.reason === 'unverified_email'
-          ? 'Najprv si over e-mail svojho účtu.'
-          : 'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
-        false,
-      ),
-    );
-    return;
-  }
-  if (!checkRateLimit(`uid:${identity.uid}`)) {
-    res.status(429).json(
-      makeError(
-        'RATE_LIMITED',
-        'Posielaš príliš veľa požiadaviek naraz. Počkaj chvíľu a skús to znova.',
-        true,
-      ),
-    );
-    return;
-  }
-
+  const uid = await requireUser(
+    req,
+    res,
+    'Na tvorbu s AI sa musíš prihlásiť. Prihlás sa znova a skús to ešte raz.',
+  );
+  if (!uid) return;
+  // Only now, so that strangers cannot make the server read large bodies.
+  if (!(await readJsonBody(req, res, MAX_GENERATE_BODY_BYTES))) return;
   const parsed = GenerateRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     const fieldErrors = formatZodFieldErrors(parsed.error.issues);
@@ -483,6 +471,9 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
   }
 
+  if (data.approvedPlan) {
+    textSections.push(`Plán, ktorý používateľ schválil:\n${data.approvedPlan}`);
+  }
   textSections.push(`Aktuálne zadanie používateľa:\n${data.prompt}`);
   inputParts.push({ type: 'text', text: textSections.join('\n\n') });
 
@@ -501,6 +492,43 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     inputParts.push({ type: 'text', text: formatOutputMarkers(markers) });
   }
 
+  const systemInstruction = buildSystemInstruction(hasCurrentHtml, intent);
+  const inputChars = inputParts.reduce(
+    (sum, part) => sum + (part.type === 'text' ? part.text.length : 0),
+    systemInstruction.length,
+  );
+  const imageCount = inputParts.filter(part => part.type === 'image').length;
+
+  const usageConfig = readUsageConfig();
+  const usageLimits = createUsageLimits(getServerStore(), usageConfig);
+  let admission: Admission;
+  try {
+    admission = await usageLimits.admit(uid, estimateReservation(inputChars, imageCount));
+  } catch (err) {
+    logError('[api/generate] Úložisko limitov neodpovedá:', err);
+    res.status(503).json(
+      makeError('INTERNAL_ERROR', 'Tvorba s AI teraz nie je dostupná. Skús to o chvíľu znova.', true),
+    );
+    return;
+  }
+  if (!admission.ok) {
+    const messages = {
+      minute: 'Posielaš príliš veľa požiadaviek naraz. Počkaj chvíľu a skús to znova.',
+      day: `Dnešný limit ${usageConfig.perDay} požiadaviek na AI si už vyčerpal. Skús to znova zajtra.`,
+      cost: 'Dnešný spoločný limit tvorby s AI je vyčerpaný. Skús to znova zajtra.',
+    };
+    res.status(429).json(
+      makeError('RATE_LIMITED', messages[admission.reason], admission.reason === 'minute'),
+    );
+    return;
+  }
+  const { reservation } = admission;
+  if (res.destroyed) {
+    // The person left while the limits were being checked, so nothing is sent to Google.
+    await usageLimits.release(reservation).catch(err => logError('[api/generate]', err));
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -516,8 +544,26 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
   };
   res.on('close', handleDisconnect);
+  const stopForRestart = () => {
+    sendSse(res, {
+      type: 'error',
+      error: makeError('INTERNAL_ERROR', 'Server sa práve reštartuje. Skús to o chvíľu znova.', true),
+    });
+    abortController.abort();
+  };
+  runningAnswers.add(stopForRestart);
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n');
+  }, heartbeatMs());
 
   sendSse(res, { type: 'phase', phase: 'text' });
+
+  // What the call cost: finished parts report it, an unfinished part is estimated.
+  let reportedCost = 0;
+  let receivedChars = 0;
+  let partOpen = true;
+  let created = false;
+  let refusedByGoogle = false;
 
   try {
     const ai = new GoogleGenAI({
@@ -528,14 +574,15 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     const stream = await ai.interactions.create({
       model: MODEL_NAME,
       input: inputParts,
-      system_instruction: buildSystemInstruction(hasCurrentHtml, intent),
+      system_instruction: systemInstruction,
       generation_config: {
         thinking_level: thinkingLevel,
         thinking_summaries: 'auto',
+        max_output_tokens: MAX_OUTPUT_TOKENS,
       },
       store: false,
       stream: true,
-    });
+    }, { signal: abortController.signal });
 
     const thoughtTracker = createThoughtStreamTracker();
     let phase: 'text' | 'code' = 'text';
@@ -555,13 +602,22 @@ app.post('/api/generate', async (req: Request, res: Response) => {
 
       const thoughtEvents = thoughtTracker.handleEvent(event);
       for (const te of thoughtEvents) {
+        if (te.type === 'thought') receivedChars += te.delta.length;
         sendSse(res, te);
       }
 
       if (event.event_type === 'interaction.created') {
         finalStatus = '';
+        created = true;
+        partOpen = true;
       } else if (event.event_type === 'interaction.completed') {
         finalStatus = event.interaction.status;
+        const cost = usageCost(event.interaction.usage);
+        if (cost !== null) {
+          reportedCost += cost;
+          receivedChars = 0;
+          partOpen = false;
+        }
       } else if (event.event_type === 'error') {
         finalStatus = 'failed';
       }
@@ -571,6 +627,7 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           sendSse(res, closed);
         }
         const chunk = event.delta.text;
+        receivedChars += chunk.length;
 
         if (intent === 'plan') {
           if (suppressedPlanHtml) continue;
@@ -619,7 +676,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     }
 
     if (abortController.signal.aborted) {
-      if (!res.writableEnded) res.end();
       return;
     }
 
@@ -651,7 +707,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
     const refuse = (reason: string, message: string) => {
       console.warn(`[api/generate] Odpoveď odmietnutá: ${reason}`);
       sendSse(res, { type: 'error', error: makeError('INTERNAL_ERROR', message, true) });
-      res.end();
     };
     if (finalStatus !== 'completed') {
       refuse(
@@ -660,6 +715,11 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           ? 'Odpoveď bola príliš dlhá a AI ju nedokončila. Skús zadanie zjednodušiť alebo rozdeliť.'
           : 'AI odpoveď nedokončila. Skús to znova.',
       );
+      return;
+    }
+
+    if (emittedTextLength > MAX_MESSAGE_CONTENT_LENGTH) {
+      refuse('text je príliš dlhý', 'AI napísala príliš dlhý text namiesto aplikácie. Skús to znova.');
       return;
     }
 
@@ -687,7 +747,6 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           true,
         ),
       });
-      res.end();
       return;
     }
 
@@ -700,21 +759,96 @@ app.post('/api/generate', async (req: Request, res: Response) => {
           ? 'Plán je pripravený bez zmeny kódu.'
           : 'Odpoveď je dokončená bez novej verzie HTML.',
     });
-    res.end();
   } catch (err) {
     if (abortController.signal.aborted) {
-      if (!res.writableEnded) res.end();
       return;
     }
-    console.error('[api/generate] Chyba pri volaní Gemini API:', err);
+    logError('[api/generate] Chyba pri volaní Gemini API:', err);
+    refusedByGoogle = !created;
     sendSse(res, { type: 'error', error: classifyUpstreamError(err) });
-    if (!res.writableEnded) res.end();
   } finally {
+    clearInterval(heartbeat);
+    runningAnswers.delete(stopForRestart);
+    try {
+      if (refusedByGoogle) await usageLimits.release(reservation);
+      else {
+        const unfinished = partOpen ? estimateStopped(inputChars, imageCount, receivedChars) : 0;
+        await usageLimits.settle(reservation, reportedCost + unfinished);
+      }
+    } catch (err) {
+      // The reserved price stays counted, so the daily limit still holds.
+      logError('[api/generate] Cena sa nedala zapísať:', err);
+    }
+    if (!res.writableEnded) res.end();
     res.off('close', handleDisconnect);
   }
 });
 
 registerGitHubRoutes(app);
+
+app.use('/api', (_req: Request, res: Response) => {
+  const message = 'Táto adresa API neexistuje.';
+  res.status(404).json({ ...makeError('VALIDATION_ERROR', message, false), error: message });
+});
+
+/** Serves the built app. A missing file is a 404, any other address opens the app itself. */
+export function registerFallbackRoutes(site: Express, distDir: string): void {
+  site.use(compressExceptStreams());
+  site.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders(res, filePath) {
+        if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith(`${path.sep}sw.js`)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
+  site.use((req: Request, res: Response) => {
+    const isPage = !req.path.startsWith('/assets/') && !path.basename(req.path).includes('.');
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !isPage) {
+      res.status(404).type('text').send('Súbor neexistuje.');
+      return;
+    }
+    const indexFile = path.join(distDir, 'index.html');
+    if (!fs.existsSync(indexFile)) {
+      res.status(404).type('text').send('Aplikácia nie je zostavená (chýba dist/index.html).');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(indexFile);
+  });
+}
+
+/** Anything unexpected: the person gets a plain message and the log only the kind of the error. */
+function handleUnexpectedError(err: unknown, req: Request, res: Response, next: NextFunction): void {
+  logError(`[${req.method}]`, err);
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  res.status(500).json(makeError('INTERNAL_ERROR', 'Na serveri nastala chyba. Skús to o chvíľu znova.', true));
+}
+
+/** Cloud Run ends the process 10 seconds after SIGTERM. */
+const STOP_ANSWERS_AFTER_MS = 7_000;
+const EXIT_AFTER_MS = 9_000;
+
+function stopOnSignal(server: http.Server): void {
+  const stop = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.close(() => process.exit(0));
+    // An open connection without a request would hold the server until it times out.
+    setInterval(() => server.closeIdleConnections(), 200);
+    setTimeout(endRunningAnswers, STOP_ANSWERS_AFTER_MS);
+    setTimeout(() => process.exit(0), EXIT_AFTER_MS);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
 
 async function startServer(): Promise<void> {
   if (!IS_PROD) {
@@ -725,41 +859,29 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(
-      express.static(distDir, {
-        index: false,
-        setHeaders(res, filePath) {
-          if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith('/sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
-        },
-      }),
-    );
-    app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
-        next();
-        return;
-      }
-      const indexFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Aplikácia nie je zostavená (chýba dist/index.html).');
-      }
-    });
+    registerFallbackRoutes(app, path.resolve(__dirname, 'dist'));
   }
+  app.use(handleUnexpectedError);
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`VORKEI server beží na http://0.0.0.0:${PORT} (${IS_PROD ? 'produkcia' : 'vývoj'})`);
   });
-}
+  if (!IS_PROD) return;
 
-const isMainEntry =
-  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+  stopOnSignal(server);
+  if (serverStoreKind() === 'memory') {
+    console.warn('SERVER_STORE=memory: limity a GitHub pripojenia platia iba pre tento jeden server a po reštarte sa stratia.');
+    return;
+  }
+  try {
+    await getServerStore().get('startup');
+  } catch (err) {
+    logError(
+      'Server nemá prístup k Firestore, tvorba s AI ani GitHub nebudú fungovať. Pridaj účtu servera rolu roles/datastore.user. Dôvod:',
+      err,
+    );
+  }
+}
 
 if (isMainEntry) {
   void startServer();

@@ -31,8 +31,11 @@ import {
   resolveExportSnapshotData,
   slugifyProjectName,
 } from '../services/export/projectExport';
+import { fetchWithIdToken } from '../services/auth';
 import { useOnline } from '../services/useOnline';
-import { useStore } from '../stores/useAppStore';
+import { useBackToClose } from '../lib/navigation';
+import type { VersionBody } from '../services/persistence/versionBody';
+import { useStore, withLoadedBody } from '../stores/useAppStore';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 export interface ExportSheetProps {
@@ -90,6 +93,9 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     return () => window.removeEventListener('resize', update);
   }, []);
 
+  // On a phone the bottom sheet does this itself.
+  useBackToClose(open && !isMobile, onClose);
+
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
@@ -97,21 +103,14 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     }
   }, []);
 
-  const cacheLoadedSnapshot = useCallback(
-    (snapshotId: string, html: string, files: Array<{ name: string; content: string; modified?: boolean }>) => {
-      useStore.setState(state => ({
-        snapshots: state.snapshots.map(item => (item.id === snapshotId ? { ...item, html } : item)),
-        vfs: { ...state.vfs, [snapshotId]: files },
-        viewing: state.viewing?.id === snapshotId ? { ...state.viewing, html } : state.viewing,
-      }));
-    },
-    [],
-  );
+  const keepLoadedBody = useCallback((snapshotId: string, body: VersionBody) => {
+    useStore.setState(state => withLoadedBody(state, snapshotId, body));
+  }, []);
 
   const fetchRepos = useCallback(async () => {
     setReposLoading(true);
     try {
-      const resp = await fetch('/api/github/repos', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/repos', { credentials: 'include' });
       if (!resp.ok) {
         setRepos([]);
         return;
@@ -135,7 +134,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     if (!online) return;
     setGhLoadingStatus(true);
     try {
-      const resp = await fetch('/api/github/status', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/status', { credentials: 'include' });
       if (!resp.ok) {
         setGhStatus(null);
         return;
@@ -218,7 +217,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
       const filename = downloadStandaloneHtml(projectTitle, resolved.html);
       toast(`Stiahnutý súbor ${filename}`, 'ok');
@@ -239,7 +238,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
       const filename = await downloadProjectZip(projectTitle, resolved.files, {
         title: projectTitle,
@@ -260,7 +259,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     setPushResult(null);
     setBusyAction('connect');
     try {
-      const resp = await fetch('/api/github/url', { credentials: 'include' });
+      const resp = await fetchWithIdToken('/api/github/url', { credentials: 'include' });
       if (!resp.ok) {
         let msg = 'Nepodarilo sa spustiť pripojenie ku GitHubu.';
         try {
@@ -302,10 +301,11 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
     setPushResult(null);
     setBusyAction('disconnect');
     try {
-      await fetch('/api/github/disconnect', {
+      const resp = await fetchWithIdToken('/api/github/disconnect', {
         method: 'POST',
         credentials: 'include',
       });
+      if (!resp.ok) throw new Error('disconnect failed');
       setRepos([]);
       setSelectedRepoFullName('');
       await fetchStatus();
@@ -350,7 +350,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         snapshot: activeSnap,
         liveHtml,
         vfs,
-        onLoadedHtml: cacheLoadedSnapshot,
+        onLoadedBody: keepLoadedBody,
       });
 
       const bundle = buildCleanProjectBundle(resolved.files, {
@@ -359,7 +359,7 @@ export function ExportSheet({ open, onClose }: ExportSheetProps) {
         kind: resolved.kind,
       });
 
-      const resp = await fetch('/api/github/push', {
+      const resp = await fetchWithIdToken('/api/github/push', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

@@ -35,6 +35,15 @@ import {
   findRecovery,
   isRecoveryOwnedByCurrentScope,
 } from '../../src/services/persistence/recovery';
+import { composeFields, parseFields } from '../../src/features/chat/promptFields';
+import { createTextAttachment, formatPromptWithAttachments } from '../../src/features/chat/attachments';
+import { nextSeq, sortMessages, withSeq } from '../../src/services/persistence/messageOrder';
+import {
+  VERSION_BODY_MAX_BYTES,
+  decodeVersionBody,
+  encodeVersionBody,
+  versionFiles,
+} from '../../src/services/persistence/versionBody';
 import { createSuite, isDirectRun } from './helpers';
 
 function createMemoryStorage(): Storage {
@@ -395,6 +404,50 @@ export async function runUnitTests() {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWindow;
     }
+  });
+
+  suite.test('messages keep their order with, without and with equal positions', () => {
+    const m = (id: string, role: 'user' | 'assistant', seq?: number) => ({ id, role, ...(seq === undefined ? {} : { seq }) });
+    const same = [m('a', 'assistant', 5), m('b', 'user', 5), m('c', 'user', 1)];
+    assert.deepEqual(sortMessages(same).map(x => x.id), ['c', 'b', 'a']);
+    const future = Date.now() + 1e9;
+    assert.equal(nextSeq([m('a', 'user', future)]), future + 1);
+    const filled = withSeq([m('a', 'user'), m('b', 'assistant'), m('c', 'user', 100), m('d', 'assistant')]);
+    assert.deepEqual(sortMessages(filled).map(x => x.id), ['a', 'b', 'c', 'd']);
+    assert.equal(filled[2].seq, 100);
+  });
+
+  suite.test('a version body survives storing as text, compressed, and is refused when it cannot fit', async () => {
+    const files = (css: string) =>
+      JSON.stringify([
+        { name: 'index.html', content: '<p>ľšč</p>', modified: false },
+        { name: 'a.css', content: css, modified: false },
+      ]);
+    for (const css of ['ď', 'ď'.repeat(VERSION_BODY_MAX_BYTES)]) {
+      const body = { html: '<p>ľšč</p>', sourceFiles: files(css) };
+      const stored = await encodeVersionBody(body);
+      assert.ok(stored);
+      assert.equal('gz' in stored, css.length > 1);
+      assert.deepEqual(versionFiles(await decodeVersionBody(stored)), versionFiles(body));
+    }
+    let noise = '';
+    while (noise.length < VERSION_BODY_MAX_BYTES) noise += String.fromCharCode(0x4e00 + Math.floor(Math.random() * 20_000));
+    assert.equal(await encodeVersionBody({ html: noise }), null);
+    assert.deepEqual(await decodeVersionBody({ html: '<p>stará verzia</p>' }), { html: '<p>stará verzia</p>' });
+  });
+
+  suite.test('a request splits into parts and back without losing text', () => {
+    const free = 'Chcem evidenciu.\nÚdaje sú: mená';
+    assert.equal(parseFields(free)['Účel'], free);
+    const fields = { Účel: 'Evidencia', Údaje: 'Mená\nVek', Funkcie: '', Obmedzenia: 'Bez platieb' };
+    assert.deepEqual(parseFields(composeFields(fields)), fields);
+  });
+
+  suite.test('attachment previews never push a message over its limit', () => {
+    const files = Array.from({ length: 10 }, (_, i) => createTextAttachment('ž'.repeat(50_000), i + 1));
+    const text = 'a'.repeat(5_000);
+    const message = formatPromptWithAttachments(text, files);
+    assert.ok(message.startsWith(text) && message.length <= 8_000, String(message.length));
   });
 
   return suite.run();

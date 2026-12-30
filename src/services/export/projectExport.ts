@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
-import { filesFor, type VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs/filesFor';
 import { loadCloudSnapshotBody } from '../persistence/cloudStore';
+import { versionFiles, type VersionBody } from '../persistence/versionBody';
 import { persistenceScope } from '../persistence/db';
 
 export interface ProjectExportMeta {
@@ -15,6 +16,7 @@ export interface ExportableSnapshotRef {
   v: number;
   kind: string;
   html: string;
+  sourceFiles?: string;
 }
 
 /**
@@ -144,7 +146,7 @@ export function buildCleanProjectBundle(
   return cleanedFiles;
 }
 
-function triggerBrowserDownload(blob: Blob, filename: string): void {
+export function triggerBrowserDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -209,11 +211,12 @@ export async function resolveExportSnapshotData(options: {
   snapshot: ExportableSnapshotRef | null;
   liveHtml: string | null;
   vfs: Record<string, VfsFile[]>;
-  onLoadedHtml?: (snapshotId: string, html: string, files: VfsFile[]) => void;
+  onLoadedBody?: (snapshotId: string, body: VersionBody) => void;
 }): Promise<{ html: string; files: VfsFile[]; version: number; kind: string }> {
-  const { projectId, snapshot, liveHtml, vfs, onLoadedHtml } = options;
+  const { projectId, snapshot, liveHtml, vfs, onLoadedBody } = options;
 
-  let html = snapshot?.html || liveHtml || '';
+  // A version that is not loaded yet must not be replaced by the page on the screen.
+  const html = (snapshot ? snapshot.html : liveHtml) ?? '';
   const kind = snapshot?.kind || 'custom';
   const version = snapshot?.v || 1;
 
@@ -229,9 +232,8 @@ export async function resolveExportSnapshotData(options: {
     if (!fetched) {
       throw new Error('Obsah tejto verzie sa v cloude nenašiel.');
     }
-    html = fetched;
-    const derived = filesFor({ kind, html: fetched });
-    onLoadedHtml?.(snapshot.id, fetched, derived);
+    onLoadedBody?.(snapshot.id, fetched);
+    return { html: fetched.html, files: versionFiles(fetched), version, kind };
   }
 
   if (!html.trim()) {
@@ -244,7 +246,7 @@ export async function resolveExportSnapshotData(options: {
       ? existingFiles.map(file =>
           file.name === 'index.html' && !file.content ? { ...file, content: html } : file,
         )
-      : filesFor({ kind, html });
+      : versionFiles({ html, sourceFiles: snapshot?.sourceFiles });
 
   return { html, files, version, kind };
 }

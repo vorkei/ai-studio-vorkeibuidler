@@ -164,11 +164,12 @@ export async function runUiTests() {
       'clearHomeDraftOnNextSave must be cleared only after cloudResult.ok',
     );
     assert.ok(store.includes('cloudSyncPendingProjects.add(current.projectId)'));
-    assert.ok(store.includes('truncatedMessages'));
+    assert.ok(store.includes('get().toast(cloudResult.message'), 'What the cloud refused must be announced');
     assert.ok(store.includes('checkpointFailureWarned'));
 
     const cloudStore = readText('src/services/persistence/cloudStore.ts');
-    assert.ok(cloudStore.includes('truncatedMessages += 1'));
+    assert.ok(!cloudStore.includes('_MAX);\n      if (!content)'), 'Messages must never be shortened');
+    assert.ok(cloudStore.includes("tooBig.push('jedna správa')"));
 
     const shell = readText('src/app/AppShell.tsx');
     assert.ok(shell.includes('lazy(() =>'));

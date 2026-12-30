@@ -1,10 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { errorKind } from '../../shared/errorKind';
 import { LoginScreen } from '../components/LoginScreen';
 import { Sidebar } from '../components/Sidebar';
+import { SignOutDialog } from '../components/SignOutDialog';
 import { SWUpdateToast } from '../components/SWUpdateToast';
 import { TopBar } from '../components/TopBar';
 import { LandingPage } from '../features/landing/LandingPage';
 import { testConnection } from '../lib/firebase';
+import { stopNavigation } from '../lib/navigation';
 import { subscribeAuthState, type AuthStatus } from '../services/auth';
 import {
   clearCloudSyncCacheForUser,
@@ -14,17 +17,17 @@ import {
 import { persistenceScope } from '../services/persistence/db';
 import { selectPersistenceScope } from '../services/persistence/projectStore';
 import { clearLegacySessionDraft } from '../services/persistence/recovery';
+import { finishPendingWipes } from '../services/persistence/accountWipe';
+import { followSignOutOfOtherTabs } from '../services/signOut';
 import { useOnline } from '../services/useOnline';
-import { hasPendingCloudSync, useStore } from '../stores/useAppStore';
+import { finishDeletions, hasPendingCloudSync, useStore } from '../stores/useAppStore';
+import { openAddress, useNavigation } from './useNavigation';
 
 const Workspace = lazy(() =>
   import('../features/workspace/Workspace').then(m => ({ default: m.Workspace })),
 );
 const EditorDashboard = lazy(() =>
   import('../features/editor/EditorDashboard').then(m => ({ default: m.EditorDashboard })),
-);
-const V0PackView = lazy(() =>
-  import('../features/v0pack/V0PackView').then(m => ({ default: m.V0PackView })),
 );
 const ProjectLibrary = lazy(() =>
   import('../components/ProjectLibrary').then(m => ({ default: m.ProjectLibrary })),
@@ -43,11 +46,11 @@ function ViewFallback() {
 export function AppShell() {
   const mode = useStore(s => s.mode);
   const manualSnapshot = useStore(s => s.manualSnapshot);
-  const restoreFromDb = useStore(s => s.restoreFromDb);
   const toasts = useStore(s => s.toasts);
   const setLegacyKeyScrubbed = useStore(s => s.setLegacyKeyScrubbed);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const openLibrary = useCallback(() => setLibraryOpen(true), []);
   const [sidebarTab, setSidebarTab] = useState('overview');
   const online = useOnline();
   const wasOfflineRef = useRef(false);
@@ -60,6 +63,8 @@ export function AppShell() {
       setLegacyKeyScrubbed(true);
     }
   }, [setLegacyKeyScrubbed]);
+
+  useEffect(() => followSignOutOfOtherTabs(), []);
 
   // Verify Firestore reachability once on mount.
   useEffect(() => {
@@ -74,7 +79,7 @@ export function AppShell() {
       setAuthState(status);
       if (status.state === 'authenticated' && status.emailVerified) {
         void upsertUserProfile(status.user).catch(err => {
-          console.warn('Profil sa nepodarilo zosynchronizovať:', err);
+          console.warn('Profil sa nepodarilo zosynchronizovať:', errorKind(err));
         });
       }
       if (status.state === 'anonymous') {
@@ -107,6 +112,8 @@ export function AppShell() {
           : { kind: 'account', userId: accountKey.slice(8) },
     );
     if (changed) {
+      // Keeps the address, so signing in again after an expired session returns to the same place.
+      stopNavigation();
       setLibraryOpen(false);
       const st = useStore.getState();
       st.newProject();
@@ -124,16 +131,20 @@ export function AppShell() {
       });
     }
     setReadyAccount(null);
+    // A sign-out interrupted by closing the tab has to finish before anything is read.
+    const wiped = finishPendingWipes();
     if (!mayOpenEditor) return;
 
     let cancelled = false;
-    void restoreFromDb().then(() => {
+    void wiped.then(() => (cancelled ? undefined : openAddress(openLibrary))).then(() => {
       if (!cancelled) setReadyAccount(accountKey);
     });
     return () => {
       cancelled = true;
     };
-  }, [accountKey, mayOpenEditor, restoreFromDb]);
+  }, [accountKey, mayOpenEditor, openLibrary]);
+
+  useNavigation(mayOpenEditor && accountKey !== null && readyAccount === accountKey, openLibrary);
 
   // Sync queued local changes once (deduplicated) when transitioning offline -> online.
   useEffect(() => {
@@ -146,6 +157,7 @@ export function AppShell() {
 
     if (!mayOpenEditor || readyAccount !== accountKey || syncingRef.current) return;
 
+    void finishDeletions();
     const st = useStore.getState();
     const hasUnsyncedProject =
       (st.snapshots.length > 0 || st.messages.length > 0) &&
@@ -182,7 +194,7 @@ export function AppShell() {
           }
         }
       } catch (err) {
-        console.warn('Synchronizácia po obnovení pripojenia zlyhala:', err);
+        console.warn('Synchronizácia po obnovení pripojenia zlyhala:', errorKind(err));
       } finally {
         syncingRef.current = false;
       }
@@ -257,7 +269,6 @@ export function AppShell() {
     return <LoginScreen />;
   }
 
-  const quota = authState.state === 'authenticated' ? authState.quota : undefined;
   const accountLabel =
     authState.state === 'authenticated' ? authState.user.name.split(' ')[0] : 'Pilot';
   const accountInfo =
@@ -284,29 +295,25 @@ export function AppShell() {
       <Sidebar
         activeTab={sidebarTab}
         onSelect={setSidebarTab}
-        onOpenProjects={() => setLibraryOpen(true)}
+        onOpenProjects={openLibrary}
         accountInfo={accountInfo}
       />
 
       <div className="flex-1 min-w-0 flex flex-col h-[100dvh] overflow-hidden bg-[var(--bg-canvas)]">
         <TopBar
-          onOpenProjects={() => setLibraryOpen(true)}
-          quota={quota}
+          onOpenProjects={openLibrary}
           accountLabel={accountLabel}
           accountInfo={accountInfo}
         />
 
         {mode === 'home' && (
           <LandingPage
-            quota={quota}
-            accountInfo={accountInfo}
-            onOpenProjects={() => setLibraryOpen(true)}
+            onOpenProjects={openLibrary}
           />
         )}
         <Suspense fallback={<ViewFallback />}>
           {mode === 'work' && <Workspace />}
           {mode === 'editor' && <EditorDashboard />}
-          {mode === 'v0pack' && <V0PackView />}
         </Suspense>
       </div>
 
@@ -337,6 +344,7 @@ export function AppShell() {
         ))}
       </div>
       <SWUpdateToast />
+      <SignOutDialog />
     </div>
   );
 }

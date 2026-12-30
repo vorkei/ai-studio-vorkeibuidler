@@ -72,14 +72,15 @@ export async function runPersistenceTests() {
 
   suite.test('a copy loads every lazy version body and is refused when a read fails', async () => {
     const lazy = [snap('a', 1, ''), snap('b', 2, ''), snap('c', 3)];
-    const done = await completeSnapshotBodies(lazy, async id => `<body>${id}</body>`);
+    const done = await completeSnapshotBodies(lazy, async id => ({ html: `<body>${id}</body>`, sourceFiles: `["${id}"]` }));
     assert.ok(done.ok);
     assert.deepEqual(done.snapshots.map(s => s.html), ['<body>a</body>', '<body>b</body>', '<p>c</p>']);
+    assert.deepEqual(done.snapshots.map(s => s.sourceFiles), ['["a"]', '["b"]', undefined]);
     const failed = await completeSnapshotBodies(lazy, async () => {
       throw new Error('offline');
     });
     assert.equal(failed.ok, false);
-    const lost = await completeSnapshotBodies(lazy, async id => (id === 'a' ? null : 'x'));
+    const lost = await completeSnapshotBodies(lazy, async id => (id === 'a' ? null : { html: 'x' }));
     assert.ok(lost.ok && lost.missing === 1 && lost.snapshots.every(s => s.html));
   });
 

@@ -3,10 +3,57 @@ import { z } from 'zod';
 /** Bump major version whenever a breaking change removes or narrows a required field. */
 export const CONTRACT_VERSION = '1.0.0' as const;
 
-export const MAX_MESSAGE_CONTENT_LENGTH = 4000;
+/*
+ * Text limits, in characters as `string.length` counts them. This is the only place they are set;
+ * firestore.rules allows three bytes for each.
+ */
+/** What the person writes in one go. */
+export const MAX_PROMPT_LENGTH = 8_000;
+export const MAX_VERSION_NOTE_LENGTH = 8_000;
+/** An answer or a plan from AI, and any message kept in the conversation. */
+export const MAX_MESSAGE_CONTENT_LENGTH = 40_000;
+/** An idea that is still being written. */
+export const MAX_DRAFT_LENGTH = 40_000;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_TEXT_BYTES = 200 * 1024; // 200 KB
+/** All attachments of one message together, before encoding. */
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 12 * 1024 * 1024; // 12 MB
+/** What both the browser can pick and Gemini can read. */
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+/** Pictures travel as base64, which is a third longer. */
+export const base64Length = (bytes: number): number => Math.ceil(bytes / 3) * 4;
+
+/**
+ * The largest request for AI: encoded attachments and 6 MB for the page, the conversation and JSON
+ * itself. Cloud Run accepts at most 32 MiB.
+ */
+export const MAX_GENERATE_BODY_BYTES = base64Length(MAX_ATTACHMENTS_TOTAL_BYTES) + 6 * 1024 * 1024;
+
+/** The same check before the files are read in the browser and after they arrive on the server. */
+export function checkAttachments(
+  attachments: ReadonlyArray<{ kind: string; name: string; mimeType: string; sizeBytes: number }>,
+): string | null {
+  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return `Správa môže obsahovať najviac ${MAX_ATTACHMENTS_PER_MESSAGE} príloh.`;
+  }
+  for (const { kind, name, mimeType, sizeBytes } of attachments) {
+    if (kind === 'image' && !IMAGE_MIME_TYPES.includes(mimeType)) {
+      return `Obrázok „${name}“ musí byť vo formáte PNG, JPEG, WebP alebo GIF.`;
+    }
+    if (kind === 'image' && sizeBytes > MAX_IMAGE_BYTES) {
+      return `Obrázok „${name}“ presahuje limit 5 MB.`;
+    }
+    if (kind !== 'image' && sizeBytes > MAX_TEXT_BYTES) {
+      return `Súbor „${name}“ presahuje limit 200 KB.`;
+    }
+  }
+  if (attachments.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0) > MAX_ATTACHMENTS_TOTAL_BYTES) {
+    return 'Prílohy spolu presahujú limit 12 MB. Odober niektorú alebo použi menšie obrázky.';
+  }
+  return null;
+}
 
 const SAFE_PREVIEW_PROTOCOLS = new Set(['https:', 'http:', 'blob:']);
 
@@ -41,7 +88,7 @@ export const AttachmentSchema = z
     }).optional(),
     textContent: z.string().max(MAX_TEXT_BYTES, 'Textová príloha presahuje limit 200 KB.').optional(),
     /** Optional base64 image payload sent to /api/generate (never persisted in Firestore). */
-    dataBase64: z.string().max(8 * 1024 * 1024, 'Kódovaný obrázok presahuje maximálnu veľkosť.').optional(),
+    dataBase64: z.string().max(base64Length(MAX_IMAGE_BYTES), 'Obrázok presahuje maximálnu veľkosť 5 MB.').optional(),
   })
   .superRefine((att, ctx) => {
     if (att.kind === 'image') {
@@ -94,6 +141,14 @@ export const MessageSchema = z.object({
       `Správa môže obsahovať najviac ${MAX_ATTACHMENTS_PER_MESSAGE} príloh.`,
     )
     .default([]),
+}).superRefine((message, ctx) => {
+  if (message.role === 'user' && message.content.length > MAX_PROMPT_LENGTH) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['content'],
+      message: `Zadanie môže mať najviac ${MAX_PROMPT_LENGTH} znakov.`,
+    });
+  }
 });
 export type MessageContract = z.infer<typeof MessageSchema>;
 
@@ -110,7 +165,7 @@ export const DraftRecordSchema = z.object({
     }),
   projectId: z.string().trim().min(1, 'Chýba identifikátor projektu.'),
   projectTitle: z.string().max(160, 'Názov projektu môže mať najviac 160 znakov.'),
-  promptDraft: z.string().max(10000, 'Koncept zadania môže mať najviac 10 000 znakov.'),
+  promptDraft: z.string().max(MAX_DRAFT_LENGTH, 'Koncept zadania môže mať najviac 40 000 znakov.'),
   savedAt: z.string().trim().min(1, 'Chýba čas uloženia konceptu.'),
   schemaVersion: z
     .number()
@@ -153,6 +208,14 @@ export type ApiResponse<T> =
   | { ok: true; data: T }
   | ApiErrorResponse;
 
+/** How many requests for AI the account has left today; `resetsAt` is in milliseconds. */
+export const DailyUsageSchema = z.object({
+  limit: z.number().int().nonnegative(),
+  remaining: z.number().int().nonnegative(),
+  resetsAt: z.number().int(),
+});
+export type DailyUsage = z.infer<typeof DailyUsageSchema>;
+
 export const GenerationModeSchema = z.enum(['fast', 'balanced', 'deep']);
 export type GenerationMode = z.infer<typeof GenerationModeSchema>;
 
@@ -160,6 +223,12 @@ export const SubmitIntentSchema = z.enum(['plan', 'code', 'auto']);
 export type SubmitIntent = z.infer<typeof SubmitIntentSchema>;
 
 export const MAX_CURRENT_HTML_BYTES = 500_000;
+
+function attachmentBytes({ kind, dataBase64 = '', textContent = '' }: AttachmentContract): number {
+  if (kind === 'text') return new TextEncoder().encode(textContent).length;
+  if (dataBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)) return 0;
+  return (dataBase64.length / 4) * 3 - (dataBase64.endsWith('==') ? 2 : dataBase64.endsWith('=') ? 1 : 0);
+}
 
 export const GenerateHistoryTurnSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -174,7 +243,13 @@ export const GenerateRequestSchema = z.object({
     .string()
     .trim()
     .min(1, 'Zadanie nesmie byť prázdne.')
-    .max(MAX_MESSAGE_CONTENT_LENGTH, `Zadanie môže mať najviac ${MAX_MESSAGE_CONTENT_LENGTH} znakov.`),
+    .max(MAX_PROMPT_LENGTH, `Zadanie môže mať najviac ${MAX_PROMPT_LENGTH} znakov.`),
+  /** The plan the person approved, complete. */
+  approvedPlan: z
+    .string()
+    .trim()
+    .max(MAX_MESSAGE_CONTENT_LENGTH, `Plán môže mať najviac ${MAX_MESSAGE_CONTENT_LENGTH} znakov.`)
+    .optional(),
   mode: GenerationModeSchema.default('balanced'),
   intent: SubmitIntentSchema.default('auto'),
   currentHtml: z.string().max(MAX_CURRENT_HTML_BYTES, 'Aktuálne HTML presahuje limit 500 KB.').nullable().optional(),
@@ -182,6 +257,15 @@ export const GenerateRequestSchema = z.object({
   attachments: z
     .array(AttachmentSchema)
     .max(MAX_ATTACHMENTS_PER_MESSAGE, `Správa môže obsahovať najviac ${MAX_ATTACHMENTS_PER_MESSAGE} príloh.`)
+    .superRefine((attachments, ctx) => {
+      // The sizes come from the browser, so the real ones are counted from the data.
+      const real = attachments.map(att => ({ ...att, sizeBytes: attachmentBytes(att) }));
+      const broken = real.find(att => att.kind === 'image' && att.sizeBytes === 0);
+      const message = broken
+        ? `Obrázok „${broken.name}“ sa nepodarilo prečítať. Pridaj ho znova.`
+        : checkAttachments(real);
+      if (message) ctx.addIssue({ code: 'custom', message });
+    })
     .default([]),
 });
 export type GenerateRequestContract = z.infer<typeof GenerateRequestSchema>;
