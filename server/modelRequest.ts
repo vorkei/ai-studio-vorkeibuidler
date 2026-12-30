@@ -13,6 +13,19 @@ const THINKING_BY_MODE: Record<GenerationMode, 'low' | 'medium' | 'high'> = {
   deep: 'high',
 };
 
+const LOOKS =
+  /[^a-z](?:farb|velkos|zvacs|zmens|vacsi|mensi|pism|nadpis|preklep|premenuj|medzer|okraj|zaobl|zarovna|posun|tucn|ikon|pozadi|text)/;
+const WORKS =
+  /[^a-z](?:pridaj|umozni|vloz|funkci|uloz|formular|graf|filter|vyhlad|export|import|prihlas|(?:vy|s|pre)pocit|tabulk|stranku|obrazovk|kalendar|rezim|triede|tried)/;
+
+/** „Zmeň farbu nadpisu na modrú“ needs no long thinking. When in doubt it is not a small change. */
+export function isSmallEdit(data: GenerateRequestContract): boolean {
+  if (!data.currentHtml?.trim() || data.autoRepair || data.approvedPlan || data.attachments.length > 0) return false;
+  if (data.intent === 'plan' || data.prompt.length > 160) return false;
+  const text = ` ${data.prompt.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()}`;
+  return LOOKS.test(text) && !WORKS.test(text);
+}
+
 type InputPart = { type: 'text'; text: string } | { type: 'image'; mime_type: string; data: string };
 
 /**
@@ -57,7 +70,7 @@ export function buildModelRequest(data: GenerateRequestContract, markers: Output
     input,
     system_instruction: systemInstruction,
     generation_config: {
-      thinking_level: THINKING_BY_MODE[data.mode],
+      thinking_level: data.mode === 'balanced' && isSmallEdit(data) ? 'low' : THINKING_BY_MODE[data.mode],
       thinking_summaries: 'auto',
       max_output_tokens: MAX_OUTPUT_TOKENS,
     },

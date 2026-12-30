@@ -20,7 +20,7 @@ interface Hop {
 
 interface ModelRequest {
   system_instruction: string;
-  generation_config: { max_output_tokens?: number };
+  generation_config: { max_output_tokens?: number; thinking_level?: string };
   input: Array<{ type: string; text?: string }>;
 }
 
@@ -544,6 +544,25 @@ export async function runAiTests() {
     assert.ok(await asked({ prompt: 'Kanban nástenka' }));
     assert.ok(!(await asked({ prompt: 'Kanban nástenka', currentHtml: PAGE })));
     assert.ok(!(await asked({ prompt: 'Appka pre moju firmu' })));
+  });
+
+  suite.test('a small change of the look is thought over briefly, everything else as the mode says', async () => {
+    const level = async (prompt: string, body: Record<string, unknown> = {}) => {
+      const { requests } = await generate(request => ({ text: [answer(PAGE)(request)], status: 'completed' }), {
+        prompt,
+        currentHtml: PAGE,
+        ...body,
+      });
+      return requests[0].generation_config.thinking_level;
+    };
+    assert.equal(await level('Zmeň farbu nadpisu na modrú'), 'low');
+    assert.equal(await level('Zväčši písmo v tlačidlách'), 'low');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { mode: 'deep' }), 'high');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { autoRepair: true }), 'medium');
+    assert.equal(await level('Zmeň farbu nadpisu na modrú', { currentHtml: null }), 'medium');
+    for (const prompt of ['Pridaj filter podľa farby', 'Pridaj tmavý režim s tlačidlom', 'Uprav výpočet', `Zmeň text. ${'x'.repeat(200)}`]) {
+      assert.equal(await level(prompt), 'medium', prompt);
+    }
   });
 
   return suite.run();
