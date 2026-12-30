@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  BASE_FADE_DURATION_MS,
   globalStreamAnimationPool,
   type AnimationPool,
 } from './animationPool';
@@ -23,7 +24,7 @@ const AnimatedWord = memo(function AnimatedWord({
   onSettled: (id: string) => void;
 }) {
   const [phase, setPhase] = useState<'queued' | 'fading' | 'done'>('queued');
-  const [durationMs, setDurationMs] = useState(500);
+  const [durationMs, setDurationMs] = useState(BASE_FADE_DURATION_MS);
 
   useEffect(() => {
     const cancel = pool.enqueue({
@@ -189,7 +190,7 @@ export const BlockFadeIn = memo(function BlockFadeIn({
         allowFade
           ? {
               opacity: visible ? 1 : 0,
-              transition: 'opacity 300ms ease-out',
+              transition: 'opacity 200ms ease-out',
             }
           : undefined
       }
@@ -316,7 +317,7 @@ function renderInlineMarkdown(
       return (
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded-[6px] bg-[var(--surface-elevated)] border border-[var(--border)] text-[var(--accent)] font-mono text-[12px]"
+          className="px-2 py-1 rounded-sm bg-raised font-mono text-caption"
         >
           {part.slice(1, -1)}
         </code>
@@ -333,7 +334,7 @@ function renderInlineMarkdown(
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--accent)] underline decoration-[var(--accent)]/40 hover:decoration-[var(--accent)]"
+            className="underline"
           >
             {label}
           </a>
@@ -344,7 +345,7 @@ function renderInlineMarkdown(
 
     if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
       return (
-        <strong key={key} className="font-semibold text-[var(--text)]">
+        <strong key={key} className="font-semibold text-ink">
           <TextFadeInStaggeredIfStreaming
             text={part.slice(2, -2)}
             messageId={messageId}
@@ -396,14 +397,14 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
               messageId={messageId}
               blockKey={block.key}
               isStreaming={isStreaming}
-              className="vk-terminal overflow-hidden"
+              className="rounded-md border border-line bg-code overflow-hidden"
             >
               {block.lang && (
-                <div className="px-3 py-1.5 border-b border-[var(--border)] text-[10.5px] font-mono text-[var(--muted)] uppercase tracking-wider">
+                <div className="px-3 py-2 border-b border-line text-caption font-mono text-muted">
                   {block.lang}
                 </div>
               )}
-              <pre className="p-3 overflow-x-auto text-[12px] font-mono text-[var(--text)] leading-relaxed">
+              <pre className="p-3 overflow-x-auto text-caption font-mono text-ink">
                 <code>{block.content}</code>
               </pre>
             </BlockFadeIn>

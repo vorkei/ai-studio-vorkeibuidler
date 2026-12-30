@@ -8,7 +8,7 @@ export const DEFAULT_MAX_CONCURRENT = 4;
 export const STAGGER_INTERVAL_MS = 32;
 export const NORMAL_BATCH_SIZE = 2;
 export const BACKLOG_THRESHOLD = 10;
-export const BASE_FADE_DURATION_MS = 500;
+export const BASE_FADE_DURATION_MS = 250;
 export const MIN_FADE_DURATION_MS = 140;
 
 export interface AnimationPoolItem {
