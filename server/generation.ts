@@ -134,7 +134,7 @@ export async function runGeneration({
     lostParts,
     ms: Math.round(performance.now() - startedAt),
     tokens,
-    cost: reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
+    cost: refusedByGoogle ? 0 : reportedCost + (partOpen ? estimateStopped(model.inputChars, model.imageCount, receivedChars) : 0),
   });
 
   const late = new AbortController();

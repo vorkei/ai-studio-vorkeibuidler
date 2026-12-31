@@ -15,6 +15,8 @@ interface Browser {
   call(route: string, init?: { uid?: string; method?: string; body?: unknown }): Promise<Response>;
 }
 
+type GitHubAnswer = (call: string, body: unknown) => Response | undefined;
+
 /** A browser that keeps cookies, talking to the real routes with GitHub replaced by a local fake. */
 async function withGitHub(
   fn: (tools: {
@@ -23,8 +25,11 @@ async function withGitHub(
     githubCalls: string[];
     repos: FakeGitRepo[];
     connect: (browser: Browser, uid: string) => Promise<Response>;
+    /** GitHub answers some calls differently, for example when it is down. */
+    githubAnswers: (answer: GitHubAnswer | null) => void;
   }) => Promise<void>,
 ) {
+  let special: GitHubAnswer | null = null;
   const docs = new Map<string, StoredDoc>();
   const githubCalls: string[] = [];
   const repos: FakeGitRepo[] = [];
@@ -44,14 +49,17 @@ async function withGitHub(
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (!/^https:\/\/(api\.)?github\.com\//.test(url)) return realFetch(input, init);
-    githubCalls.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+    const { pathname } = new URL(url);
+    const call = `${init?.method ?? 'GET'} ${pathname}`;
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    githubCalls.push(call);
+    const changed = special?.(call, body);
+    if (changed) return changed;
     if (url.includes('access_token')) return Response.json({ access_token: GITHUB_TOKEN });
     if (url.endsWith('/user')) return Response.json({ login: 'octo', name: null });
     if (url.includes('/user/repos')) return Response.json([]);
     if (url.includes('/applications/')) return new Response(null, { status: 204 });
-    const { pathname } = new URL(url);
     for (const repo of repos) {
-      const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       const answer = repo.handle(init?.method ?? 'GET', pathname, body);
       if (answer) return answer;
     }
@@ -91,7 +99,7 @@ async function withGitHub(
   };
 
   try {
-    await fn({ newBrowser, docs, githubCalls, repos, connect });
+    await fn({ newBrowser, docs, githubCalls, repos, connect, githubAnswers: answer => (special = answer) });
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
@@ -320,6 +328,128 @@ export async function runGitHubTests() {
       assert.equal((await push({ 'index.html': 'v2' }, { branch: 'novinka', expectedHead: branch.head })).status, 200);
       assert.equal(repo.files('novinka')['index.html'], 'v2');
       assert.equal(repo.files()['index.html'], 'v1');
+    });
+  });
+
+  const readError = async (res: Response) => ((await res.json()) as { message?: string }).message ?? '';
+
+  suite.test('an export into a new repository creates it, and a taken name is said plainly', async () => {
+    await withGitHub(async ({ newBrowser, connect, repos, githubAnswers }) => {
+      const browser = newBrowser();
+      await connect(browser, 'a');
+      const wanted: unknown[] = [];
+      githubAnswers((call, body) => {
+        if (call !== 'POST /user/repos') return undefined;
+        wanted.push(body);
+        if (repos.length > 0) return Response.json({ message: 'name already exists' }, { status: 422 });
+        repos.push(new FakeGitRepo('octo/demo'));
+        return Response.json({ name: 'demo', owner: { login: 'octo' }, html_url: 'https://github.com/octo/demo' }, { status: 201 });
+      });
+      const body = { ...PUSH, isPrivate: true, files: files({ 'index.html': 'v1', 'src/a.js': 'a' }) };
+      const res = await browser.call('/api/github/push', { uid: 'a', method: 'POST', body });
+      assert.equal(res.status, 200, await res.clone().text());
+      const { data } = (await res.json()) as { data: { createdRepo: boolean; repoFullName: string } };
+      assert.deepEqual([data.createdRepo, data.repoFullName], [true, 'octo/demo']);
+      assert.equal((wanted[0] as { private: boolean }).private, true, 'súkromný repozitár musí ostať súkromný');
+      const { '.vorkei-manifest.json': _manifest, ...rest } = repos[0].files();
+      assert.deepEqual(rest, { 'index.html': 'v1', 'src/a.js': 'a' });
+
+      const taken = await browser.call('/api/github/push', { uid: 'a', method: 'POST', body });
+      assert.equal(taken.status, 409);
+      assert.match(await readError(taken), /už v tomto účte existuje/);
+    });
+  });
+
+  suite.test('an export that GitHub interrupts changes nothing and can be repeated', async () => {
+    await withGitHub(async ({ newBrowser, connect, repos, githubAnswers }) => {
+      const repo = new FakeGitRepo('octo/web', { 'moje.txt': 'moje' });
+      repos.push(repo);
+      const browser = newBrowser();
+      await connect(browser, 'a');
+      const push = () =>
+        browser.call('/api/github/push', {
+          uid: 'a',
+          method: 'POST',
+          body: { ...PUSH, mode: 'existing', owner: 'octo', repo: 'web', files: files({ 'index.html': 'v1' }), expectedHead: repo.refs.get('main') },
+        });
+      for (const step of ['POST /repos/octo/web/git/blobs', 'POST /repos/octo/web/git/trees', 'POST /repos/octo/web/git/commits', 'PATCH /repos/octo/web/git/refs/heads/main']) {
+        const before = repo.refs.get('main');
+        githubAnswers(call => (call === step ? Response.json({ message: 'down' }, { status: 502 }) : undefined));
+        const res = await push();
+        assert.equal(res.status, 500, step);
+        assert.ok((await readError(res)).length > 0, step);
+        assert.equal(repo.refs.get('main'), before, step);
+        assert.deepEqual(repo.files(), { 'moje.txt': 'moje' }, step);
+      }
+      githubAnswers(null);
+      assert.equal((await push()).status, 200);
+      assert.equal(repo.files()['index.html'], 'v1');
+    });
+  });
+
+  suite.test('access taken away at GitHub ends the connection here, whatever the person does next', async () => {
+    for (const [route, body] of [
+      ['/api/github/repos', undefined],
+      ['/api/github/preview', { ...PUSH, mode: 'existing', owner: 'octo', repo: 'web' }],
+      ['/api/github/push', { ...PUSH, mode: 'existing', owner: 'octo', repo: 'web', expectedHead: null }],
+      ['/api/github/push', PUSH],
+    ] as const) {
+      const label = `${route} ${body?.mode ?? ''}`;
+      await withGitHub(async ({ newBrowser, connect, docs, githubAnswers }) => {
+        const browser = newBrowser();
+        await connect(browser, 'a');
+        githubAnswers(() => Response.json({ message: 'Bad credentials' }, { status: 401 }));
+        const res = await browser.call(route, { uid: 'a', ...(body ? { method: 'POST', body } : {}) });
+        assert.equal(res.status, 401, label);
+        assert.match(await readError(res), /Pripoj účet znova/, label);
+        assert.equal(docs.size, 0, `${label}: token, ktorý už neplatí, sa nemá držať`);
+        assert.equal(await isConnected(browser, 'a'), false, label);
+      });
+    }
+  });
+
+  suite.test('a cancelled or failed GitHub sign-in leaves nothing behind and can be repeated', async () => {
+    await withGitHub(async ({ newBrowser, connect, githubCalls, githubAnswers }) => {
+      const browser = newBrowser();
+      const cancelled = await browser.call('/auth/callback?error=access_denied&state=x');
+      assert.equal(cancelled.status, 400);
+      assert.match(await cancelled.text(), /Prístup ku GitHubu bol zrušený/);
+      assert.deepEqual(githubCalls, []);
+
+      const answers: Array<[string, GitHubAnswer]> = [
+        ['odmietnutý kód', call => (call.includes('access_token') ? Response.json({ error: 'bad_verification_code' }) : undefined)],
+        ['nečitateľná odpoveď', call => (call.includes('access_token') ? new Response('<html>') : undefined)],
+        ['neznámy účet', call => (call === 'GET /user' ? Response.json({}, { status: 500 }) : undefined)],
+      ];
+      for (const [label, answer] of answers) {
+        githubAnswers(answer);
+        const failed = await connect(browser, 'a');
+        assert.equal(failed.status, 500, label);
+        const page = await failed.text();
+        assert.match(page, /OAUTH_AUTH_ERROR/, label);
+        assert.ok(!page.includes(GITHUB_TOKEN), label);
+        assert.equal(await isConnected(browser, 'a'), false, label);
+      }
+      githubAnswers(null);
+      assert.equal((await connect(browser, 'a')).status, 200);
+      assert.equal(await isConnected(browser, 'a'), true);
+    });
+  });
+
+  suite.test('without its storage the server says so and lets nobody in', async () => {
+    await withGitHub(async ({ newBrowser, connect }) => {
+      const browser = newBrowser();
+      await connect(browser, 'a');
+      const down = async (): Promise<never> => {
+        throw new Error('PERMISSION_DENIED');
+      };
+      setServerStore({ get: down, set: down, transact: down });
+      for (const route of ['/api/github/status', '/api/github/repos', '/api/github/url', '/api/usage']) {
+        assert.equal((await browser.call(route, { uid: 'a' })).status, 503, route);
+      }
+      // The smoke test recognises a server without access to the database by this answer.
+      const callback = await newBrowser(new Map([['oauth_state_nonce', 'x']])).call('/auth/callback?code=smoke&state=x');
+      assert.equal(callback.status, 500);
     });
   });
 

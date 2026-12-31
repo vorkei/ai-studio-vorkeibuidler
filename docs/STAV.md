@@ -86,6 +86,22 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
+## Po zlúčení fáz 1 až 8: smoke test a regresné testy
+
+| Bod | Stav | Dôkaz | Commit |
+|---|---|---|---|
+| `npm run smoke -- <adresa>`: 12 kontrol servera a 3 v prehliadači, bez prihlásenia a bez AI | hotovo proti miestnemu produkčnému serveru, nasadená adresa NEOVERENÁ | `npm run test:smoke` (20 zámerných porúch), `e2e/smoke.spec.ts`, v CI proti kontajneru | `d2eb5e8` |
+| Tlačidlo Google: úspech a 5 dôvodov zlyhania, doteraz bez testu | hotovo, skutočný Google NEOVERENÝ | `e2e/login.spec.ts` 6 zo 6 | `e0da8ea` |
+| Nepovolená doména hlásila iba „Skúste to znova“ | opravené, test predtým zlyhal | `e2e/login.spec.ts` | `e0da8ea` |
+| Prehliadač, server a ukladanie v jednom teste | hotovo, živé Gemini NEOVERENÉ | `e2e/whole-path.spec.ts` 3 z 3; keď klient neposlal stránku alebo token, zlyhal | `b84e702` |
+| Odobratý prístup na GitHube: prehľad a nahratie ponúkali opakovanie, ktoré nemohlo prejsť, zoznam ostal prázdny | opravené, oba testy predtým zlyhali | `npm run test:github` 15 z 15, `e2e/github.spec.ts` | `21f5c52` |
+| Log účtoval odhad ceny aj za volanie, ktoré Google odmietol (limity nie) | opravené, test predtým zlyhal | `npm run test:ai` 37 z 37 | `7b1d8e7` |
+| Stav „uložené v cloude“ sa ukázal, kým sa nová verzia ešte len posielala (našla to kontrola kontajnera na `main`, 1 zo 136) | opravené, test predtým zlyhal | `e2e/critical.spec.ts` „not called saved“ 10 z 10, duplikát 40 zo 40, celý Playwright 137 zo 137 | `0776c28` |
+| Rozšírenie prehliadača, ktoré v náhľade spadne, spustilo platenú opravu a panel s chybou na dobrej appke | opravené, test predtým zlyhal; rozšírenie, ktoré odmietne sľub bez objektu `Error`, sa rozoznať nedá | `e2e/autorepair.spec.ts` so skutočným rozšírením | `9c06c38` |
+| Šírka chatu sa v plnom Chrome nedala potiahnuť myšou | opravené, test predtým zlyhal 4 zo 4, Chrome na Macu NEOVERENÝ | `e2e/comfort.spec.ts` 5 z 5 v plnom Chromiu | `ed0f87b` |
+| Audit na Macu: 11 zlyhaní v systémovom Chrome. Skript Playwrightu zo `serviceWorkers: 'block'` padal v náhľade a kontrola ho pripísala appke | opravené v testoch, CI púšťa kontajner v plnom Chromiu | tých 11 testov 3× po sebe v plnom Chromiu bez chyby | `954c7a2` |
+| Obmedzovač podľa IP prechádza celú mapu | nemení sa: 0,6 ms na požiadavku pri 8 000 adresách za minútu | jednorazové meranie | |
+
 ## Rozhodnutia a zistenia
 
 - **Verzia nad 1 MiB:** telo verzie je v jednom dokumente ako text do 900 KiB, inak zbalené cez gzip v poli `gz`. Keď sa nezmestí ani tak, ostane v zariadení a appka ponúkne Export.

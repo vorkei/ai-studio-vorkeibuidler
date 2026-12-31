@@ -7,7 +7,7 @@ import {
   type GitHubRepo,
   type GitHubStatus,
 } from '../shared/contracts/schemas.ts';
-import { encodeBranchRef, GITHUB_API_BASE, githubRequest } from './githubApi.ts';
+import { encodeBranchRef, GITHUB_API_BASE, GitHubAccessLost, githubRequest } from './githubApi.ts';
 import { exportChanges, ExportRefused, planExport, readRepo } from './githubExport.ts';
 import { makeError, readJsonBody, requireUser } from './http.ts';
 import { log, logError } from './log.ts';
@@ -91,6 +91,13 @@ const signedIn = (handler: SignedInHandler) => async (req: Request, res: Respons
   try {
     await handler(req, res, uid);
   } catch (err) {
+    if (err instanceof GitHubAccessLost && !res.headersSent) {
+      // Trying again would never help, so the useless token goes and the person can connect again.
+      await deleteGitHubSession(sessionCookie(req)).catch(error => logError(`[${req.path}]`, error));
+      res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+      res.status(401).json(makeError('UNAUTHORIZED', 'GitHub už tento prístup neprijíma. Pripoj účet znova.', false));
+      return;
+    }
     logError(`[${req.path}]`, err);
     if (!res.headersSent) res.status(503).json(storageError());
   }
@@ -135,6 +142,7 @@ function parseExport(req: Request, res: Response): GitHubPushRequest | null {
 }
 
 function answerExportError(res: Response, route: string, err: unknown): void {
+  if (err instanceof GitHubAccessLost) throw err;
   if (err instanceof ExportRefused) {
     res.status(err.status).json(makeError('VALIDATION_ERROR', err.message, false));
     return;
@@ -316,14 +324,6 @@ export function registerGitHubRoutes(app: Express): void {
       >(session.accessToken, '/user/repos?sort=updated&per_page=50&affiliation=owner,collaborator');
 
       if (!reposResp.ok || !Array.isArray(reposResp.data)) {
-        if (reposResp.status === 401) {
-          await deleteGitHubSession(sessionCookie(req));
-          res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
-          res.status(401).json(
-            makeError('UNAUTHORIZED', 'GitHub session vypršala. Pripoj účet znova.', false),
-          );
-          return;
-        }
         res.status(500).json(
           makeError('INTERNAL_ERROR', 'Nepodarilo sa načítať zoznam GitHub repozitárov.', true),
         );
@@ -342,6 +342,7 @@ export function registerGitHubRoutes(app: Express): void {
       }));
       res.json({ ok: true, data: repos });
     } catch (err) {
+      if (err instanceof GitHubAccessLost) throw err;
       logError('[api/github/repos]', err);
       res.status(500).json(
         makeError('INTERNAL_ERROR', 'Chyba spojenia s GitHub API.', true),
@@ -424,13 +425,7 @@ export function registerGitHubRoutes(app: Express): void {
             );
             return;
           }
-          res.status(createResp.status === 401 ? 401 : 500).json(
-            makeError(
-              createResp.status === 401 ? 'UNAUTHORIZED' : 'INTERNAL_ERROR',
-              'Nepodarilo sa vytvoriť nový GitHub repozitár.',
-              createResp.status !== 401,
-            ),
-          );
+          res.status(500).json(makeError('INTERNAL_ERROR', 'Nepodarilo sa vytvoriť nový GitHub repozitár.', true));
           return;
         }
         owner = createResp.data.owner.login;

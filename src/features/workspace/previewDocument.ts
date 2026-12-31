@@ -27,3 +27,13 @@ export function insertLast(html: string, script: string): string {
   const at = html.toLowerCase().lastIndexOf('</body>');
   return at < 0 ? html + script : html.slice(0, at) + script + html.slice(at);
 }
+
+/**
+ * Browser extensions run inside the preview too. Their faults are not the app's: it would look broken,
+ * and a repair would cost money. The preview gets this function as text, so it must not use anything outside.
+ */
+export function isExtensionFault(error: unknown, file?: string): boolean {
+  const stack = error instanceof Error ? String(error.stack) : '';
+  const thrownAt = stack.split('\n').find(line => /^\s+at |@\S+:\d+/.test(line)) ?? '';
+  return /[a-z]-extension:\/\//.test(`${file ?? ''} ${thrownAt}`);
+}

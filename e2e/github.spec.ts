@@ -84,3 +84,16 @@ for (const width of [390, 1440]) {
     expect(bodies.preview[1].files).toEqual(bodies.preview[0].files);
   });
 }
+
+test('access taken away at GitHub offers a new connection instead of an empty list', async ({ page }) => {
+  await connected(page, () => ({ status: 500, json: {} }));
+  await page.route('**/api/github/repos', r =>
+    r.fulfill({ status: 401, json: { ok: false, code: 'UNAUTHORIZED', message: 'Najprv pripoj svoj GitHub účet.', retryable: false } }),
+  );
+  await open(page, user('odobraty'));
+  await generate(page, 'Prvá');
+  await page.getByTitle('Exportovať HTML, ZIP alebo nahrať na GitHub').click();
+  await expect(page.getByRole('alert')).toContainText('Pripoj účet znova');
+  await expect(page.getByRole('button', { name: /Pripojiť.*GitHub/ })).toBeEnabled();
+  await expect(page.getByText('@octo')).toHaveCount(0);
+});

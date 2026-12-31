@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { writeComparison } from '../scripts/eval/compare.ts';
 import { CASES } from '../scripts/eval/cases.ts';
@@ -53,7 +54,8 @@ test('F5 eval: the blind comparison hides which version is which until the end',
   }
   const target = info.outputPath('porovnanie.html');
   expect(writeComparison(info.outputPath('pred'), info.outputPath('po'), target)).toBe(2);
-  await page.setContent(fs.readFileSync(target, 'utf8'));
+  // The way a person opens it.
+  await page.goto(pathToFileURL(target).href);
   for (let i = 0; i < 2; i++) {
     await expect(page.locator('#step')).toHaveText(`${i + 1} z 2`);
     expect(await page.locator('body').innerText()).not.toMatch(/pred|po\b/);

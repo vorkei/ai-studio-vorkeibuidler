@@ -33,6 +33,51 @@ test('K1: a duplicate keeps the content of every version', async ({ page }) => {
   expect(bodies).toEqual([1, 2, 3, 4, 5, 6].map(page1));
 });
 
+test('K1: a version is not called saved while only the question before it is in the cloud', async ({ page }) => {
+  await open(page, user('early'));
+  await generate(page, 'Základ');
+  let sendQuestion = () => {};
+  let sendVersion = () => {};
+  let questionLeft = () => {};
+  const questionOnItsWay = new Promise<void>(resolve => (questionLeft = resolve));
+  const questionMayGo = new Promise<void>(resolve => (sendQuestion = resolve));
+  const versionMayGo = new Promise<void>(resolve => (sendVersion = resolve));
+  let versionOnItsWay = false;
+  await page.context().route(/127\.0\.0\.1:8085\/.*\/Write\/channel/, async route => {
+    const body = decodeURIComponent(route.request().postData() ?? '');
+    if (body.includes('/snapshotBodies/')) {
+      versionOnItsWay = true;
+      await versionMayGo;
+    } else if (body.includes('/messages/')) {
+      questionLeft();
+      await questionMayGo;
+    }
+    await route.continue();
+  });
+  // The answer comes while the question is still on its way to the cloud.
+  await page.context().route('**/api/generate', async route => {
+    await questionOnItsWay;
+    await route.fallback();
+  });
+  await page.evaluate(() => window.__store.getState().generate('Rýchla odpoveď', undefined, [], 'code'));
+  await expect
+    .poll(async () => {
+      const s = await state(page);
+      return { generating: s.generating, versions: s.snapshots.length };
+    })
+    .toEqual({ generating: false, versions: 2 });
+  sendQuestion();
+  // The version is sent only after the question is saved, so from here on the older save has ended.
+  await expect.poll(() => versionOnItsWay, { timeout: 20_000 }).toBe(true);
+  await page.waitForTimeout(500);
+  expect((await state(page)).saveStatus).toBe('saving');
+  sendVersion();
+  await expect.poll(async () => (await state(page)).saveStatus, { timeout: 20_000 }).toBe('server');
+  await wipeDevice(page);
+  await reload(page);
+  expect((await state(page)).snapshots.map(s => s.v)).toEqual([1, 2]);
+});
+
 test('K1: no copy is made when old versions cannot be read', async ({ page }) => {
   await open(page, user('dupfail'));
   await generate(page, 'Prvé');
@@ -95,7 +140,7 @@ test('K3: changes from two devices are both kept', async ({ page, browser }) => 
   await page.evaluate(html => window.__store.getState().saveEditedCode(html, 'prvé'), page1('zariadenie 1'));
   await page.waitForTimeout(300);
 
-  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const other = await browser.newContext();
   const second = await other.newPage();
   await open(second, account);
   await second.evaluate(html => window.__store.getState().saveEditedCode(html, 'druhé'), page1('zariadenie 2'));
@@ -383,7 +428,7 @@ test('F2.10: a device with an old copy does not bring a deleted project back', a
   await generate(page, 'Spoločný');
   const { projectId } = await state(page);
 
-  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const other = await browser.newContext();
   const second = await other.newPage();
   await open(second, account);
   expect((await state(second)).projectId).toBe(projectId);

@@ -93,13 +93,14 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
       });
 
       if (!active()) return false;
-      const latest = pendingWrites.get(st.projectId) === task;
+      // Asked again after every wait: a newer save may start while this one is on its way to the cloud.
+      const latest = () => pendingWrites.get(st.projectId) === task;
 
       // A full browser storage must not stop the cloud save of a signed-in account.
       const currentScope = persistenceScope();
       const cloudUserId = currentScope.kind === 'account' ? currentScope.userId : undefined;
       if (err && (err.kind !== 'quota' || !cloudUserId)) {
-        if (latest) {
+        if (latest()) {
           set({ saveStatus: err.kind === 'conflict' ? 'conflict' : 'error' });
           get().toast(err.message, err.kind === 'conflict' ? 'warn' : 'err');
         }
@@ -145,7 +146,7 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
               session.clearHomeDraftOnNextSave = false;
             }
             cloudSyncPendingProjects.delete(current.projectId);
-            if (latest && get().saveStatus === 'saving') {
+            if (latest() && get().saveStatus === 'saving') {
               set({ saveStatus: 'server', lastSavedAt: savedAt });
               const ok = checkpoint(get());
               if (!ok && !session.checkpointFailureWarned) {
@@ -160,7 +161,7 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
           } else {
             cloudSyncPendingProjects.add(current.projectId);
           }
-          if (latest) {
+          if (latest()) {
             set({ saveStatus: err ? 'error' : 'local' });
             // The same problem comes back with every save; saying it once is enough.
             if (!cloudResult.deleted && cloudResult.message !== session.lastCloudProblem) {
@@ -172,7 +173,7 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
         } catch (cloudErr) {
           cloudSyncPendingProjects.add(current.projectId);
           console.warn('Cloud uloženie zlyhalo, kópia zostáva uložená lokálne:', errorKind(cloudErr));
-          if (active() && latest) {
+          if (active() && latest()) {
             set({ saveStatus: err ? 'error' : 'local' });
             get().toast(
               err
@@ -187,7 +188,7 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
         }
       }
 
-      if (!err && latest && get().saveStatus === 'saving') {
+      if (!err && latest() && get().saveStatus === 'saving') {
         set({ saveStatus: 'local' });
         const ok = checkpoint(get());
         if (!ok && !session.checkpointFailureWarned) {

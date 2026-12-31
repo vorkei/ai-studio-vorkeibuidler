@@ -68,6 +68,7 @@ Poradie je dôležité: **najprv pravidlá databázy, potom appka.** Nové pravi
    - Nikdy nepridávaj `VITE_E2E`. Taká appka sa pripája na testovaciu databázu.
 
 5. **Skúška kandidáta** na adrese, ktorú príkaz vypíše (začína `https://kandidat---`):
+   - Spusti `npm run smoke -- https://kandidat---…`. Nikoho neprihlási a nič nestojí, čo znamenajú výsledky, je v [SMOKE-TEST.md](SMOKE-TEST.md).
    - `/health` odpovie `{"ok":true}`. Dokumentácia Cloud Run neodporúča cesty končiace na `z`, preto zvonka používaj `/health`, nie `/healthz`.
    - Prihlásenie cez Google funguje, iba ak je aj táto adresa medzi autorizovanými doménami. GitHub sa vracia na `APP_URL`, ten sa skúša až po prepnutí.
    - V logoch nie je záznam `ERROR`. Text „Server nemá prístup k Firestore“ znamená chýbajúcu rolu `roles/datastore.user`.
@@ -79,7 +80,7 @@ Poradie je dôležité: **najprv pravidlá databázy, potom appka.** Nové pravi
    gcloud run services update-traffic "$SLUZBA" --to-latest --project "$PROJEKT" --region "$REGION"
    ```
 
-7. **Skúška naostro:** prihlásenie, jedna appka v režime Rýchly návrh, uloženie do cloudu, export do ZIP a do skúšobného GitHub repozitára, odhlásenie.
+7. **Skúška naostro:** `npm run smoke` na ostrej adrese a sedem ručných krokov zo [SMOKE-TEST.md](SMOKE-TEST.md): prihlásenie, jedna appka v režime Rýchly, uloženie do cloudu, export, odhlásenie, logy.
 
 Otvorené karty na novú verziu samy neprejdú. Človek uvidí „Nová verzia je pripravená“ a obnoví ju, keď chce.
 

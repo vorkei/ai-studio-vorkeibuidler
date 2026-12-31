@@ -5,7 +5,7 @@
  * Beží lokálne bez servera a bez AI.
  */
 
-import { insertFirst, PREVIEW_SANDBOX } from './previewDocument';
+import { insertFirst, isExtensionFault, PREVIEW_SANDBOX } from './previewDocument';
 import { injectPreviewStorage } from './previewStorage';
 
 export const PREVIEW_CHECK_WIDTHS = [360, 375, 390, 400, 412, 430, 480, 768, 1280] as const;
@@ -45,7 +45,7 @@ const MAX_LABEL = 60;
 const MAX_CRASH_LABEL = 200;
 const HEIGHT = 844;
 
-function probe(token: string) {
+function probe(token: string, fromExtension: typeof isExtensionFault) {
   const root = document.documentElement;
   const all = <T extends Element = HTMLElement>(selector: string) =>
     Array.from(document.querySelectorAll<T>(selector));
@@ -79,11 +79,13 @@ function probe(token: string) {
     'error',
     event => {
       if (event.target instanceof HTMLScriptElement) networkFailed = true;
-      else if (event instanceof ErrorEvent) remember(event.message);
+      else if (event instanceof ErrorEvent && !fromExtension(event.error, event.filename)) remember(event.message);
     },
     true,
   );
-  addEventListener('unhandledrejection', event => remember(event.reason?.message ?? event.reason));
+  addEventListener('unhandledrejection', event => {
+    if (!fromExtension(event.reason)) remember(event.reason?.message ?? event.reason);
+  });
 
   const visible = (element: Element) => {
     const box = element.getBoundingClientRect();
@@ -331,7 +333,7 @@ export function repairPrompt(issues: readonly PreviewIssue[]): string {
 }
 
 function withProbe(html: string, token: string): string {
-  const script = `<script>(${probe.toString()})(${JSON.stringify(token)})</script>`;
+  const script = `<script>(${probe.toString()})(${JSON.stringify(token)},${isExtensionFault.toString()})</script>`;
   return injectPreviewStorage(insertFirst(html, script));
 }
 

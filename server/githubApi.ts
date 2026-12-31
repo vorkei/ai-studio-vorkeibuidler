@@ -4,6 +4,9 @@ export function encodeBranchRef(branch: string): string {
   return branch.split('/').map(encodeURIComponent).join('/');
 }
 
+/** GitHub no longer accepts the token: the person took the access away or it expired. */
+export class GitHubAccessLost extends Error {}
+
 export async function githubRequest<T>(
   token: string,
   apiPath: string,
@@ -21,6 +24,7 @@ export async function githubRequest<T>(
     },
   });
 
+  if (response.status === 401) throw new GitHubAccessLost('GitHub token refused');
   if (response.status === 204) {
     return { ok: true, status: 204, data: null, errorText: '' };
   }
