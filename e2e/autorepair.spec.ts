@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { chromium, expect, test, type Page } from '@playwright/test';
 import { open, state, user, type Sent, type StreamEvent } from './support/app.ts';
 
 const page1 = (body: string) =>
@@ -112,4 +113,32 @@ test('F5: an edit that drops something says so, shows the difference and can be 
   await expect.poll(async () => (await state(page)).liveHtml).toBe(GOOD);
   await expect(page.getByText('Po úprave chýba')).toHaveCount(0);
   expect((await state(page)).snapshots).toHaveLength(2);
+});
+
+test('F5: the faults of a browser extension are not blamed on the app and cost nothing', async ({ baseURL }) => {
+  const extension = fileURLToPath(new URL('./support/extension', import.meta.url));
+  // Extensions run only in the whole Chromium.
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    baseURL,
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+  });
+  try {
+    const page = await context.newPage();
+    const sent = await create(page, [GOOD, BROKEN, GOOD]);
+    await expect(page.locator('html')).toHaveAttribute('data-extension', 'here');
+    await expect.poll(() => steps(page), { timeout: 40_000 }).toContain('Bez chyby na telefóne');
+    expect(sent).toHaveLength(1);
+    await expect(page.frameLocator('iframe[title="Náhľad projektu"]').getByRole('heading', { name: 'Opravená appka' })).toBeVisible();
+    await expect(page.getByText('V aplikácii nastala chyba')).toHaveCount(0);
+    await expect(page.frameLocator('iframe[title="Náhľad projektu"]').getByRole('dialog')).toHaveCount(0);
+    // The faults of the app itself are still found, and only those.
+    await page.evaluate(() => window.__store.getState().generate('Zmeň to', undefined, [], 'code'));
+    await expect.poll(() => steps(page), { timeout: 40_000 }).toContain('Chyby sú opravené.');
+    expect(sent).toHaveLength(3);
+    expect(sent[2].prompt).toContain('chybaFunkcia is not defined');
+    expect(sent[2].prompt).not.toContain('rozšírenia');
+  } finally {
+    await context.close();
+  }
 });
