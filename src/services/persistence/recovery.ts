@@ -13,7 +13,6 @@ export interface RecoveryChanges {
     time: string;
     html: string;
     pinned?: boolean;
-    msg?: string;
     sourceFiles?: string;
     parentId?: string | null;
   }>;
@@ -57,7 +56,6 @@ export interface CheckpointSource {
     time: string;
     html: string;
     pinned?: boolean;
-    msg?: string;
     sourceFiles?: string;
     parentId?: string | null;
   }>;
@@ -253,7 +251,7 @@ export function findRecovery(preferredProjectId?: string): Recovery | null {
   }
 }
 
-export function forget(key: string, _projectId?: string): void {
+export function forget(key: string): void {
   const scope = persistenceScope();
   if (!scope.databaseName || typeof window === 'undefined') return;
   const prefix = journalPrefix(scope.databaseName);

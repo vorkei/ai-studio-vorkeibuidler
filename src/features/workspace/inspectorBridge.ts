@@ -8,7 +8,6 @@ import { insertLast } from './previewDocument';
 
 export const INSPECTOR_MESSAGE_TYPE = 'VORKEI_INSPECT_ELEMENT' as const;
 export const INSPECTOR_SET_MODE_TYPE = 'VORKEI_SET_EDIT_MODE' as const;
-export const INSPECTOR_CLEAR_TYPE = 'VORKEI_CLEAR_INSPECTION' as const;
 export const INSPECTOR_TEXT_EDIT_TYPE = 'VORKEI_INLINE_TEXT_EDIT' as const;
 export const INSPECTOR_EXIT_MODE_TYPE = 'VORKEI_EXIT_EDIT_MODE' as const;
 
@@ -329,10 +328,6 @@ export function getInspectorBridgeScript(token: string, initialEditMode = false)
     if (!ev.data || ev.data.vorkeiToken !== TOKEN) return;
     if (ev.data.type === '${INSPECTOR_SET_MODE_TYPE}') {
       setMode(!!ev.data.enabled);
-    } else if (ev.data.type === '${INSPECTOR_CLEAR_TYPE}') {
-      selectedEl = null;
-      hoveredEl = null;
-      overlay.style.display = 'none';
     }
   });
 

@@ -54,21 +54,7 @@ export function fuzzyMatch(query: string, path: string): FuzzyMatch | null {
   return base.score >= whole.score ? base : whole;
 }
 
-/** Ranked path matches; empty query keeps the original project order. */
-export function fuzzyFilter(query: string, paths: string[], limit = 50): FuzzyMatch[] {
-  const matches = paths
-    .map(path => fuzzyMatch(query, path))
-    .filter((m): m is FuzzyMatch => m !== null);
-  if (query.trim()) {
-    matches.sort(
-      (a, b) =>
-        b.score - a.score || a.path.length - b.path.length || a.path.localeCompare(b.path),
-    );
-  }
-  return matches.slice(0, limit);
-}
-
-/** Ranked generic item matcher for quick-open command modals. */
+/** Ranked matches for quick-open dialogs; an empty query keeps the original order. */
 export function fuzzyFilterItems<T>(
   query: string,
   items: readonly T[],

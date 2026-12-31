@@ -19,7 +19,7 @@ function prefersReducedMotion(): boolean {
    Strictly skipped when disabled or when the message ID is already seen.
    ========================================================================== */
 
-export interface FirstMessageAnimationOptions {
+interface FirstMessageAnimationOptions {
   disabled: boolean;
   firstUserMessageId?: string;
   firstAssistantMessageId?: string;
@@ -115,8 +115,6 @@ export function useFirstMessageAnimation({
     !hasSeenMessage(firstAssistantMessageId);
 
   return {
-    isMessageSendAnimating,
-    didUserMessageAnimate,
     shouldAnimateFirstUser,
     shouldWaitForAssistantFade,
     shouldAnimateFirstAssistant,
@@ -136,7 +134,7 @@ export function useFirstMessageAnimation({
      directly on the true bottom with zero artificial gap.
    ========================================================================== */
 
-export interface MessageBlankSizeOptions {
+interface MessageBlankSizeOptions {
   lastUserMessageId?: string;
   lastAssistantMessageId?: string;
   isExistingHistory: boolean;
@@ -156,7 +154,7 @@ export function useMessageBlankSize({
   lastUserRef,
   lastAssistantRef,
 }: MessageBlankSizeOptions) {
-  const { listRef, blankSize, blankSizeRef, setBlankSize, handleScroll } = useMessageList();
+  const { listRef, blankSizeRef, setBlankSize, handleScroll } = useMessageList();
   const { composerHeight, composerHeightRef, subscribeComposerHeight } = useComposerHeight();
   const { keyboardHeight, keyboardHeightRef } = useKeyboardState();
 
@@ -179,12 +177,12 @@ export function useMessageBlankSize({
   const recomputeBlankSize = useCallback(() => {
     if (!activeTurnUserId || activeTurnUserId !== lastUserMessageId) {
       if (blankSizeRef.current !== 0) setBlankSize(0);
-      return 0;
+      return;
     }
 
     const container = listRef.current;
     const userEl = lastUserRef.current;
-    if (!container || !userEl) return blankSizeRef.current;
+    if (!container || !userEl) return;
 
     const containerH = container.clientHeight;
     const lastUserH = userEl.getBoundingClientRect().height;
@@ -200,7 +198,6 @@ export function useMessageBlankSize({
       Math.round(containerH - lastUserH - lastAssistantH - composerH - keyboardH - BLANK_SIZE_GUTTER_PX),
     );
     setBlankSize(nextBlank);
-    return nextBlank;
   }, [
     activeTurnUserId,
     lastUserMessageId,
@@ -279,57 +276,33 @@ export function useMessageBlankSize({
     return () => cancelAnimationFrame(raf1);
   }, [activeTurnUserId, lastUserMessageId, listRef, lastUserRef, recomputeBlankSize, handleScroll]);
 
-  return {
-    blankSize,
-    activeTurnUserId,
-    bottomInsetPx: blankSize + composerHeight + keyboardHeight,
-    composerHeight,
-    keyboardHeight,
-  };
 }
 
 /* ==========================================================================
    3. useKeyboardAwareMessageList()
    Connects visualViewport keyboard height to the message list bottom space.
    Explicitly handles all 3 mobile PWA keyboard-open states:
-     a) At end & blankSize >= keyboardHeight -> 'shrink-blank' (content stays put)
-     b) At end & blankSize < keyboardHeight  -> 'follow-keyboard' (smooth scroll above keyboard)
-     c) Reading far above                    -> 'preserve-reading' (never shifts scroll)
+     a) At end & blankSize >= keyboardHeight -> content stays put
+     b) At end & blankSize < keyboardHeight  -> smooth scroll above keyboard
+     c) Reading far above                    -> never shifts scroll
    ========================================================================== */
 
-export type KeyboardScrollMode = 'idle' | 'shrink-blank' | 'follow-keyboard' | 'preserve-reading';
-
 export function useKeyboardAwareMessageList(extraBottomPadding = 16) {
-  const { keyboardHeight, isKeyboardOpen } = useKeyboardState();
+  const { keyboardHeight } = useKeyboardState();
   const { blankSize, blankSizeRef, distanceFromEndRef, scrollToEnd } = useMessageList();
   const { composerHeight } = useComposerHeight();
   const prevKeyboardRef = useRef<number>(keyboardHeight);
-  const [scrollMode, setScrollMode] = useState<KeyboardScrollMode>('idle');
 
   useEffect(() => {
     const prev = prevKeyboardRef.current;
     prevKeyboardRef.current = keyboardHeight;
-    if (keyboardHeight === prev) return;
-
-    if (keyboardHeight === 0) {
-      setScrollMode('idle');
-      return;
-    }
-
     if (keyboardHeight > prev) {
       const atBottom = distanceFromEndRef.current < 48;
-      if (!atBottom) {
-        // State c: reading older messages far above -> leave viewport untouched.
-        setScrollMode('preserve-reading');
-        return;
-      }
-      if (blankSizeRef.current >= keyboardHeight) {
-        // State a: enough blankSize to absorb keyboard -> content stays in place.
-        setScrollMode('shrink-blank');
-        return;
-      }
+      // State c: reading older messages far above -> leave viewport untouched.
+      if (!atBottom) return;
+      // State a: enough blankSize to absorb keyboard -> content stays in place.
+      if (blankSizeRef.current >= keyboardHeight) return;
       // State b: blankSize smaller than keyboard -> glide smoothly right above keyboard.
-      setScrollMode('follow-keyboard');
       const raf1 = requestAnimationFrame(() => {
         requestAnimationFrame(() => scrollToEnd(true));
       });
@@ -339,14 +312,7 @@ export function useKeyboardAwareMessageList(extraBottomPadding = 16) {
 
   const bottomInsetPx = blankSize + composerHeight + keyboardHeight + extraBottomPadding;
 
-  return {
-    keyboardHeight,
-    isKeyboardOpen,
-    composerHeight,
-    blankSize,
-    bottomInsetPx,
-    scrollMode,
-  };
+  return { composerHeight, bottomInsetPx };
 }
 
 /* ==========================================================================
@@ -392,13 +358,7 @@ export function useScrollWhenComposerSizeUpdates(thresholdPx = 48) {
    the list (opacity 0 -> 1) without jitter or mid-history flash.
    ========================================================================== */
 
-export function useInitialScrollToEnd({
-  enabled,
-  onSettled,
-}: {
-  enabled: boolean;
-  onSettled?: () => void;
-}) {
+export function useInitialScrollToEnd({ enabled }: { enabled: boolean }) {
   const { scrollToEnd, handleScroll } = useMessageList();
   const [isSettled, setIsSettled] = useState(!enabled);
   const ranRef = useRef(false);
@@ -419,7 +379,6 @@ export function useInitialScrollToEnd({
         scrollToEnd(false);
         handleScroll();
         setIsSettled(true);
-        onSettled?.();
       }, 16);
     });
 
@@ -427,7 +386,7 @@ export function useInitialScrollToEnd({
       cancelAnimationFrame(rafId);
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [enabled, scrollToEnd, handleScroll, onSettled]);
+  }, [enabled, scrollToEnd, handleScroll]);
 
   return { isSettled };
 }

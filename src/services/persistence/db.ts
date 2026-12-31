@@ -28,8 +28,6 @@ export interface StoredProject {
   deletedElsewhere?: boolean;
   /** Deleted here while the cloud was out of reach: only this mark is left until the cloud deletes it. */
   deletedHere?: boolean;
-  remoteRevision?: number;
-  remoteSnapshotIds?: Record<string, string>;
   conversation?: Array<{
     id?: string;
     role: 'user' | 'assistant' | 'system';
@@ -48,7 +46,6 @@ export interface StoredSnapshot {
   time: string;
   html: string;
   pinned?: boolean;
-  msg?: string;
   sourceFiles?: string;
   parentId?: string | null;
 }

@@ -319,11 +319,6 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
     return ok;
   },
 
-  currentHtml: () => {
-    const s = get();
-    return s.viewing ? s.viewing.html : s.liveHtml;
-  },
-
   edSnap: () => {
     const s = get();
     if (s.viewing) return s.viewing;

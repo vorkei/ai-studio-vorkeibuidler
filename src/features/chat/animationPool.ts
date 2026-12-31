@@ -4,14 +4,14 @@
  * batch size proportionally when a fast stream builds a backlog (> 10 items).
  */
 
-export const DEFAULT_MAX_CONCURRENT = 4;
-export const STAGGER_INTERVAL_MS = 32;
-export const NORMAL_BATCH_SIZE = 2;
-export const BACKLOG_THRESHOLD = 10;
+const DEFAULT_MAX_CONCURRENT = 4;
+const STAGGER_INTERVAL_MS = 32;
+const NORMAL_BATCH_SIZE = 2;
+const BACKLOG_THRESHOLD = 10;
 export const BASE_FADE_DURATION_MS = 250;
-export const MIN_FADE_DURATION_MS = 140;
+const MIN_FADE_DURATION_MS = 140;
 
-export interface AnimationPoolItem {
+interface AnimationPoolItem {
   id: string;
   onStart: (durationMs: number) => void;
   onComplete: () => void;
@@ -22,18 +22,8 @@ interface ActiveEntry {
   timerId: number;
 }
 
-export interface AnimationPoolStats {
-  active: number;
-  queued: number;
-  maxConcurrent: number;
-}
-
 export interface AnimationPool {
   enqueue: (item: AnimationPoolItem) => () => void;
-  evict: (id: string) => void;
-  cancel: (id: string) => void;
-  clear: () => void;
-  getStats: () => AnimationPoolStats;
 }
 
 function prefersReducedMotion(): boolean {
@@ -62,7 +52,7 @@ function computeBatchSize(queueLength: number): number {
   return Math.max(NORMAL_BATCH_SIZE, Math.ceil(queueLength / 4));
 }
 
-export function createAnimationPool(maxConcurrent = DEFAULT_MAX_CONCURRENT): AnimationPool {
+function createAnimationPool(maxConcurrent = DEFAULT_MAX_CONCURRENT): AnimationPool {
   const queue: AnimationPoolItem[] = [];
   const active = new Map<string, ActiveEntry>();
   const queuedIds = new Set<string>();
@@ -169,23 +159,7 @@ export function createAnimationPool(maxConcurrent = DEFAULT_MAX_CONCURRENT): Ani
     return () => cancel(item.id);
   };
 
-  const clear = () => {
-    stopScheduler();
-    queue.length = 0;
-    queuedIds.clear();
-    for (const entry of active.values()) {
-      if (typeof window !== 'undefined') window.clearTimeout(entry.timerId);
-    }
-    active.clear();
-  };
-
-  const getStats = (): AnimationPoolStats => ({
-    active: active.size,
-    queued: queue.length,
-    maxConcurrent,
-  });
-
-  return { enqueue, evict, cancel, clear, getStats };
+  return { enqueue };
 }
 
 /** Shared singleton pool used by streaming messages across the app. */

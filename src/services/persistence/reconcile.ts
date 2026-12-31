@@ -78,7 +78,6 @@ export function mergeWorkspaces(local: LocalWorkspace, cloud: CloudWorkspace): M
     return {
       ...snap,
       html: mine.html || snap.html,
-      ...(mine.msg ? { msg: mine.msg } : {}),
       ...(mine.sourceFiles ? { sourceFiles: mine.sourceFiles } : {}),
     };
   });

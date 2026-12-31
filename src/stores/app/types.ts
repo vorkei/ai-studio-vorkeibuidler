@@ -4,7 +4,7 @@ import type { PreviewIssue } from '../../features/workspace/previewCheck';
 import type { AppKind } from '../../lib/templates';
 import type { ActivityStep, GenerationMode, SubmitIntent } from '../../../shared/contracts';
 import type { ComposerAttachment } from '../../features/chat/attachments';
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs';
 
 export interface Message {
   id: string;
@@ -29,15 +29,8 @@ export interface Snapshot {
   time: string;
   html: string;
   pinned?: boolean;
-  msg?: string;
   sourceFiles?: string;
   parentId?: string | null;
-}
-
-export interface ConsoleEntry {
-  t: string;
-  txt: string;
-  cls: string;
 }
 
 export interface ToastItem {
@@ -54,16 +47,13 @@ export interface GenerateOptions {
 
 export interface InterfaceSlice {
   mode: 'home' | 'work' | 'editor' | 'account';
-  mview: 'chat' | 'canvas';
-  tab: 'preview' | 'code' | 'console' | 'diff';
+  tab: 'preview' | 'code' | 'diff';
   edTab: 'preview' | 'files' | 'history' | 'blueprints';
   titleEditing: boolean;
-  console: ConsoleEntry[];
   toasts: ToastItem[];
   settingsOpen: boolean;
   mobileSidebarOpen: boolean;
   setMode: (m: AppState['mode']) => void;
-  setMview: (v: AppState['mview']) => void;
   setTab: (t: AppState['tab']) => void;
   setEdTab: (t: AppState['edTab']) => void;
   setTitleEditing: (editing: boolean) => void;
@@ -72,7 +62,6 @@ export interface InterfaceSlice {
   goHome: () => void;
   goEditor: () => void;
   goAccount: () => void;
-  log: (txt: string, cls?: string) => void;
   toast: (msg: string, kind?: string) => void;
   dismissToast: (id: string) => void;
 }
@@ -86,7 +75,6 @@ export interface ProjectSlice {
   messages: Message[];
   /** Saves the text typed in an open code editor as a version; null when nothing is unsaved. */
   saveOpenEditor: (() => boolean) | null;
-  togglePublic: () => void;
   setTitle: (title: string) => void;
   setPromptDraft: (text: string) => void;
   newProject: () => void;
@@ -101,14 +89,12 @@ export interface ProjectSlice {
 }
 
 export interface GenerationSlice {
-  model: string;
   generating: boolean;
   streamingPhase: 'idle' | 'text' | 'code';
   generationMode: GenerationMode;
   submitIntent: SubmitIntent;
   /** Faults that the automatic check found and AI did not repair. */
   checkup: { snapshotId: string; issues: PreviewIssue[] } | null;
-  setModel: (m: string) => void;
   setGenerationMode: (mode: GenerationMode) => void;
   setSubmitIntent: (intent: SubmitIntent) => void;
   cancelGeneration: () => void;
@@ -148,7 +134,6 @@ export interface VersionsSlice {
   pinSnapshot: (id: string) => void;
   renameSnapshotPrompt: (id: string, nextPrompt: string) => void;
   deleteSnapshot: (id: string) => Promise<boolean>;
-  currentHtml: () => string | null;
   edSnap: () => Snapshot | null;
 }
 
@@ -173,7 +158,7 @@ export interface SaveSlice {
 
 export interface RecoverySlice {
   recovery: Recovery | null;
-  autoRestoredDraft: { scopeName: string; savedAt: number; length: number } | null;
+  autoRestoredDraft: { savedAt: number } | null;
   recoverDraft: (options?: { force?: boolean; preserveCurrentAsCopy?: boolean }) => {
     ok: boolean;
     reason?: 'none' | 'foreign_scope' | 'would_overwrite';

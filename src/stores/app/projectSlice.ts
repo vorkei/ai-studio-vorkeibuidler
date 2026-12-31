@@ -26,12 +26,6 @@ export const createProjectSlice: Slice<ProjectSlice> = (set, get) => ({
   messages: [],
   saveOpenEditor: null,
 
-  togglePublic: () => {
-    set(state => ({ isPublic: !state.isPublic }));
-    const s = get();
-    checkpoint(s, s.saveStatus !== 'local' && s.saveStatus !== 'server', true);
-  },
-
   setTitle: title => {
     set({ projectTitle: title, saveStatus: 'dirty' });
     const saved = checkpoint(get(), true, true);

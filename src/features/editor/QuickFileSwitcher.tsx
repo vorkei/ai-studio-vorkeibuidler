@@ -7,7 +7,6 @@ export interface QuickSwitchItem {
   id: string;
   label: string;
   meta?: string;
-  hint?: string;
 }
 
 export interface QuickFileSwitcherProps {

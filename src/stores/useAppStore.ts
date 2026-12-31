@@ -12,7 +12,7 @@ import { cancelCloudDraftTimer } from './app/session';
 import type { AppState } from './app/types';
 import { createVersionsSlice } from './app/versionsSlice';
 
-export type { Message, Snapshot, ToastItem } from './app/types';
+export type { Message, Snapshot } from './app/types';
 export { finishDeletions } from './app/backgroundSync';
 export { withLoadedBody } from './app/content';
 export { BUILD_PLAN_PROMPT } from './app/generationSlice';

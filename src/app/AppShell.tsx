@@ -104,11 +104,8 @@ export function AppShell({ authState }: { authState: AuthStatus }) {
       const st = useStore.getState();
       st.newProject();
       st.setMode('home');
-      st.setMview('chat');
       useStore.setState({
-        console: [],
         toasts: [],
-        model: 'Vyvážený',
         generationMode: 'balanced',
         settingsOpen: false,
         isPublic: false,
@@ -218,18 +215,13 @@ export function AppShell({ authState }: { authState: AuthStatus }) {
     authState.state === 'authenticated'
       ? {
           displayName: authState.user.name,
-          shortLabel: authState.user.name.split(' ')[0],
           email: authState.user.email,
           initials: authState.user.initials,
-          photoURL: authState.user.photoURL,
-          scopeName: `vorkei-account-${authState.user.id}`,
           isPilot: false,
         }
       : {
           displayName: 'Pilot režim',
-          shortLabel: 'Pilot',
           initials: 'PL',
-          scopeName: 'vorkei-pilot',
           isPilot: true,
         };
 

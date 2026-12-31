@@ -1,4 +1,4 @@
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs';
 
 /** Content of one version: the page and, when there are more files, all of them as JSON. */
 export interface VersionBody {

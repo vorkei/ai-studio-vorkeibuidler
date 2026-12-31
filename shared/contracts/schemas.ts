@@ -68,7 +68,6 @@ function isSafePreviewUrl(value: string): boolean {
 }
 
 export const AttachmentKindSchema = z.enum(['text', 'image']);
-export type AttachmentKindContract = z.infer<typeof AttachmentKindSchema>;
 
 export const AttachmentSchema = z
   .object({
@@ -120,7 +119,6 @@ export const AttachmentSchema = z
 export type AttachmentContract = z.infer<typeof AttachmentSchema>;
 
 export const MessageRoleSchema = z.enum(['user', 'assistant', 'system']);
-export type MessageRoleContract = z.infer<typeof MessageRoleSchema>;
 
 export const MessageSchema = z.object({
   id: z.string().trim().min(1, 'Chýba identifikátor správy.'),
@@ -184,7 +182,6 @@ export const ApiErrorCodeSchema = z.enum([
   'NETWORK_ERROR',
   'INTERNAL_ERROR',
 ]);
-export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
 
 export const ApiErrorResponseSchema = z.object({
   ok: z.literal(false),
@@ -235,7 +232,6 @@ export const GenerateHistoryTurnSchema = z.object({
   role: z.enum(['user', 'assistant']),
   content: z.string().max(MAX_MESSAGE_CONTENT_LENGTH),
 });
-export type GenerateHistoryTurn = z.infer<typeof GenerateHistoryTurnSchema>;
 
 export const GenerateRequestSchema = z.object({
   projectId: z.string().trim().min(1, 'Chýba identifikátor projektu.').max(128),
@@ -285,10 +281,8 @@ export const ActivityStepKindSchema = z.enum([
   'artifact',
   'status',
 ]);
-export type ActivityStepKind = z.infer<typeof ActivityStepKindSchema>;
 
 export const ActivityStepStatusSchema = z.enum(['running', 'done', 'error']);
-export type ActivityStepStatus = z.infer<typeof ActivityStepStatusSchema>;
 
 export const ActivityStepSchema = z.object({
   id: z.string().trim().min(1).max(80),
@@ -374,7 +368,6 @@ export const GitHubUserSchema = z.object({
   name: z.string().nullable().optional(),
   avatarUrl: z.string().url().optional(),
 });
-export type GitHubUser = z.infer<typeof GitHubUserSchema>;
 
 export const GitHubStatusSchema = z.object({
   configured: z.boolean(),

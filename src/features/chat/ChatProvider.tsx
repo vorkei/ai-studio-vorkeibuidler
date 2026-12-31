@@ -25,23 +25,18 @@ interface ComposerHeightCtx {
   composerRef: RefObject<HTMLElement | null>;
   composerHeight: number;
   composerHeightRef: RefObject<number>;
-  setComposerHeight: (height: number) => void;
   subscribeComposerHeight: (listener: HeightListener) => () => void;
 }
 
 const ComposerHeightContext = createContext<ComposerHeightCtx | null>(null);
 
-export function ComposerHeightProvider({
-  initialHeight = 64,
-  children,
-}: {
-  initialHeight?: number;
-  children: ReactNode;
-}) {
+const INITIAL_COMPOSER_HEIGHT = 64;
+
+function ComposerHeightProvider({ children }: { children: ReactNode }) {
   const composerRef = useRef<HTMLElement | null>(null);
-  const composerHeightRef = useRef<number>(initialHeight);
+  const composerHeightRef = useRef<number>(INITIAL_COMPOSER_HEIGHT);
   const listenersRef = useRef<Set<HeightListener>>(new Set());
-  const [composerHeight, setComposerHeightState] = useState<number>(initialHeight);
+  const [composerHeight, setComposerHeightState] = useState<number>(INITIAL_COMPOSER_HEIGHT);
 
   const setComposerHeight = useCallback((next: number) => {
     const rounded = Math.max(0, Math.round(next));
@@ -81,10 +76,9 @@ export function ComposerHeightProvider({
       composerRef,
       composerHeight,
       composerHeightRef,
-      setComposerHeight,
       subscribeComposerHeight,
     }),
-    [composerHeight, setComposerHeight, subscribeComposerHeight],
+    [composerHeight, subscribeComposerHeight],
   );
 
   return (
@@ -100,8 +94,8 @@ export function useComposerHeight() {
 
 /* ==========================================================================
    2. MessageListProvider
-   Holds the scroll container ref, distanceFromEnd, blankSize, and scrollToEnd.
-   Ref mirrors avoid stale closures inside observers and scroll listeners.
+   Holds the scroll container ref, blankSize and scrollToEnd. The distance from the end is only
+   a ref: observers read it, and scrolling never renders the list again.
    ========================================================================== */
 
 interface MessageListCtx {
@@ -109,27 +103,19 @@ interface MessageListCtx {
   blankSize: number;
   blankSizeRef: RefObject<number>;
   setBlankSize: (size: number) => void;
-  distanceFromEnd: number;
   distanceFromEndRef: RefObject<number>;
-  isNearBottom: boolean;
-  isNearBottomRef: RefObject<boolean>;
   handleScroll: () => void;
   scrollToEnd: (smooth?: boolean) => void;
 }
 
-const COMPOSER_FOLLOW_THRESHOLD = 48;
-const JUMP_BUTTON_THRESHOLD = 80;
-const NEAR_BOTTOM_THRESHOLD = 72;
 const MessageListContext = createContext<MessageListCtx | null>(null);
 
-export function MessageListProvider({ children }: { children: ReactNode }) {
+function MessageListProvider({ children }: { children: ReactNode }) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const blankSizeRef = useRef<number>(0);
   const distanceFromEndRef = useRef<number>(0);
-  const isNearBottomRef = useRef<boolean>(true);
 
   const [blankSize, setBlankSizeState] = useState<number>(0);
-  const [distanceFromEnd, setDistanceState] = useState<number>(0);
 
   const setBlankSize = useCallback((next: number) => {
     const clamped = Math.max(0, Math.round(next));
@@ -140,18 +126,7 @@ export function MessageListProvider({ children }: { children: ReactNode }) {
   const handleScroll = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    const dist = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
-    distanceFromEndRef.current = dist;
-    isNearBottomRef.current = dist < COMPOSER_FOLLOW_THRESHOLD;
-    // Update React state on threshold crossings (48px, 80px) or meaningful movement.
-    setDistanceState(prev => {
-      const crossedFollow =
-        (prev < COMPOSER_FOLLOW_THRESHOLD) !== (dist < COMPOSER_FOLLOW_THRESHOLD);
-      const crossedJump =
-        (prev > JUMP_BUTTON_THRESHOLD) !== (dist > JUMP_BUTTON_THRESHOLD);
-      if (crossedFollow || crossedJump) return dist;
-      return Math.abs(prev - dist) > 16 ? dist : prev;
-    });
+    distanceFromEndRef.current = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
   }, []);
 
   const scrollToEnd = useCallback((smooth = false) => {
@@ -163,8 +138,6 @@ export function MessageListProvider({ children }: { children: ReactNode }) {
     });
     if (!smooth) {
       distanceFromEndRef.current = 0;
-      isNearBottomRef.current = true;
-      setDistanceState(0);
     }
   }, []);
 
@@ -174,14 +147,11 @@ export function MessageListProvider({ children }: { children: ReactNode }) {
       blankSize,
       blankSizeRef,
       setBlankSize,
-      distanceFromEnd,
       distanceFromEndRef,
-      isNearBottom: distanceFromEnd < NEAR_BOTTOM_THRESHOLD,
-      isNearBottomRef,
       handleScroll,
       scrollToEnd,
     }),
-    [blankSize, setBlankSize, distanceFromEnd, handleScroll, scrollToEnd],
+    [blankSize, setBlankSize, handleScroll, scrollToEnd],
   );
 
   return <MessageListContext.Provider value={value}>{children}</MessageListContext.Provider>;
@@ -196,7 +166,7 @@ export function useMessageList() {
 /* ==========================================================================
    3. NewMessageAnimationProvider
    Tracks first-message send animation, the didUserMessageAnimate handoff
-   signal for the first assistant reply, and per-session seenMessageIds Set.
+   signal for the first assistant reply, and per-session set of seen messages.
    Automatically reset on unmount when accountScope:projectId key changes.
    ========================================================================== */
 
@@ -205,14 +175,13 @@ interface NewMessageAnimationCtx {
   setIsMessageSendAnimating: (active: boolean) => void;
   didUserMessageAnimate: boolean;
   setDidUserMessageAnimate: (done: boolean) => void;
-  seenMessageIds: Set<string>;
   hasSeenMessage: (id: string) => boolean;
   markMessageSeen: (id: string) => void;
 }
 
 const NewMessageAnimationContext = createContext<NewMessageAnimationCtx | null>(null);
 
-export function NewMessageAnimationProvider({
+function NewMessageAnimationProvider({
   initialSeenMessageIds,
   children,
 }: {
@@ -237,7 +206,6 @@ export function NewMessageAnimationProvider({
       setIsMessageSendAnimating,
       didUserMessageAnimate,
       setDidUserMessageAnimate,
-      seenMessageIds: seenRef.current,
       hasSeenMessage,
       markMessageSeen,
     }),
@@ -268,34 +236,19 @@ export function useNewMessageAnimation() {
 interface KeyboardStateCtx {
   keyboardHeight: number;
   keyboardHeightRef: RefObject<number>;
-  viewportHeight: number;
-  keyboardOffsetTop: number;
-  isKeyboardOpen: boolean;
-  simulatedKeyboard: number;
-  setSimulatedKeyboard: (height: number) => void;
 }
 
 const KeyboardStateContext = createContext<KeyboardStateCtx | null>(null);
 
-export function KeyboardStateProvider({ children }: { children: ReactNode }) {
-  const viewport = useKeyboardViewport();
-  const [simulatedKeyboard, setSimulatedKeyboard] = useState<number>(0);
+function KeyboardStateProvider({ children }: { children: ReactNode }) {
+  const keyboardHeight = useKeyboardViewport();
   const keyboardHeightRef = useRef<number>(0);
 
-  const keyboardHeight = Math.max(viewport.keyboardHeight, simulatedKeyboard);
   keyboardHeightRef.current = keyboardHeight;
 
   const value = useMemo<KeyboardStateCtx>(
-    () => ({
-      keyboardHeight,
-      keyboardHeightRef,
-      viewportHeight: viewport.viewportHeight,
-      keyboardOffsetTop: viewport.keyboardOffsetTop,
-      isKeyboardOpen: keyboardHeight > 0,
-      simulatedKeyboard,
-      setSimulatedKeyboard,
-    }),
-    [keyboardHeight, viewport.viewportHeight, viewport.keyboardOffsetTop, simulatedKeyboard],
+    () => ({ keyboardHeight, keyboardHeightRef }),
+    [keyboardHeight],
   );
 
   return <KeyboardStateContext.Provider value={value}>{children}</KeyboardStateContext.Provider>;
@@ -311,14 +264,13 @@ export function useKeyboardState() {
    Composite ChatProvider
    Enforces strict per-account & per-project isolation via internal keyed
    remounting (accountScope + ':' + projectId). Switching account or project
-   drops all old animation flags and seenMessageIds immediately.
+   drops all old animation flags and seen messages immediately.
    ========================================================================== */
 
-export interface ChatProviderProps {
+interface ChatProviderProps {
   accountScope: string;
   projectId: string;
   initialSeenMessageIds?: string[];
-  initialComposerHeight?: number;
   children: ReactNode;
 }
 
@@ -326,13 +278,12 @@ export function ChatProvider({
   accountScope,
   projectId,
   initialSeenMessageIds,
-  initialComposerHeight,
   children,
 }: ChatProviderProps) {
   const isolationKey = `${accountScope}:${projectId}`;
 
   return (
-    <ComposerHeightProvider key={`ch:${isolationKey}`} initialHeight={initialComposerHeight}>
+    <ComposerHeightProvider key={`ch:${isolationKey}`}>
       <MessageListProvider key={`ml:${isolationKey}`}>
         <NewMessageAnimationProvider
           key={`na:${isolationKey}`}

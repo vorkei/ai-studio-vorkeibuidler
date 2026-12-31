@@ -26,17 +26,7 @@ function getScopeSet(scopeKey: string): Set<string> {
   return set;
 }
 
-export function clearSeenRegistryForAccount(accountScope: string): void {
-  const prefix = `${accountScope}:`;
-  for (const key of sessionSeenRegistry.keys()) {
-    if (key.startsWith(prefix)) {
-      sessionSeenRegistry.delete(key);
-    }
-  }
-}
-
 interface DisableFadeCtx {
-  fadeDisabled: boolean;
   hasSeen: (key: string) => boolean;
   markSeen: (key: string) => void;
   markManySeen: (keys: readonly string[]) => void;
@@ -67,7 +57,6 @@ export interface DisableFadeProviderProps {
   accountScope: string;
   projectId: string;
   initialSeenIds?: readonly string[];
-  disabled?: boolean;
   children: ReactNode;
 }
 
@@ -75,7 +64,6 @@ export function DisableFadeProvider({
   accountScope,
   projectId,
   initialSeenIds,
-  disabled = false,
   children,
 }: DisableFadeProviderProps) {
   const scopeKey = `${accountScope}:${projectId}`;
@@ -104,25 +92,22 @@ export function DisableFadeProvider({
     for (const key of keys) set.add(key);
   }, []);
 
-  const fadeDisabled = disabled || reducedMotion;
-
   const shouldAnimate = useCallback(
     (key: string, isStreaming: boolean) => {
-      if (fadeDisabled || !isStreaming) return false;
+      if (reducedMotion || !isStreaming) return false;
       return !seenSetRef.current.has(key);
     },
-    [fadeDisabled],
+    [reducedMotion],
   );
 
   const value = useMemo<DisableFadeCtx>(
     () => ({
-      fadeDisabled,
       hasSeen,
       markSeen,
       markManySeen,
       shouldAnimate,
     }),
-    [fadeDisabled, hasSeen, markSeen, markManySeen, shouldAnimate],
+    [hasSeen, markSeen, markManySeen, shouldAnimate],
   );
 
   return <DisableFadeContext.Provider value={value}>{children}</DisableFadeContext.Provider>;
@@ -132,7 +117,6 @@ export function useDisableFade(): DisableFadeCtx {
   const ctx = useContext(DisableFadeContext);
   if (!ctx) {
     return {
-      fadeDisabled: false,
       hasSeen: () => false,
       markSeen: () => {},
       markManySeen: () => {},

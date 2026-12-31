@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs';
 import { useStore, type Snapshot } from '../../stores/useAppStore';
 
 /** Code typed in the workspace that is not a version yet, and the question before an action would lose it. */

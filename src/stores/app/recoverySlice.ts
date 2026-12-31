@@ -154,7 +154,7 @@ export const createRecoverySlice: Slice<RecoverySlice> = (set, get) => ({
       autoRestoredDraft: null,
     });
     if (checkpoint(get(), !!draft.changes || !!draft.partial)) {
-      forget(draft.key, get().projectId);
+      forget(draft.key);
     }
     if (draft.changes || draft.partial) {
       void get().persistNow();

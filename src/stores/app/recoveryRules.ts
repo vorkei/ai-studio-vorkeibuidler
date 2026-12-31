@@ -27,9 +27,6 @@ export function isRedundantRecovery(
 
 export interface RecoveryOverwriteInfo {
   wouldOverwrite: boolean;
-  hasPromptConflict: boolean;
-  hasProjectConflict: boolean;
-  currentPromptPreview: string;
   currentProjectTitle: string;
   currentSnapshotsCount: number;
 }
@@ -46,9 +43,6 @@ export function getRecoveryOverwriteInfo(state: {
   if (!rec) {
     return {
       wouldOverwrite: false,
-      hasPromptConflict: false,
-      hasProjectConflict: false,
-      currentPromptPreview: '',
       currentProjectTitle: state.projectTitle,
       currentSnapshotsCount: state.snapshots.length,
     };
@@ -59,10 +53,6 @@ export function getRecoveryOverwriteInfo(state: {
   const hasProjectConflict = hasProjectWork && rec.projectId !== state.projectId;
   return {
     wouldOverwrite: hasPromptConflict || hasProjectConflict,
-    hasPromptConflict,
-    hasProjectConflict,
-    currentPromptPreview:
-      currentPrompt.length > 100 ? currentPrompt.slice(0, 100) + '…' : currentPrompt,
     currentProjectTitle: state.projectTitle,
     currentSnapshotsCount: state.snapshots.length,
   };

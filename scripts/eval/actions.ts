@@ -1,4 +1,4 @@
-import type { Locator, Page } from 'playwright-core';
+import type { Locator, Page } from '@playwright/test';
 
 /** Says in plain words what an app does wrong. */
 export class CheckFailed extends Error {}

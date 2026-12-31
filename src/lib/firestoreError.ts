@@ -1,7 +1,6 @@
 import { errorKind } from '../../shared/errorKind';
 
 export enum OperationType {
-  CREATE = 'create',
   UPDATE = 'update',
   DELETE = 'delete',
   LIST = 'list',

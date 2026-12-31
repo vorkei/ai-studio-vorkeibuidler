@@ -184,11 +184,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
               saveStatus: 'server',
               recovery: autoRestorePureHomeDraft ? null : recovery,
               autoRestoredDraft: autoRestorePureHomeDraft
-                ? {
-                    scopeName: 'Firebase Cloud',
-                    savedAt: recovery.savedAt ?? Date.now(),
-                    length: recovery.promptDraft.trim().length,
-                  }
+                ? { savedAt: recovery.savedAt ?? Date.now() }
                 : null,
               hasMoreMessages: bundle.hasMoreMessages,
               hasMoreSnapshots: bundle.hasMoreSnapshots,
@@ -210,7 +206,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
               projectId: autoRestorePureHomeDraft ? recovery.projectId : bundle.project.id,
             });
             if (autoRestorePureHomeDraft) {
-              forget(recovery.key, recovery.projectId);
+              forget(recovery.key);
               checkpoint(get(), true, false);
             }
             if (reload) checkpoint(get());
@@ -228,11 +224,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
             recovery: null,
             hasMoreMessages: false,
             hasMoreSnapshots: false,
-            autoRestoredDraft: {
-              scopeName: 'Firebase Cloud',
-              savedAt: cloudDraft.savedAt,
-              length: cloudDraft.promptDraft.trim().length,
-            },
+            autoRestoredDraft: { savedAt: cloudDraft.savedAt },
           });
           checkpoint(get(), false, false);
           get().setMode('home');
@@ -259,13 +251,9 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
             lastDraftSavedAt: savedAt,
             saveStatus: 'local',
             recovery: null,
-            autoRestoredDraft: {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt,
-              length: rec.promptDraft.trim().length,
-            },
+            autoRestoredDraft: { savedAt },
           });
-          forget(rec.key, rec.projectId);
+          forget(rec.key);
           checkpoint(get(), true, false);
           return;
         }
@@ -319,11 +307,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
         saveStatus: 'local',
         recovery: autoRestorePureHomeDraft ? null : recovery,
         autoRestoredDraft: autoRestorePureHomeDraft
-          ? {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt: recovery.savedAt ?? Date.now(),
-              length: recovery.promptDraft.trim().length,
-            }
+          ? { savedAt: recovery.savedAt ?? Date.now() }
           : null,
         promptDraft: autoRestorePureHomeDraft ? recovery.promptDraft : promptDraft,
         messages: restoredMessages,
@@ -341,7 +325,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
       });
 
       if (autoRestorePureHomeDraft) {
-        forget(recovery.key, recovery.projectId);
+        forget(recovery.key);
         checkpoint(get(), true, false);
       }
       if (reload) checkpoint(get());
@@ -357,13 +341,9 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
             isPublic: rec.changes?.isPublic ?? get().isPublic,
             lastDraftSavedAt: savedAt,
             recovery: null,
-            autoRestoredDraft: {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt,
-              length: rec.promptDraft.trim().length,
-            },
+            autoRestoredDraft: { savedAt },
           });
-          forget(rec.key, rec.projectId);
+          forget(rec.key);
           checkpoint(get(), true, false);
         } else {
           set({ recovery: rec, saveStatus: 'error' });
