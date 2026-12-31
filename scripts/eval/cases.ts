@@ -30,6 +30,12 @@ export interface EvalCase {
 /** The names let the check find the same control in every version; they say nothing about the look. */
 const names = (list: string) => `\n\nKvôli automatickej kontrole daj týmto prvkom presne tieto atribúty data-testid: ${list}.`;
 
+/** The names that `names` asked for, without the explanations in brackets. */
+export function askedNames(prompt: string): string[] {
+  const list = prompt.split('atribúty data-testid: ')[1] ?? '';
+  return list.replace(/\([^)]*\)/g, '').match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? [];
+}
+
 const cents = (value: number) => Math.round(value * 100);
 const isoDay = (daysFromToday: number) =>
   new Date(Date.now() + daysFromToday * 86_400_000).toISOString().slice(0, 10);
@@ -205,6 +211,30 @@ async function checkCollisions(app: App): Promise<void> {
 }
 
 // --- 10 ---
+/** A game started again while the time runs must not count it twice. */
+async function checkClock(app: App): Promise<void> {
+  const seconds = async () => numbersIn(await app.text('cas')).at(-1) ?? 0;
+  for (let i = 0; i < 3; i++) {
+    await app.click('novy-start');
+    await app.part('karta').first().click();
+    await app.settle();
+  }
+  const start = await seconds();
+  await app.settle(3_300);
+  const passed = (await seconds()) - start;
+  expectThat(passed >= 2 && passed <= 5, `po troch nových hrách pribudne za 3 sekundy ${passed} s`);
+  await app.click('novy-start');
+  expectThat((await seconds()) <= 1, 'nová hra nevynuluje čas');
+}
+
+async function checkMemoryKeyboard(app: App): Promise<void> {
+  await app.click('novy-start');
+  await app.part('karta').first().focus();
+  await app.page.keyboard.press('Enter');
+  await app.settle();
+  expectThat((await cardStates(app))[0]?.state !== 'skryta', 'karta sa nedá otočiť z klávesnice');
+}
+
 const cardStates = (app: App) =>
   app.part('karta').evaluateAll(cards =>
     cards.map(card => ({ pair: card.getAttribute('data-par') ?? '', state: card.getAttribute('data-stav') ?? '' })),
@@ -587,6 +617,8 @@ export const CASES: EvalCase[] = [
       expectThat((await app.withText('riadok', 'Skúška C')).length === 0, 'filter prekrytí ukazuje úlohu bez prekrytia');
       await app.click('pohlad-tyzden');
       await app.noBrokenNumbers('v týždennom zobrazení');
+      await app.click('pohlad-mesiac');
+      expectThat((await app.withText('riadok', 'Skúška A')).length === 1, 'prepnutie zobrazenia stratí úlohy');
     },
   },
   {
@@ -596,13 +628,15 @@ export const CASES: EvalCase[] = [
     create:
       'Vytvor hru Pexeso s 12 kartami (6 dvojíc s jednoduchými SVG obrázkami), časom, počtom ťahov a uloženým najlepším výsledkom. Celá sa dá hrať z klávesnice. Nezhodné karty sa otočia späť do 1,5 sekundy a dovtedy sa nedá otočiť tretia.' +
       names(
-        'karta (každá karta, je to tlačidlo a má aj atribúty data-par s číslom dvojice a data-stav s hodnotou skryta, otocena alebo najdena), novy-start (tlačidlo), rekord (najlepší výsledok)',
+        'karta (každá karta, je to tlačidlo a má aj atribúty data-par s číslom dvojice a data-stav s hodnotou skryta, otocena alebo najdena), novy-start (tlačidlo), cas (uplynulý čas, napríklad 12 s alebo 0:12), rekord (najlepší výsledok)',
       ),
     edit1: 'Pridaj plynulé otočenie karty, ktoré sa vypne pri nastavení prefers-reduced-motion, a zvýrazni nájdené dvojice.',
     edit2:
       'Pridaj voľbu obtiažnosti 4 × 3 a 4 × 4 (8 dvojíc) a pre každú samostatný najlepší výsledok.' +
       names('obtiaznost-4x3, obtiaznost-4x4 (tlačidlá)'),
     async check({ app }) {
+      await checkClock(app);
+      await checkMemoryKeyboard(app);
       await playMemory(app, 12);
       const best = await app.text('rekord');
       await app.reload();

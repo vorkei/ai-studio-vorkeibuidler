@@ -18,21 +18,35 @@ const fine = { complete: true, errors: [], layout: [], action: null, lost: [], a
 for (const evalCase of CASES) {
   const app = REFERENCE_APPS[evalCase.id];
 
-  test(`F5 eval ${evalCase.id}: a working app passes, a broken one does not`, async () => {
+  const refuses = async ([from, to]: [string, string]) => {
     const first = app.build(false);
-    expect(await lab.measure(evalCase, 'create', first, null)).toEqual(fine);
-    const broken = first.replace(app.spoil[0], () => app.spoil[1]);
+    const broken = first.replace(from, () => to);
     expect(broken).not.toBe(first);
     const result = await lab.measure(evalCase, 'create', broken, null);
-    expect(result.ok).toBe(false);
+    expect(result.ok, `accepted: ${from} → ${to}`).toBe(false);
     expect(result.action).toBeTruthy();
+  };
+
+  test(`F5 eval ${evalCase.id}: a working app passes, a broken one does not`, async () => {
+    expect(await lab.measure(evalCase, 'create', app.build(false), null)).toEqual(fine);
+    await refuses(app.spoil);
   });
+
+  // Each one plays the app again in real time, so together they would not fit into the limit of one test.
+  for (const [index, change] of (app.alsoSpoil ?? []).entries()) {
+    test(`F5 eval ${evalCase.id}: broken in another way does not pass (${index + 1})`, () => refuses(change));
+  }
 
   test(`F5 eval ${evalCase.id}: the second edit`, async () => {
     const [first, edited] = [app.build(false), app.build(true)];
     expect(await lab.measure(evalCase, 'edit2', edited, first)).toEqual(fine);
     // An answer that ignores the edit must not pass.
     expect((await lab.measure(evalCase, 'edit2', first, first)).ok).toBe(false);
+    if (!app.spoilEdited) return;
+    const [from, to] = app.spoilEdited;
+    const broken = edited.replace(from, () => to);
+    expect(broken).not.toBe(edited);
+    expect((await lab.measure(evalCase, 'edit2', broken, first)).action).toBeTruthy();
   });
 }
 

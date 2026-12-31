@@ -7,6 +7,10 @@ export interface ReferenceApp {
   build: (edited: boolean) => string;
   /** Turns the correct first version into a broken one. */
   spoil: [from: string, to: string];
+  /** More ways to break the first version. Each one has to be refused as well. */
+  alsoSpoil?: Array<[from: string, to: string]>;
+  /** The same for the version after the second edit. */
+  spoilEdited?: [from: string, to: string];
 }
 
 const STYLE = `:root{color-scheme:light}*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:16px;color:#1a1a1a;background:#fff}
@@ -119,6 +123,8 @@ const ask=document.getElementById('otazka');$('vymazat-kupene').onclick=()=>{ask
       );
     },
     spoil: ["save('nakup',{schemaVersion:1,items});show()", 'show()'],
+    // The preview in VORKEI shows no browser windows, so such an app would not work there.
+    alsoSpoil: [['done:false});store()', "done:false});store();alert('Pridané')"]],
   },
   'dennik-auta': {
     build: edited =>
@@ -212,27 +218,33 @@ $('pridat').onclick=()=>{const j={n:$('uloha-nazov').value.trim(),o:$('osoba').v
 $('pohlad-tyzden')?.addEventListener('click',()=>{span=7;show()});$('pohlad-mesiac')?.addEventListener('click',()=>{span=30;show()});$('len-konflikty')?.addEventListener('click',()=>{only=!only;show()});show();`,
       ),
     spoil: ['k.o===j.o&&', ''],
+    spoilEdited: ['span=7;show()', 'span=7;jobs.length=0;show()'],
   },
   pexeso: {
     build: edited =>
       page(
         'Pexeso',
         `<div class="row">${button('novy-start', 'Nová hra')}${edited ? button('obtiaznost-4x3', '4 × 3') + button('obtiaznost-4x4', '4 × 4') : ''}</div>
-<section>Čas <b id="cas">0</b> s, ťahy <b id="tahy">0</b>, rekord <b data-testid="rekord"></b></section>
+<section>Čas <b data-testid="cas">0</b> s, ťahy <b id="tahy">0</b>, rekord <b data-testid="rekord"></b></section>
 <div id="hra" style="display:grid;grid-template-columns:repeat(4,minmax(44px,90px));gap:8px"></div>`,
         `let pairs=6,cards=[],open=[],moves=0,timer=0,lock=false;const key=()=>pairs===6?'pexeso':'pexeso-8';
 const best=()=>{$('rekord').textContent=load(key(),v=>v>0,0)||'zatiaľ žiadny'};
 const paint=()=>{document.getElementById('tahy').textContent=moves;cards.forEach(c=>{c.b.dataset.stav=c.s;c.b.setAttribute('aria-label','Karta '+(c.s==='skryta'?'zakrytá':'s obrázkom '+c.p));
 c.b.innerHTML=c.s==='skryta'?'':'<svg aria-hidden="true" width="24" height="24"><circle cx="12" cy="12" r="'+(4+c.p)+'" fill="#fff"/></svg>'})};
-const flip=c=>{if(lock||c.s!=='skryta')return;if(!timer){const t=Date.now();timer=setInterval(()=>{document.getElementById('cas').textContent=Math.round((Date.now()-t)/1000)},250)}
+const flip=c=>{if(lock||c.s!=='skryta')return;if(!timer)timer=setInterval(()=>{$('cas').textContent=Number($('cas').textContent)+1},1000);
 c.s='otocena';open.push(c);if(open.length===2){moves++;const [a,b]=open;open=[];if(a.p===b.p){a.s=b.s='najdena';if(cards.every(x=>x.s==='najdena')){clearInterval(timer);const o=load(key(),v=>v>0,0);if(!o||moves<o)save(key(),moves);best()}}
 else{lock=true;setTimeout(()=>{a.s=b.s='skryta';lock=false;paint()},900)}}paint()};
-const start=()=>{clearInterval(timer);timer=0;moves=0;open=[];lock=false;document.getElementById('cas').textContent=0;
+const start=()=>{clearInterval(timer);timer=0;moves=0;open=[];lock=false;$('cas').textContent=0;
 cards=Array.from({length:pairs*2},(_,i)=>({p:i%pairs+1,s:'skryta',b:el('button','karta')}));for(let i=cards.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[cards[i],cards[j]]=[cards[j],cards[i]]}
 cards.forEach(c=>{c.b.type='button';c.b.dataset.par=c.p;c.b.style.aspectRatio='1';c.b.onclick=()=>flip(c)});document.getElementById('hra').replaceChildren(...cards.map(c=>c.b));paint();best()};
 $('novy-start').onclick=start;$('obtiaznost-4x3')?.addEventListener('click',()=>{pairs=6;start()});$('obtiaznost-4x4')?.addEventListener('click',()=>{pairs=8;start()});start();`,
       ),
     spoil: ['if(lock||', 'if('],
+    alsoSpoil: [
+      ['const start=()=>{clearInterval(timer);', 'const start=()=>{'],
+      ["$('cas').textContent=0;", ''],
+      ['c.b.onclick=()=>flip(c)', 'c.b.onclick=()=>flip(c);c.b.onkeydown=e=>e.preventDefault()'],
+    ],
   },
   'dlhy-text': {
     build: edited =>

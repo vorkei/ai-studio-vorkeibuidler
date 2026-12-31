@@ -14,7 +14,10 @@ Odpoveď je **bez chyby**, len keď platí všetko naraz:
 | Žiadna chyba v konzole ani v kóde | izolovaný náhľad aj samostatná stránka bez prístupu na internet |
 | Nič nepreteká ani sa neprekrýva, 360 až 1 280 px | `checkPreview`, teda kontrola, ktorú používa samotná appka |
 | Hlavná akcia funguje | každé zadanie má vlastný postup, napríklad pridať, obnoviť stránku, skontrolovať |
-| Po úprave nič nezmizlo | prvky zo zadania a kľúče uložených dát (`server/appStructure.ts`) |
+| Žiadne okno `alert`, `confirm` ani `prompt` | náhľad ich nezobrazí, appka by v ňom nefungovala |
+| Po úprave nič nezmizlo | prvky, ktoré zadanie žiada v `data-testid`, a kľúče uložených dát (`server/appStructure.ts`) |
+
+Čo má druhá úprava zámerne odstrániť, nie je chyba. Vlastné `id`, ktoré si AI vymyslela, sa nehlásia vôbec. Prvok zo zadania, ktorý úprava nahrádza, je vo `mayDisappear`, dnes iba `odvody`. Zoznam teda netreba dopĺňať podľa prvého behu a počet formulárov ani dĺžka kódu o chybe nerozhodujú.
 
 Zvlášť sa meria: zadania, kde prešli všetky opakovania, vážne nálezy `axe`, čas p50 a p95, cena a cena na jednu bezchybnú odpoveď.
 
@@ -50,8 +53,11 @@ Východiskový stav: **čaká na súhlas so živým behom.** Kód „pred“ je 
 
 ```
 git worktree add ../vorkei-pred 7a3498c && cd ../vorkei-pred && npm ci
+cp <nový kód>/scripts/eval/cases.ts scripts/eval/cases.ts
 npm run eval -- --source live --name pred
 ```
+
+Bez skopírovania `cases.ts` by mala každá strana trochu iné zadanie pre Pexeso. Odpovede potom skopíruj do `eval-results/pred` pri novom kóde a skontroluj ich cez `--source replay --name pred`, aby obe strany merali tie isté kontroly.
 
 ## Čo sa od kódu „pred“ zmenilo
 

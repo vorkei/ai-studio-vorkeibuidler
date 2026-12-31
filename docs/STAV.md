@@ -81,6 +81,10 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 8.4 `Dockerfile` pre Cloud Run | hotovo, samotný Cloud Run NEOVERENÝ | `docker build`, `id` = `uid=1000(node)`, `/healthz` 200, celý Playwright proti kontajneru 125 zo 125 | `3885696` |
 | 8.4 `docs/NASADENIE.md` s návratom | hotovo, príkazy sa nespustili | dokumentácia Google Cloud a Firebase | `06afbea` |
 | 8 Kontroly: Šablóny ukázali kód najnovšej verzie pod číslom staršej, ktorá sa nenačítala | opravené, test predtým zlyhal | `e2e/critical.spec.ts` „templates never show…“ | `ea7488c` |
+| 5 Hodnotenie: slovo zo zadania („mesiac“) sa rátalo ako sľúbený prvok, zámerná zmena by bola chyba | opravené, test predtým zlyhal | `npm run test:eval` 8 z 8 | `b0f1103` |
+| 5 Hodnotenie: kontroly z `cases.json` od Gemini, ktoré chýbali | hotovo, model sa nevolal | `e2e/eval.spec.ts` 25 z 25 | `142a4e4` |
+| 5 Hodnotenie: test pexesa hral päť hier za sebou v skutočnom čase (tu 37 s) a na GitHube prekročil limit 60 s | rozdelený na samostatné testy, limit ani kontroly sa nemenili | `e2e/eval.spec.ts` pexeso a nákupný zoznam 8 z 8 v plnom Chromiu, najdlhší 25 s | `40b813a` |
+| Testy v plnom Chrome: klik do náhľadu do 100 ms po jeho otvorení dostane stránka okolo neho, nie appka | iba v testoch, človek tak rýchlo neklikne; test najprv počká, kým náhľad prijíma myš | bez čakania sa stratili 3 kliky zo 117, s ním 0 zo 136 | `v tomto commite` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
