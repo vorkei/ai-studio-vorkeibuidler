@@ -1,3 +1,5 @@
+import type { StoredTurn } from './db';
+
 interface Ordered {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -32,4 +34,16 @@ export function withSeq<T extends Ordered>(messages: T[]): Array<T & { seq: numb
       return { ...m, seq: next };
     })
     .reverse();
+}
+
+/** A message of the conversation as this device stores it. */
+export function messageFromTurn(turn: StoredTurn & { id: string }) {
+  return {
+    id: turn.id,
+    role: turn.role,
+    text: turn.content,
+    done: true,
+    ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
+    ...(turn.intent ? { intent: turn.intent } : {}),
+  };
 }

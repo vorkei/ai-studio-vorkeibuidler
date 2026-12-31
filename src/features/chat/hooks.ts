@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { prefersReducedMotion } from '../../lib/utils';
 import {
   useComposerHeight,
   useKeyboardState,
   useMessageList,
   useNewMessageAnimation,
 } from './ChatProvider';
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /* ==========================================================================
    1. useFirstMessageAnimation({ disabled })

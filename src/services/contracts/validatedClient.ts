@@ -5,11 +5,23 @@ import {
   MessageSchema,
   createApiResponseSchema,
   formatZodErrorsSlovak,
+  type ApiErrorResponse,
   type ApiResponse,
   type AttachmentContract,
   type DraftRecordContract,
   type MessageContract,
 } from '../../../shared/contracts';
+
+function rejected(error: z.ZodError, isTooLarge: (issue: z.ZodError['issues'][number]) => boolean): ApiErrorResponse {
+  const formatted = formatZodErrorsSlovak(error);
+  return {
+    ok: false,
+    code: error.issues.some(isTooLarge) ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR',
+    message: formatted.summary,
+    retryable: false,
+    fieldErrors: formatted.fieldErrors,
+  };
+}
 
 /** Runtime-validates an attachment before adding it to the composer. */
 export function validateAttachment(input: unknown): ApiResponse<AttachmentContract> {
@@ -17,17 +29,10 @@ export function validateAttachment(input: unknown): ApiResponse<AttachmentContra
   if (result.success) {
     return { ok: true, data: result.data };
   }
-  const formatted = formatZodErrorsSlovak(result.error);
-  const isSizeError = result.error.issues.some(
+  return rejected(
+    result.error,
     issue => issue.path.includes('sizeBytes') || issue.message.includes('MB') || issue.message.includes('KB'),
   );
-  return {
-    ok: false,
-    code: isSizeError ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR',
-    message: formatted.summary,
-    retryable: false,
-    fieldErrors: formatted.fieldErrors,
-  };
 }
 
 /** Runtime-validates an outgoing message (including attachments) before sending. */
@@ -36,17 +41,10 @@ export function validateOutgoingMessage(input: unknown): ApiResponse<MessageCont
   if (result.success) {
     return { ok: true, data: result.data };
   }
-  const formatted = formatZodErrorsSlovak(result.error);
-  const isSizeError = result.error.issues.some(
+  return rejected(
+    result.error,
     issue => issue.message.includes('MB') || issue.message.includes('KB'),
   );
-  return {
-    ok: false,
-    code: isSizeError ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR',
-    message: formatted.summary,
-    retryable: false,
-    fieldErrors: formatted.fieldErrors,
-  };
 }
 
 /**

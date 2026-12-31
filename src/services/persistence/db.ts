@@ -12,6 +12,14 @@ export interface PersistenceScope {
   epoch: number;
 }
 
+export interface StoredTurn {
+  id?: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  seq?: number;
+  intent?: 'plan' | 'code' | 'auto';
+}
+
 export interface StoredProject {
   id: string;
   title: string;
@@ -28,18 +36,12 @@ export interface StoredProject {
   deletedElsewhere?: boolean;
   /** Deleted here while the cloud was out of reach: only this mark is left until the cloud deletes it. */
   deletedHere?: boolean;
-  conversation?: Array<{
-    id?: string;
-    role: 'user' | 'assistant' | 'system';
-    content: string;
-    seq?: number;
-    intent?: 'plan' | 'code' | 'auto';
-  }>;
+  conversation?: StoredTurn[];
 }
 
-export interface StoredSnapshot {
+/** One version of a project. */
+export interface VersionRecord {
   id: string;
-  projectId: string;
   v: number;
   prompt: string;
   kind: string;
@@ -48,6 +50,10 @@ export interface StoredSnapshot {
   pinned?: boolean;
   sourceFiles?: string;
   parentId?: string | null;
+}
+
+export interface StoredSnapshot extends VersionRecord {
+  projectId: string;
 }
 
 export interface StoredFile {

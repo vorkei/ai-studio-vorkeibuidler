@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { prefersReducedMotion } from '../../lib/utils';
 
 /**
  * In-memory per-account & per-project registry of seen message/block IDs.
@@ -36,10 +37,7 @@ interface DisableFadeCtx {
 const DisableFadeContext = createContext<DisableFadeCtx | null>(null);
 
 function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
+  const [reduced, setReduced] = useState<boolean>(prefersReducedMotion);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;

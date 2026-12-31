@@ -1,4 +1,5 @@
 import type { StateCreator, StoreApi } from 'zustand';
+import type { VersionRecord } from '../../services/persistence/db';
 import type { Recovery } from '../../services/persistence/recovery';
 import type { PreviewIssue } from '../../features/workspace/previewCheck';
 import type { AppKind } from '../../lib/templates';
@@ -21,17 +22,7 @@ export interface Message {
   steps?: ActivityStep[];
 }
 
-export interface Snapshot {
-  id: string;
-  v: number;
-  prompt: string;
-  kind: string;
-  time: string;
-  html: string;
-  pinned?: boolean;
-  sourceFiles?: string;
-  parentId?: string | null;
-}
+export type Snapshot = VersionRecord;
 
 export interface ToastItem {
   id: string;

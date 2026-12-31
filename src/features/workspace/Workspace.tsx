@@ -14,6 +14,7 @@ import { DeviceStage, HISTORY_RAIL_FROM, SplitHandle, useChatWidth, useHistorySh
 import { PREVIEW_SANDBOX } from './previewDocument';
 import { SnapshotDiffView } from './SnapshotDiffView';
 import { useCodeEdits } from './useCodeEdits';
+import { useEditorKeys } from './useEditorKeys';
 import { useLayoutCheck } from './useLayoutCheck';
 import { usePreviewFrame } from './usePreviewFrame';
 import { WorkspaceNotices } from './WorkspaceNotices';
@@ -41,11 +42,7 @@ export function Workspace() {
   const loadSnapshotBodyIfMissing = useStore(s => s.loadSnapshotBodyIfMissing);
   const restoreSnapshot = useStore(s => s.restoreSnapshot);
   const html = useStore(s => (s.viewing ? s.viewing.html : s.liveHtml));
-  const activeSnap = useStore(s =>
-    s.viewing
-      ? s.viewing
-      : (s.snapshots.find(item => item.id === s.liveId) ?? s.snapshots[s.snapshots.length - 1] ?? null),
-  );
+  const activeSnap = useStore(s => s.edSnap());
 
   const accountScope = persistenceScope().databaseName ?? 'locked';
   const isolationKey = `${accountScope}:${projectId}`;
@@ -85,20 +82,7 @@ export function Workspace() {
   const { activeFiles, setActiveFileName, hasUnsavedCode, commitCodeEdits, guardUnsaved } = edits;
   const check = useLayoutCheck(isolationKey, html);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setSwitcherOpen(v => !v);
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && hasUnsavedCode) {
-        e.preventDefault();
-        commitCodeEdits();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [hasUnsavedCode, commitCodeEdits]);
+  useEditorKeys(hasUnsavedCode, commitCodeEdits, setSwitcherOpen);
 
   const { iframeRef, previewDoc, runtimeError, setRuntimeError } = usePreviewFrame({
     isolationKey,

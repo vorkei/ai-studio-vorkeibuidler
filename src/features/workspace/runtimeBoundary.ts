@@ -4,6 +4,7 @@
  * čistý panel s bezpečným 1-klik prepojením na AI opravu v chate.
  */
 
+import { stripControlChars } from '../../lib/utils';
 import { insertFirst, isExtensionFault } from './previewDocument';
 
 export const RUNTIME_CRASH_MESSAGE_TYPE = 'VORKEI_RUNTIME_CRASH_REPAIR' as const;
@@ -22,7 +23,7 @@ const MAX_SHORT_LEN = 160;
 
 function cleanText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+  return stripControlChars(value).trim().slice(0, maxLen);
 }
 
 /** Validates incoming iframe runtime crash/error messages against source window, token, and schema. */

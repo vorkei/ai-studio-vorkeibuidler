@@ -21,6 +21,7 @@ export {
   createApiResponseSchema,
   type ActivityStep,
   type LostParts,
+  type ApiErrorResponse,
   type ApiResponse,
   type AttachmentContract,
   type DailyUsage,

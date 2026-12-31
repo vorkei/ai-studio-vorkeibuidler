@@ -1,6 +1,6 @@
 import type { StoredProject, StoredSnapshot } from './db';
 import type { CloudMessageRecord } from './cloudStore';
-import { sortMessages } from './messageOrder';
+import { messageFromTurn, sortMessages } from './messageOrder';
 import type { VersionBody } from './versionBody';
 
 /** Project fields that can change on more than one device. */
@@ -46,14 +46,7 @@ export function mergeWorkspaces(local: LocalWorkspace, cloud: CloudWorkspace): M
   const base = local.project.cloudMeta;
   const localMessages: MergedMessage[] = (local.project.conversation ?? [])
     .filter(turn => !!turn.id && turn.content.trim().length > 0)
-    .map(turn => ({
-      id: turn.id!,
-      role: turn.role,
-      text: turn.content,
-      done: true,
-      ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
-      ...(turn.intent ? { intent: turn.intent } : {}),
-    }));
+    .map(turn => messageFromTurn({ ...turn, id: turn.id! }));
 
   // Messages: older cloud-only pages, shared history in local order, newer cloud-only, then local-only.
   const localIds = new Set(localMessages.map(m => m.id));
