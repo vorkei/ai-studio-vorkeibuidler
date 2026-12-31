@@ -34,3 +34,17 @@ export function formatRelativeTime(timestamp: number): string {
 export function formatCount(count: number): string {
   return count.toLocaleString('sk-SK');
 }
+
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** Removes control characters, but keeps tabs and line breaks. */
+export function stripControlChars(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}

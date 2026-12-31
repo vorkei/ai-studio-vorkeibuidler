@@ -1,4 +1,6 @@
+import { clearAllActivityForCurrentScope, clearProjectActivity } from './activityCache';
 import {
+  clearCurrentAccountData,
   persistenceScope,
   selectPersistenceScope,
   type StoredFile,
@@ -7,7 +9,7 @@ import {
 } from './db';
 import { loadCloudProjects, type CloudProjectsPage, type FirestoreCursor } from './cloudStore';
 import { editProject, listProjects, readProject, type ProjectRecord } from './localDatabase';
-import { discardOwnJournal } from './recovery';
+import { clearAllRecoveryForCurrentScope, discardOwnJournal } from './recovery';
 
 export { selectPersistenceScope };
 
@@ -128,6 +130,7 @@ export async function listDeletedElsewhere(): Promise<StoredProject[]> {
 export async function markDeletedHere(projectId: string): Promise<boolean> {
   const deletedAt = Date.now();
   discardOwnJournal(projectId);
+  clearProjectActivity(projectId);
   return editProject(persistenceScope().databaseName, projectId, () => ({
     project: {
       id: projectId,
@@ -163,4 +166,12 @@ export async function loadAccountProjects(
 export async function removeLocalProject(projectId: string): Promise<void> {
   await editProject(persistenceScope().databaseName, projectId, () => null);
   discardOwnJournal(projectId);
+  clearProjectActivity(projectId);
+}
+
+/** Removes everything of the current account that this browser keeps; its cloud stays as it is. */
+export async function wipeLocalCopies(): Promise<void> {
+  await clearCurrentAccountData();
+  clearAllRecoveryForCurrentScope();
+  clearAllActivityForCurrentScope();
 }

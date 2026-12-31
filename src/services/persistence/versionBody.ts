@@ -1,4 +1,5 @@
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import { byteLength } from '../../lib/utils';
+import type { VfsFile } from '../../lib/vfs';
 
 /** Content of one version: the page and, when there are more files, all of them as JSON. */
 export interface VersionBody {
@@ -12,7 +13,6 @@ export type StoredBody = { html: string; files?: string } | { html: ''; gz: Uint
 /** Firestore refuses documents over 1 MiB; the rest is left for ids and overhead. */
 export const VERSION_BODY_MAX_BYTES = 900 * 1024;
 
-const byteLength = (text: string) => new TextEncoder().encode(text).byteLength;
 
 function isFileList(value: unknown): value is VfsFile[] {
   return (

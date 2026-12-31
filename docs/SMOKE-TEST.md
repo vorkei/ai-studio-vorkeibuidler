@@ -1,5 +1,7 @@
 # Smoke test nasadenej appky
 
+**Stav:** skript je overený proti miestnemu produkčnému serveru. Nasadená adresa a ručné kroky sú NEOVERENÉ.
+
 Rýchla odpoveď na otázku „žije to a dá sa to pustiť k ľuďom?“ Má dve časti: skript, ktorý nikoho neprihlási a nič nestojí, a sedem krokov, ktoré musí urobiť človek, lebo potrebujú skutočný Google a skutočné Gemini.
 
 ## 1. Skript
@@ -10,7 +12,7 @@ npx playwright install chromium          # iba prvýkrát
 npm run smoke -- https://adresa-appky
 ```
 
-Spusti ho najprv na adrese kandidáta (`https://kandidat---…`, krok 5 v [NASADENIE.md](NASADENIE.md)) a po prepnutí ešte raz na ostrej adrese. Pri úplne prvom nasadení kandidát nie je, vtedy ho spusti rovno na adrese appky. Trvá niekoľko sekúnd. Keď je všetko v poriadku, skončí kódom 0, pri chybe 1.
+Spusti ho najprv na adrese kandidáta (`https://kandidat---…`, časť 2, krok 5 v [NASADENIE.md](NASADENIE.md)) a po prepnutí ešte raz na ostrej adrese. Pri úplne prvom nasadení kandidát nie je, vtedy ho spusti rovno na adrese appky. Trvá niekoľko sekúnd. Keď je všetko v poriadku, skončí kódom 0, pri chybe 1.
 
 | Značka | Význam |
 |---|---|
@@ -51,7 +53,7 @@ Krok 2 je jedna platená požiadavka na AI. Koľko stála, uvidíš v logu serve
 | 6. Odhlás sa | prihlasovaciu obrazovku, projekty zmizli | |
 | 7. Logy: `severity>=ERROR` | nič | text chyby |
 
-Keď zlyhá krok 1 až 4, vráť návštevnosť na predošlú revíziu (NASADENIE.md, časť 3) a až potom hľadaj príčinu.
+Keď zlyhá krok 1 až 4, vráť návštevnosť na predošlú revíziu ([NASADENIE.md](NASADENIE.md), časť 3) a až potom hľadaj príčinu.
 
 ## 3. Ten istý postup bez Googlu a bez Gemini
 

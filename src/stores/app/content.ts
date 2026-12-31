@@ -1,4 +1,4 @@
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs';
 import { versionFiles, type VersionBody } from '../../services/persistence/versionBody';
 import type { Message, Snapshot, AppState } from './types';
 

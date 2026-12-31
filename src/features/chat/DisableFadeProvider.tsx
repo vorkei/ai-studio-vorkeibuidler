@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { prefersReducedMotion } from '../../lib/utils';
 
 /**
  * In-memory per-account & per-project registry of seen message/block IDs.
@@ -26,17 +27,7 @@ function getScopeSet(scopeKey: string): Set<string> {
   return set;
 }
 
-export function clearSeenRegistryForAccount(accountScope: string): void {
-  const prefix = `${accountScope}:`;
-  for (const key of sessionSeenRegistry.keys()) {
-    if (key.startsWith(prefix)) {
-      sessionSeenRegistry.delete(key);
-    }
-  }
-}
-
 interface DisableFadeCtx {
-  fadeDisabled: boolean;
   hasSeen: (key: string) => boolean;
   markSeen: (key: string) => void;
   markManySeen: (keys: readonly string[]) => void;
@@ -46,10 +37,7 @@ interface DisableFadeCtx {
 const DisableFadeContext = createContext<DisableFadeCtx | null>(null);
 
 function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
+  const [reduced, setReduced] = useState<boolean>(prefersReducedMotion);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -67,7 +55,6 @@ export interface DisableFadeProviderProps {
   accountScope: string;
   projectId: string;
   initialSeenIds?: readonly string[];
-  disabled?: boolean;
   children: ReactNode;
 }
 
@@ -75,7 +62,6 @@ export function DisableFadeProvider({
   accountScope,
   projectId,
   initialSeenIds,
-  disabled = false,
   children,
 }: DisableFadeProviderProps) {
   const scopeKey = `${accountScope}:${projectId}`;
@@ -104,25 +90,22 @@ export function DisableFadeProvider({
     for (const key of keys) set.add(key);
   }, []);
 
-  const fadeDisabled = disabled || reducedMotion;
-
   const shouldAnimate = useCallback(
     (key: string, isStreaming: boolean) => {
-      if (fadeDisabled || !isStreaming) return false;
+      if (reducedMotion || !isStreaming) return false;
       return !seenSetRef.current.has(key);
     },
-    [fadeDisabled],
+    [reducedMotion],
   );
 
   const value = useMemo<DisableFadeCtx>(
     () => ({
-      fadeDisabled,
       hasSeen,
       markSeen,
       markManySeen,
       shouldAnimate,
     }),
-    [fadeDisabled, hasSeen, markSeen, markManySeen, shouldAnimate],
+    [hasSeen, markSeen, markManySeen, shouldAnimate],
   );
 
   return <DisableFadeContext.Provider value={value}>{children}</DisableFadeContext.Provider>;
@@ -132,7 +115,6 @@ export function useDisableFade(): DisableFadeCtx {
   const ctx = useContext(DisableFadeContext);
   if (!ctx) {
     return {
-      fadeDisabled: false,
       hasSeen: () => false,
       markSeen: () => {},
       markManySeen: () => {},

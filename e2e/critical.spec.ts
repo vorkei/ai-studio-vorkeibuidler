@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   EMULATOR,
+  accountId,
   cloudHasProject,
   deleteFromCloud,
   answer,
@@ -394,6 +395,22 @@ test('F2.8: all files of a version come back from the cloud, also when they are 
   expect(await read(snapshots[1].id)).toEqual(files(1_000));
   expect(await read(snapshots[2].id)).toEqual(files(1_200_000));
   expect((await read(snapshots[3].id)).map(f => f.name)).toEqual(['index.html', 'styl.css', 'skripty/app.js']);
+});
+
+test('F2.8: opening a version whose code the cloud no longer has says so', async ({ page }) => {
+  await open(page, user('lost'));
+  await generate(page, 'Prvá');
+  await generate(page, 'Druhá');
+  const { projectId, snapshots } = await state(page);
+  const uid = await accountId(page);
+  await wipeDevice(page);
+  await deleteFromCloud(
+    `projects/demo-vorkei/databases/(default)/documents/users/${uid}/projects/${projectId}/snapshotBodies/${snapshots[0].id}`,
+  );
+  await reload(page);
+  await page.getByRole('button', { name: 'Ukázať históriu verzií' }).click();
+  await page.getByRole('listitem').filter({ hasText: 'Verzia 1' }).getByRole('button', { name: 'Zobraziť' }).click();
+  await expect(page.getByText('Obsah tejto verzie sa v cloude nenašiel.')).toBeVisible();
 });
 
 test('F2.8: a version too big for the cloud stays here, is announced and does not block the others', async ({ page }) => {

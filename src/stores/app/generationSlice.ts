@@ -30,12 +30,6 @@ import { session, localWrites, cancelCloudDraftTimer } from './session';
 import { SUBMIT_INTENT_LABELS, readSavedSubmitIntent, writeSavedSubmitIntent } from './submitIntent';
 import type { Snapshot, GenerationSlice, Store, Slice } from './types';
 
-const GENERATION_MODE_LABELS: Record<GenerationMode, string> = {
-  fast: 'Rýchly návrh',
-  balanced: 'Vyvážený',
-  deep: 'Detailný návrh',
-};
-
 /** The question shown when the person approves a plan; the plan itself travels separately. */
 export const BUILD_PLAN_PROMPT = 'Vytvor aplikáciu podľa schváleného plánu.';
 
@@ -47,16 +41,13 @@ function promptTooLong(prompt: string): string | null {
 }
 
 export const createGenerationSlice: Slice<GenerationSlice> = (set, get, store) => ({
-  model: GENERATION_MODE_LABELS.balanced,
   generating: false,
   streamingPhase: 'idle',
   generationMode: 'balanced',
   submitIntent: readSavedSubmitIntent(),
   checkup: null,
 
-  setModel: model => set({ model }),
-
-  setGenerationMode: mode => set({ generationMode: mode, model: GENERATION_MODE_LABELS[mode] }),
+  setGenerationMode: mode => set({ generationMode: mode }),
 
   setSubmitIntent: intent => {
     writeSavedSubmitIntent(intent);
@@ -228,17 +219,8 @@ export const createGenerationSlice: Slice<GenerationSlice> = (set, get, store) =
       promptDraft: '',
       autoRestoredDraft: null,
     });
-    if (typeof document !== 'undefined') document.body.dataset.mode = 'work';
     // The question is saved right away, so closing the page before the answer does not lose it.
     void get().persistNow();
-    get().log(
-      activeIntent === 'plan'
-        ? `Pripravujem plán bez zmeny kódu (${GENERATION_MODE_LABELS[generationMode]})…`
-        : currentHtml
-          ? `Spúšťam iteratívnu úpravu (${SUBMIT_INTENT_LABELS[activeIntent]}, ${GENERATION_MODE_LABELS[generationMode]})…`
-          : `Spúšťam generovanie: ${kind.name} (${SUBMIT_INTENT_LABELS[activeIntent]}, ${GENERATION_MODE_LABELS[generationMode]})…`,
-      'info',
-    );
 
     const isStillActive = () =>
       !controller.signal.aborted &&
@@ -286,7 +268,6 @@ export const createGenerationSlice: Slice<GenerationSlice> = (set, get, store) =
       updateAssistant(prev => (prev.trim() ? `${prev.trim()}\n\n${message}` : message), true, true);
       set({ generating: false, streamingPhase: 'idle' });
       persistActivityForProject();
-      get().log(message, 'err');
       get().toast(message, 'err');
     };
 
@@ -444,7 +425,6 @@ export const createGenerationSlice: Slice<GenerationSlice> = (set, get, store) =
             set({ generating: false, streamingPhase: 'idle' });
             persistActivityForProject();
             if (createdSnap) {
-              get().log(`Hotovo — uložená verzia v${createdSnap.v}.`, 'ok');
               get().toast(`Verzia v${createdSnap.v} pripravená`, 'ok');
             }
             void get().persistNow();

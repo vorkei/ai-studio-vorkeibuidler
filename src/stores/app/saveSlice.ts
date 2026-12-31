@@ -53,6 +53,12 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
       );
     }
 
+    const keepRecovery = (includeChanges = false) => {
+      if (checkpoint(get(), includeChanges) || session.checkpointFailureWarned) return;
+      session.checkpointFailureWarned = true;
+      get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
+    };
+
     const write = async (): Promise<boolean> => {
       if (previousLocal) await previousLocal;
       if (!active()) return false;
@@ -148,11 +154,7 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
             cloudSyncPendingProjects.delete(current.projectId);
             if (latest() && get().saveStatus === 'saving') {
               set({ saveStatus: 'server', lastSavedAt: savedAt });
-              const ok = checkpoint(get());
-              if (!ok && !session.checkpointFailureWarned) {
-                session.checkpointFailureWarned = true;
-                get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
-              }
+              keepRecovery();
             }
             return true;
           }
@@ -190,17 +192,9 @@ export const createSaveSlice: Slice<SaveSlice> = (set, get, store) => ({
 
       if (!err && latest() && get().saveStatus === 'saving') {
         set({ saveStatus: 'local' });
-        const ok = checkpoint(get());
-        if (!ok && !session.checkpointFailureWarned) {
-          session.checkpointFailureWarned = true;
-          get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
-        }
+        keepRecovery();
       } else if (!err) {
-        const ok = checkpoint(get(), true);
-        if (!ok && !session.checkpointFailureWarned) {
-          session.checkpointFailureWarned = true;
-          get().toast('Lokálne úložisko prehliadača je plné — bod obnovy sa neuložil.', 'warn');
-        }
+        keepRecovery(true);
       }
       return !err;
     };

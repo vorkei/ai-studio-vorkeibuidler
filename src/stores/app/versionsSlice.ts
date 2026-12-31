@@ -11,7 +11,37 @@ import { MAX_VERSION_NOTE_LENGTH } from '../../../shared/contracts';
 import { versionFiles, type VersionBody } from '../../services/persistence/versionBody';
 import { formatCount, now, uid } from '../../lib/utils';
 import { withLoadedBody } from './content';
-import type { Snapshot, VersionsSlice, Slice } from './types';
+import type { Snapshot, VersionsSlice, Slice, Store } from './types';
+
+const nextVersion = (snapshots: Snapshot[]) => Math.max(0, ...snapshots.map(item => item.v)) + 1;
+
+/**
+ * Reads the code of a version from the cloud. Null means that there is nothing to show: no account,
+ * another project was opened, or the person was told why it did not work.
+ */
+async function loadBody(
+  set: Store['setState'],
+  get: Store['getState'],
+  id: string,
+): Promise<VersionBody | null> {
+  const { kind, userId, epoch } = persistenceScope();
+  const { projectId } = get();
+  if (kind !== 'account' || !userId) return null;
+
+  set({ loadingSnapshotBodyId: id });
+  try {
+    const body = await loadCloudSnapshotBody(userId, projectId, id);
+    if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return null;
+    if (!body) get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
+    return body;
+  } catch (err) {
+    console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
+    get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
+    return null;
+  } finally {
+    if (get().loadingSnapshotBodyId === id) set({ loadingSnapshotBodyId: null });
+  }
+}
 
 export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
   snapshots: [],
@@ -30,7 +60,7 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
     const snap: Snapshot = {
       id: uid(),
       parentId: s.liveId,
-      v: Math.max(0, ...s.snapshots.map(item => item.v)) + 1,
+      v: nextVersion(s.snapshots),
       prompt,
       kind,
       time: now(),
@@ -91,7 +121,7 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
     const snap: Snapshot = {
       id: uid(),
       parentId: s.viewing?.id ?? s.liveId,
-      v: Math.max(0, ...s.snapshots.map(item => item.v)) + 1,
+      v: nextVersion(s.snapshots),
       prompt: note,
       kind: baseKind,
       time: now(),
@@ -115,28 +145,7 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
     const snap = get().snapshots.find(item => item.id === id);
     if (!snap) return;
     set({ viewing: snap, tab: 'preview' });
-    if (snap.html) return;
-
-    const scope = persistenceScope();
-    const projectId = get().projectId;
-    const epoch = scope.epoch;
-    if (scope.kind !== 'account' || !scope.userId) return;
-
-    set({ loadingSnapshotBodyId: id });
-    void loadCloudSnapshotBody(scope.userId, projectId, id)
-      .then(body => {
-        if (persistenceScope().epoch !== epoch || get().projectId !== projectId || !body) return;
-        set(state => withLoadedBody(state, id, body));
-      })
-      .catch(err => {
-        console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
-        get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
-      })
-      .finally(() => {
-        if (get().loadingSnapshotBodyId === id) {
-          set({ loadingSnapshotBodyId: null });
-        }
-      });
+    void get().loadSnapshotBodyIfMissing(id);
   },
 
   backToLive: () => set({ viewing: null }),
@@ -161,57 +170,19 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
       return;
     }
 
-    const scope = persistenceScope();
-    const projectId = get().projectId;
-    const epoch = scope.epoch;
-    if (scope.kind !== 'account' || !scope.userId) return;
-
-    set({ loadingSnapshotBodyId: id });
-    void loadCloudSnapshotBody(scope.userId, projectId, id)
-      .then(body => {
-        if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return;
-        if (!body) {
-          get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
-          return;
-        }
-        applyRestore(body);
-      })
-      .catch(err => {
-        console.warn('Obnova tela snímky zlyhala:', errorKind(err));
-        get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
-      })
-      .finally(() => {
-        if (get().loadingSnapshotBodyId === id) {
-          set({ loadingSnapshotBodyId: null });
-        }
-      });
+    void loadBody(set, get, id).then(body => {
+      if (body) applyRestore(body);
+    });
   },
 
   loadSnapshotBodyIfMissing: async id => {
     const snap = get().snapshots.find(item => item.id === id);
     if (!snap) return null;
     if (snap.html) return snap.html;
-
-    const scope = persistenceScope();
-    const projectId = get().projectId;
-    const epoch = scope.epoch;
-    if (scope.kind !== 'account' || !scope.userId) return null;
-
-    set({ loadingSnapshotBodyId: id });
-    try {
-      const body = await loadCloudSnapshotBody(scope.userId, projectId, id);
-      if (persistenceScope().epoch !== epoch || get().projectId !== projectId || !body) return null;
-      set(state => withLoadedBody(state, id, body));
-      return body.html;
-    } catch (err) {
-      console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
-      get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
-      return null;
-    } finally {
-      if (get().loadingSnapshotBodyId === id) {
-        set({ loadingSnapshotBodyId: null });
-      }
-    }
+    const body = await loadBody(set, get, id);
+    if (!body) return null;
+    set(state => withLoadedBody(state, id, body));
+    return body.html;
   },
 
   pinSnapshot: id => {
@@ -317,11 +288,6 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
     const ok = await get().persistNow();
     if (ok) get().toast(`Verzia v${target.v} odstránená`, 'ok');
     return ok;
-  },
-
-  currentHtml: () => {
-    const s = get();
-    return s.viewing ? s.viewing.html : s.liveHtml;
   },
 
   edSnap: () => {

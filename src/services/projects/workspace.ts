@@ -9,7 +9,6 @@ export async function openLocalWorkspace(projectId: string, signal?: AbortSignal
   // A project can also be only a conversation about a plan.
   if (updated.liveId || updated.messages.length > 0) {
     updated.setMode('work');
-    if (updated.liveId) updated.setMview('canvas');
   } else {
     updated.setMode('home');
   }

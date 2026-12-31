@@ -4,42 +4,39 @@ import { handleFirestoreError, isQuotaExceededError, OperationType } from '../..
 import { isSafeDocId, refusedButGone } from './common';
 import { syncedDocKeys, snapshotBodyCache, syncedKey } from './syncCache';
 
-/** Updates only the tiny `pinned` flag on snapshot metadata (no HTML payload rewrite). */
-export async function updateCloudSnapshotPin(
+/** Changes one small field of a version (never rewrites its HTML). */
+async function updateVersion(
   uid: string,
   projectId: string,
   snapshotId: string,
-  pinned: boolean,
+  change: { pinned: boolean } | { prompt: string },
 ): Promise<void> {
   if (!isSafeDocId(uid) || !isSafeDocId(projectId) || !isSafeDocId(snapshotId)) return;
   const path = `users/${uid}/projects/${projectId}/snapshots/${snapshotId}`;
   try {
-    await updateDoc(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId), {
-      pinned: Boolean(pinned),
-    });
+    await updateDoc(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId), change);
   } catch (error) {
     if (isQuotaExceededError(error)) return;
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-/** Updates only the compact `prompt` note on snapshot metadata (never touches immutable body). */
-export async function updateCloudSnapshotPrompt(
+export function updateCloudSnapshotPin(
+  uid: string,
+  projectId: string,
+  snapshotId: string,
+  pinned: boolean,
+): Promise<void> {
+  return updateVersion(uid, projectId, snapshotId, { pinned });
+}
+
+export function updateCloudSnapshotPrompt(
   uid: string,
   projectId: string,
   snapshotId: string,
   prompt: string,
 ): Promise<void> {
-  if (!isSafeDocId(uid) || !isSafeDocId(projectId) || !isSafeDocId(snapshotId)) return;
-  const path = `users/${uid}/projects/${projectId}/snapshots/${snapshotId}`;
-  try {
-    await updateDoc(doc(db, 'users', uid, 'projects', projectId, 'snapshots', snapshotId), {
-      prompt: prompt.trim() || 'Bez popisu',
-    });
-  } catch (error) {
-    if (isQuotaExceededError(error)) return;
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  return updateVersion(uid, projectId, snapshotId, { prompt: prompt.trim() || 'Bez popisu' });
 }
 
 /** Atomically deletes a snapshot metadata doc and its split immutable body doc (zero extra reads). */

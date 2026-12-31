@@ -4,6 +4,7 @@
  * čistý panel s bezpečným 1-klik prepojením na AI opravu v chate.
  */
 
+import { stripControlChars } from '../../lib/utils';
 import { insertFirst, isExtensionFault } from './previewDocument';
 
 export const RUNTIME_CRASH_MESSAGE_TYPE = 'VORKEI_RUNTIME_CRASH_REPAIR' as const;
@@ -12,21 +13,17 @@ export const RUNTIME_ERROR_DETECTED_TYPE = 'VORKEI_RUNTIME_ERROR_DETECTED' as co
 export interface RuntimeCrashPayload {
   type: typeof RUNTIME_CRASH_MESSAGE_TYPE | typeof RUNTIME_ERROR_DETECTED_TYPE;
   message: string;
-  stack?: string;
   component?: string;
-  filename?: string;
   lineno?: number;
   colno?: number;
-  timestamp: number;
 }
 
 const MAX_MSG_LEN = 600;
-const MAX_STACK_LEN = 2500;
 const MAX_SHORT_LEN = 160;
 
 function cleanText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+  return stripControlChars(value).trim().slice(0, maxLen);
 }
 
 /** Validates incoming iframe runtime crash/error messages against source window, token, and schema. */
@@ -49,12 +46,9 @@ export function parseRuntimeCrashMessage(
   return {
     type: rec.type,
     message,
-    stack: cleanText(rec.stack, MAX_STACK_LEN) || undefined,
     component: cleanText(rec.component, MAX_SHORT_LEN) || undefined,
-    filename: cleanText(rec.filename, MAX_SHORT_LEN) || undefined,
     lineno: typeof rec.lineno === 'number' && Number.isFinite(rec.lineno) ? rec.lineno : undefined,
     colno: typeof rec.colno === 'number' && Number.isFinite(rec.colno) ? rec.colno : undefined,
-    timestamp: Date.now(),
   };
 }
 
@@ -101,9 +95,7 @@ export function getRuntimeBoundaryScript(token: string): string {
         vorkeiToken: TOKEN,
         type: type,
         message: String(payload.message || '').slice(0, ${MAX_MSG_LEN}),
-        stack: String(payload.stack || '').slice(0, ${MAX_STACK_LEN}),
         component: String(payload.component || '').slice(0, ${MAX_SHORT_LEN}),
-        filename: String(payload.filename || '').slice(0, ${MAX_SHORT_LEN}),
         lineno: Number(payload.lineno) || 0,
         colno: Number(payload.colno) || 0
       }, '*');

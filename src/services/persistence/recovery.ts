@@ -1,31 +1,23 @@
 import type { ActivityStep } from '../../../shared/contracts/schemas';
 import { sanitizeActivitySteps } from './activityCache';
-import { persistenceScope } from './db';
+import { isStorageQuotaError, keysWithPrefix, removeKeysWithPrefix } from './browserStorage';
+import { persistenceScope, type VersionRecord } from './db';
 
 const RECOVERY_PREFIX = 'vorkei_recovery_journal::';
 
+interface JournalMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  done?: boolean;
+  seq?: number;
+  intent?: 'plan' | 'code' | 'auto';
+  steps?: ActivityStep[];
+}
+
 export interface RecoveryChanges {
-  snapshots?: Array<{
-    id: string;
-    v: number;
-    prompt: string;
-    kind: string;
-    time: string;
-    html: string;
-    pinned?: boolean;
-    msg?: string;
-    sourceFiles?: string;
-    parentId?: string | null;
-  }>;
-  messages?: Array<{
-    id: string;
-    role: 'user' | 'assistant' | 'system';
-    text: string;
-    done?: boolean;
-    seq?: number;
-    intent?: 'plan' | 'code' | 'auto';
-    steps?: ActivityStep[];
-  }>;
+  snapshots?: VersionRecord[];
+  messages?: JournalMessage[];
   liveId?: string | null;
   liveHtml?: string | null;
   isPublic?: boolean;
@@ -49,28 +41,8 @@ export interface CheckpointSource {
   projectTitle: string;
   promptDraft: string;
   isPublic: boolean;
-  snapshots: Array<{
-    id: string;
-    v: number;
-    prompt: string;
-    kind: string;
-    time: string;
-    html: string;
-    pinned?: boolean;
-    msg?: string;
-    sourceFiles?: string;
-    parentId?: string | null;
-  }>;
-  messages: Array<{
-    id: string;
-    role: 'user' | 'assistant' | 'system';
-    text: string;
-    done?: boolean;
-    seq?: number;
-    failed?: boolean;
-    intent?: 'plan' | 'code' | 'auto';
-    steps?: ActivityStep[];
-  }>;
+  snapshots: VersionRecord[];
+  messages: Array<JournalMessage & { failed?: boolean }>;
   liveId: string | null;
   liveHtml: string | null;
 }
@@ -96,18 +68,6 @@ let lastCheckpointCompacted = false;
 
 export function didLastCheckpointCompact(): boolean {
   return lastCheckpointCompacted;
-}
-
-function isLocalStorageQuotaError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const e = err as { name?: string; code?: number; message?: string };
-  return (
-    e.name === 'QuotaExceededError' ||
-    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-    e.code === 22 ||
-    e.code === 1014 ||
-    (typeof e.message === 'string' && /quota/i.test(e.message))
-  );
 }
 
 function buildCompactRecovery(record: Recovery, mode: 'keep-live' | 'metadata-only'): Recovery {
@@ -170,13 +130,14 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
       ? {
           snapshots: state.snapshots.length > 0 ? state.snapshots : undefined,
           messages: state.messages.length > 0
-            ? state.messages.filter(m => m.done !== false && !m.failed).map(({ id, role, text, done, intent, steps }) => {
+            ? state.messages.filter(m => m.done !== false && !m.failed).map(({ id, role, text, done, seq, intent, steps }) => {
                 const safeSteps = steps && steps.length > 0 ? sanitizeActivitySteps(steps) : [];
                 return {
                   id,
                   role,
                   text,
                   done,
+                  ...(seq !== undefined ? { seq } : {}),
                   ...(intent ? { intent } : {}),
                   ...(safeSteps.length > 0 ? { steps: safeSteps } : {}),
                 };
@@ -193,7 +154,7 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
     window.localStorage.setItem(key, JSON.stringify(record));
     return true;
   } catch (err) {
-    if (!isLocalStorageQuotaError(err) || !record.changes) {
+    if (!isStorageQuotaError(err) || !record.changes) {
       return false;
     }
     // Progressive compaction keeps live preview first, then falls back to metadata + messages + draft.
@@ -203,13 +164,23 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
         lastCheckpointCompacted = true;
         return true;
       } catch (retryErr) {
-        if (!isLocalStorageQuotaError(retryErr)) {
+        if (!isStorageQuotaError(retryErr)) {
           return false;
         }
       }
     }
     return false;
   }
+}
+
+/** A journal entry of the active account; null when it is missing, incomplete or belongs to someone else. */
+function readRecord(key: string): Recovery | null {
+  const raw = window.localStorage.getItem(key);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as Recovery;
+  if (!parsed || typeof parsed.promptDraft !== 'string' || typeof parsed.projectId !== 'string') return null;
+  const candidate: Recovery = { ...parsed, key };
+  return isRecoveryOwnedByCurrentScope(candidate) ? candidate : null;
 }
 
 export function findRecovery(preferredProjectId?: string): Recovery | null {
@@ -221,28 +192,14 @@ export function findRecovery(preferredProjectId?: string): Recovery | null {
   try {
     if (preferredProjectId) {
       const exactKey = journalKey(scope.databaseName, preferredProjectId);
-      const raw = window.localStorage.getItem(exactKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Recovery;
-        if (parsed && typeof parsed.promptDraft === 'string' && typeof parsed.projectId === 'string') {
-          const candidate: Recovery = { ...parsed, key: exactKey };
-          if (isRecoveryOwnedByCurrentScope(candidate)) {
-            return candidate;
-          }
-        }
-      }
+      const exact = readRecord(exactKey);
+      if (exact) return exact;
     }
 
     let newest: Recovery | null = null;
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k || !k.startsWith(prefix)) continue;
-      const raw = window.localStorage.getItem(k);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as Recovery;
-      if (!parsed || typeof parsed.promptDraft !== 'string' || typeof parsed.projectId !== 'string') continue;
-      const candidate: Recovery = { ...parsed, key: k };
-      if (!isRecoveryOwnedByCurrentScope(candidate)) continue;
+    for (const k of keysWithPrefix(prefix)) {
+      const candidate = readRecord(k);
+      if (!candidate) continue;
       if (!newest || (candidate.savedAt ?? 0) > (newest.savedAt ?? 0)) {
         newest = candidate;
       }
@@ -253,7 +210,7 @@ export function findRecovery(preferredProjectId?: string): Recovery | null {
   }
 }
 
-export function forget(key: string, _projectId?: string): void {
+export function forget(key: string): void {
   const scope = persistenceScope();
   if (!scope.databaseName || typeof window === 'undefined') return;
   const prefix = journalPrefix(scope.databaseName);
@@ -283,9 +240,7 @@ export function listRecoveryEntriesForCurrentScope(): Recovery[] {
   const prefix = journalPrefix(scope.databaseName);
   const items: Recovery[] = [];
   try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k || !k.startsWith(prefix)) continue;
+    for (const k of keysWithPrefix(prefix)) {
       const raw = window.localStorage.getItem(k);
       if (!raw) continue;
       const parsed = JSON.parse(raw) as Recovery;
@@ -303,16 +258,5 @@ export function clearAllRecoveryForCurrentScope(): void {
   const scope = persistenceScope();
   if (!scope.databaseName || typeof window === 'undefined') return;
   const prefix = journalPrefix(scope.databaseName);
-  const toDelete: string[] = [];
-  for (let i = 0; i < window.localStorage.length; i++) {
-    const k = window.localStorage.key(i);
-    if (k && k.startsWith(prefix)) toDelete.push(k);
-  }
-  toDelete.forEach(k => {
-    try {
-      window.localStorage.removeItem(k);
-    } catch {
-      /* ignore */
-    }
-  });
+  removeKeysWithPrefix(prefix);
 }

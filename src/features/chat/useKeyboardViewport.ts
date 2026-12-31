@@ -1,33 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-
-export interface KeyboardViewportState {
-  keyboardHeight: number;
-  isKeyboardOpen: boolean;
-  viewportHeight: number;
-  keyboardOffsetTop: number;
-}
+import { useEffect, useState } from 'react';
 
 const KEYBOARD_MIN_PX = 60;
 
 /**
- * Tracks window.visualViewport for iOS Safari + Android Chrome PWAs:
+ * Height of the on-screen keyboard. Tracks window.visualViewport for iOS Safari + Android Chrome PWAs:
  * - keyboardHeight = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
- * - Deduplicates identical rounded values so listeners never spam updates
  * - Coalesces visibilitychange resume bursts via a single rAF pass to avoid
  *   the triple scroll/layout recalculation bug on iOS resume.
  */
-export function useKeyboardViewport(): KeyboardViewportState {
-  const [state, setState] = useState<KeyboardViewportState>(() => {
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 0;
-    return {
-      keyboardHeight: 0,
-      isKeyboardOpen: false,
-      viewportHeight: vh,
-      keyboardOffsetTop: 0,
-    };
-  });
-
-  const lastSnapshotRef = useRef<string>('');
+export function useKeyboardViewport(): number {
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -39,22 +21,8 @@ export function useKeyboardViewport(): KeyboardViewportState {
 
     const commitMeasurement = () => {
       rafId = 0;
-      const innerH = window.innerHeight;
-      const vvHeight = Math.round(vv.height);
-      const offsetTop = Math.round(vv.offsetTop);
-      const rawKeyboard = Math.max(0, Math.round(innerH - vv.height - vv.offsetTop));
-      const keyboardHeight = rawKeyboard > KEYBOARD_MIN_PX ? rawKeyboard : 0;
-
-      const signature = `${keyboardHeight}:${vvHeight}:${offsetTop}`;
-      if (signature === lastSnapshotRef.current) return;
-      lastSnapshotRef.current = signature;
-
-      setState({
-        keyboardHeight,
-        isKeyboardOpen: keyboardHeight > 0,
-        viewportHeight: vvHeight,
-        keyboardOffsetTop: offsetTop,
-      });
+      const rawKeyboard = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardHeight(rawKeyboard > KEYBOARD_MIN_PX ? rawKeyboard : 0);
     };
 
     const scheduleSync = () => {
@@ -95,5 +63,5 @@ export function useKeyboardViewport(): KeyboardViewportState {
     };
   }, []);
 
-  return state;
+  return keyboardHeight;
 }

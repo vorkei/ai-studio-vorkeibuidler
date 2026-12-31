@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { VfsFile } from '../../lib/vfs/filesFor';
+import type { VfsFile } from '../../lib/vfs';
 import { loadCloudSnapshotBody } from '../persistence/cloudStore';
 import { versionFiles, type VersionBody } from '../persistence/versionBody';
 import { persistenceScope } from '../persistence/db';

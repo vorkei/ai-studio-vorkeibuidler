@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
 import type { PreviewCheckResult } from '../../src/features/workspace/previewCheck.ts';
 import { healthOf, type AppHealth } from '../../src/features/workspace/autoRepair.ts';

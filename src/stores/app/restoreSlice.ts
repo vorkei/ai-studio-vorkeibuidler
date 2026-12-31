@@ -1,6 +1,6 @@
 import { errorKind } from '../../../shared/errorKind';
 import { attachCachedActivity } from '../../services/persistence/activityCache';
-import { checkpoint, findRecovery, forget } from '../../services/persistence/recovery';
+import { checkpoint, findRecovery, forget, type Recovery } from '../../services/persistence/recovery';
 import { persistenceScope } from '../../services/persistence/db';
 import {
   listPendingLocalProjects,
@@ -17,15 +17,33 @@ import {
   loadOlderCloudMessages,
   loadOlderCloudSnapshots,
   toCloudMeta,
+  type CloudMessageRecord,
 } from '../../services/persistence/cloudStore';
 import { mergeWorkspaces } from '../../services/persistence/reconcile';
-import { sortMessages } from '../../services/persistence/messageOrder';
+import { messageFromTurn, sortMessages } from '../../services/persistence/messageOrder';
 import { uid } from '../../lib/utils';
 import { finishDeletions, syncOtherPendingProjects } from './backgroundSync';
 import { buildVfs } from './content';
 import { isPureHomePromptDraft, unsavedRecovery } from './recoveryRules';
 import { session, resetCloudCursors } from './session';
-import type { Message, Snapshot, RestoreSlice, Slice } from './types';
+import type { Message, Snapshot, RestoreSlice, Slice, Store } from './types';
+
+const messageFromCloud = ({ id, role, text, done, seq }: CloudMessageRecord): Message => ({ id, role, text, done, seq });
+
+/** Puts an idea that was never sent back into the form on the home screen. */
+function openHomeDraft(set: Store['setState'], get: Store['getState'], draft: Recovery): void {
+  const savedAt = draft.savedAt ?? Date.now();
+  set({
+    projectId: draft.projectId,
+    promptDraft: draft.promptDraft,
+    isPublic: draft.changes?.isPublic ?? get().isPublic,
+    lastDraftSavedAt: savedAt,
+    recovery: null,
+    autoRestoredDraft: { savedAt },
+  });
+  forget(draft.key);
+  checkpoint(get(), true, false);
+}
 
 export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
   hasMoreMessages: false,
@@ -107,14 +125,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
               messages: attachCachedActivity(
                 targetProjectId,
                 merged?.messages ??
-                  (local.project.conversation ?? []).map(turn => ({
-                    id: turn.id || uid(),
-                    role: turn.role,
-                    text: turn.content,
-                    done: true,
-                    ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
-                    ...(turn.intent ? { intent: turn.intent } : {}),
-                  })),
+                  (local.project.conversation ?? []).map(turn => messageFromTurn({ ...turn, id: turn.id || uid() })),
               ),
               workspaceEpoch: epoch,
               snapshots: snaps,
@@ -158,13 +169,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
             const restoredVfs = buildVfs(snaps);
             const restoredMessages: Message[] = attachCachedActivity(
               bundle.project.id,
-              bundle.messages.map(m => ({
-                id: m.id,
-                role: m.role,
-                text: m.text,
-                done: m.done,
-                seq: m.seq,
-              })),
+              bundle.messages.map(messageFromCloud),
             );
             const autoRestorePureHomeDraft =
               !reload &&
@@ -184,11 +189,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
               saveStatus: 'server',
               recovery: autoRestorePureHomeDraft ? null : recovery,
               autoRestoredDraft: autoRestorePureHomeDraft
-                ? {
-                    scopeName: 'Firebase Cloud',
-                    savedAt: recovery.savedAt ?? Date.now(),
-                    length: recovery.promptDraft.trim().length,
-                  }
+                ? { savedAt: recovery.savedAt ?? Date.now() }
                 : null,
               hasMoreMessages: bundle.hasMoreMessages,
               hasMoreSnapshots: bundle.hasMoreSnapshots,
@@ -210,7 +211,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
               projectId: autoRestorePureHomeDraft ? recovery.projectId : bundle.project.id,
             });
             if (autoRestorePureHomeDraft) {
-              forget(recovery.key, recovery.projectId);
+              forget(recovery.key);
               checkpoint(get(), true, false);
             }
             if (reload) checkpoint(get());
@@ -228,11 +229,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
             recovery: null,
             hasMoreMessages: false,
             hasMoreSnapshots: false,
-            autoRestoredDraft: {
-              scopeName: 'Firebase Cloud',
-              savedAt: cloudDraft.savedAt,
-              length: cloudDraft.promptDraft.trim().length,
-            },
+            autoRestoredDraft: { savedAt: cloudDraft.savedAt },
           });
           checkpoint(get(), false, false);
           get().setMode('home');
@@ -251,22 +248,8 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
       if (!restored.project) {
         const rec = requestedId ? null : findRecovery();
         if (isPureHomePromptDraft(rec)) {
-          const savedAt = rec.savedAt ?? Date.now();
-          set({
-            projectId: rec.projectId,
-            promptDraft: rec.promptDraft,
-            isPublic: rec.changes?.isPublic ?? get().isPublic,
-            lastDraftSavedAt: savedAt,
-            saveStatus: 'local',
-            recovery: null,
-            autoRestoredDraft: {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt,
-              length: rec.promptDraft.trim().length,
-            },
-          });
-          forget(rec.key, rec.projectId);
-          checkpoint(get(), true, false);
+          openHomeDraft(set, get, rec);
+          set({ saveStatus: 'local' });
           return;
         }
         set({
@@ -294,14 +277,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
 
       const restoredMessages: Message[] = attachCachedActivity(
         restored.project.id,
-        (restored.project.conversation ?? []).map(turn => ({
-          id: turn.id || uid(),
-          role: turn.role,
-          text: turn.content,
-          done: true,
-          ...(turn.seq !== undefined ? { seq: turn.seq } : {}),
-          ...(turn.intent ? { intent: turn.intent } : {}),
-        })),
+        (restored.project.conversation ?? []).map(turn => messageFromTurn({ ...turn, id: turn.id || uid() })),
       );
 
       const autoRestorePureHomeDraft =
@@ -319,11 +295,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
         saveStatus: 'local',
         recovery: autoRestorePureHomeDraft ? null : recovery,
         autoRestoredDraft: autoRestorePureHomeDraft
-          ? {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt: recovery.savedAt ?? Date.now(),
-              length: recovery.promptDraft.trim().length,
-            }
+          ? { savedAt: recovery.savedAt ?? Date.now() }
           : null,
         promptDraft: autoRestorePureHomeDraft ? recovery.promptDraft : promptDraft,
         messages: restoredMessages,
@@ -341,7 +313,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
       });
 
       if (autoRestorePureHomeDraft) {
-        forget(recovery.key, recovery.projectId);
+        forget(recovery.key);
         checkpoint(get(), true, false);
       }
       if (reload) checkpoint(get());
@@ -350,21 +322,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
       if (persistenceScope().epoch === epoch && get().projectId === projectId) {
         const rec = requestedId ? null : findRecovery();
         if (isPureHomePromptDraft(rec)) {
-          const savedAt = rec.savedAt ?? Date.now();
-          set({
-            projectId: rec.projectId,
-            promptDraft: rec.promptDraft,
-            isPublic: rec.changes?.isPublic ?? get().isPublic,
-            lastDraftSavedAt: savedAt,
-            recovery: null,
-            autoRestoredDraft: {
-              scopeName: persistenceScope().databaseName ?? 'lokálne',
-              savedAt,
-              length: rec.promptDraft.trim().length,
-            },
-          });
-          forget(rec.key, rec.projectId);
-          checkpoint(get(), true, false);
+          openHomeDraft(set, get, rec);
         } else {
           set({ recovery: rec, saveStatus: 'error' });
         }
@@ -386,13 +344,7 @@ export const createRestoreSlice: Slice<RestoreSlice> = (set, get, store) => ({
       session.cloudMessagesCursor = page.lastDoc;
       const hydratedOlder = attachCachedActivity(
         projectId,
-        page.messages.map(m => ({
-          id: m.id,
-          role: m.role,
-          text: m.text,
-          done: m.done,
-          seq: m.seq,
-        })),
+        page.messages.map(messageFromCloud),
       );
       set(state => {
         const existingIds = new Set(state.messages.map(m => m.id));

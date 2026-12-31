@@ -1,6 +1,8 @@
 # Stav prác
 
-Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `git log -n 10`.
+Čo je hotové, čím je to doložené, aké rozhodnutia platia a čo nikto neoveril. Pri pokračovaní najprv tento súbor, potom `git status` a `git log -n 10`.
+
+**Dnes (31. 12. 2026):** všetkých 8 fáz je v `main`, nič nie je nasadené. Počty testov v tabuľkách platia pre uvedený commit, neskôr testy pribudli. Súčasný stav je v časti [Upratanie kódu a dokumentácie](#upratanie-kódu-a-dokumentácie-31-12-2026).
 
 ## Východiskový stav (30. 12. 2026, commit `c2ff0f2`)
 
@@ -84,7 +86,7 @@ Denník priebehu. Pri pokračovaní najprv tento súbor, potom `git status` a `g
 | 5 Hodnotenie: slovo zo zadania („mesiac“) sa rátalo ako sľúbený prvok, zámerná zmena by bola chyba | opravené, test predtým zlyhal | `npm run test:eval` 8 z 8 | `b0f1103` |
 | 5 Hodnotenie: kontroly z `cases.json` od Gemini, ktoré chýbali | hotovo, model sa nevolal | `e2e/eval.spec.ts` 25 z 25 | `142a4e4` |
 | 5 Hodnotenie: test pexesa hral päť hier za sebou v skutočnom čase (tu 37 s) a na GitHube prekročil limit 60 s | rozdelený na samostatné testy, limit ani kontroly sa nemenili | `e2e/eval.spec.ts` pexeso a nákupný zoznam 8 z 8 v plnom Chromiu, najdlhší 25 s | `40b813a` |
-| Testy v plnom Chrome: klik do náhľadu do 100 ms po jeho otvorení dostane stránka okolo neho, nie appka | iba v testoch, človek tak rýchlo neklikne; test najprv počká, kým náhľad prijíma myš | bez čakania sa stratili 3 kliky zo 117, s ním 0 zo 136 | `v tomto commite` |
+| Testy v plnom Chrome: klik do náhľadu do 100 ms po jeho otvorení dostane stránka okolo neho, nie appka | iba v testoch, človek tak rýchlo neklikne; test najprv počká, kým náhľad prijíma myš | bez čakania sa stratili 3 kliky zo 117, s ním 0 zo 136 | `7aa8212` |
 
 Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13` zlyhalo a na novom prešlo. Starý klient s novými pravidlami prešiel všetkými staršími testami, takže pravidlá sa dajú nasadiť vopred.
 
@@ -105,15 +107,35 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 | Obmedzovač podľa IP prechádza celú mapu | nemení sa: 0,6 ms na požiadavku pri 8 000 adresách za minútu | jednorazové meranie | |
 | Kontrola náhľadu sa raz zasekla na 15 s a dobrú appku označila za zamrznutú, v appke by to spustilo platenú opravu (CI, `container`, commit `f2875de`) | opravené, za zamrznutú platí až po dvoch neúspechoch; test predtým zlyhal. Prečo sa prehliadač na GitHube zasekol, je NEOVERENÉ: tu sa to nezopakovalo ani raz z 5 251 kontrol | `e2e/autorepair.spec.ts` 9 z 9 | `28273ae` |
 
+## Výsledky kontrol
+
+Pri každom riadku prešli aj `lint`, `lint:code`, `build` a `contracts:check`.
+
+| Kedy | `npm test` | Playwright |
+|---|---|---|
+| Koniec fázy 3 | 99 z 99 | 56 z 56 |
+| Koniec fázy 4 (`da0f65f`) | 107 z 107 | prešiel v CI |
+| Koniec fázy 6 | 137 z 137 | 112 z 112 |
+| Koniec fázy 7 | 143 z 143 | prešiel v CI |
+| Koniec fázy 8 | 145 zo 145 | 125 zo 125, proti kontajneru |
+| Pred upratovaním (`5aeda18`) | 153 zo 153 | 144 zo 144 |
+| Po upratovaní | 155 zo 155 | 145 zo 145 |
+
+## Upratanie kódu a dokumentácie (31. 12. 2026)
+
+| Bod | Dôkaz | Commit |
+|---|---|---|
+| Zmazaný kód, ktorý nikto nepoužíval | `knip`, prehľadanie celého repozitára, `npm run check`, celý Playwright | `88da58b` |
+| Rovnaká logika na jednom mieste | tie isté kontroly | `7577c79` |
+| Kroky AI z vymazaného projektu ostávali v prehliadači, aj po „Vyčistiť lokálne zálohy“ | opravené, `npm run test:persistence`, test predtým zlyhal | `5a4b4aa` |
+| Obnovená rozpracovaná práca stratila poradie správ | opravené, `npm run test:persistence`, test predtým zlyhal | tamže |
+| „Zobraziť“ pri verzii, ktorej kód v cloude chýba, neurobilo nič | opravené, `e2e/critical.spec.ts` „no longer has“, test predtým zlyhal | tamže |
+
 ## Rozhodnutia a zistenia
 
 - **Verzia nad 1 MiB:** telo verzie je v jednom dokumente ako text do 900 KiB, inak zbalené cez gzip v poli `gz`. Keď sa nezmestí ani tak, ostane v zariadení a appka ponúkne Export.
 - **`string.size()` v pravidlách:** v emulátore počíta znaky, nie bajty. Produkcia je NEOVERENÁ, preto majú pravidlá trojnásobok znakových limitov a platia v oboch prípadoch.
-- **Poradie nasadenia:** najprv `firestore.rules`, potom klient. Nový klient so starými pravidlami by do cloudu neuložil.
-- **Fáza 3, koniec:** `npm run lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 99 z 99, Playwright 56 z 56.
-- **Fáza 4, koniec:** CI na `da0f65f` prešlo celé (`check` aj `browser`), `npm test` 107 z 107.
 - **Fáza 6, meranie:** pred zmenou 712 malých plôch, 53 vážnych a kritických chýb `axe`, 48 polí s písmom pod 16 px, 44 obrazoviek bez práve jedného `h1` a 3 s posunom do strán. Po zmene vo všetkom 0 na všetkých štyroch šírkach.
-- **Fáza 6, koniec:** `lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 137 z 137, Playwright 112 z 112.
 - **Okná a ponuky** idú cez `useLayer` (`src/components/ui/layers.ts`): Escape počuje iba vrchná vrstva, fokus z okna neutečie a vráti sa na spúšťač. Nové okno nerob mimo `Dialog`.
 - **Nová verzia na telefóne** panel sama neprepne, pri Náhľade sa ukáže bodka. Človek tak nestratí miesto v chate.
 - **Limity AI:** 20 požiadaviek za minútu a 50 za deň na účet, 10 USD za deň pre všetkých. Deň sa mení o polnoci UTC. Cena sa počíta podľa cenníka `gemini-helium` (30. 12. 2026: vstup 1,50 USD, výstup vrátane premýšľania 7,50 USD za milión tokenov), pri zastavenej odpovedi je to odhad.
@@ -128,9 +150,8 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Automatická kontrola** beží v prehliadači. Keď je karta v pozadí alebo sieť vypadne, výsledok sa berie ako neznámy a za opravu sa neplatí.
 - **Schválený plán** ide do prvej tvorby celý, nie skrátený na 6 000 znakov, aby sa z neho nič nestratilo.
 - **Veľké dáta:** zástupcu dostanú `data:` adresy od 400 znakov a súvislý base64 od 2 000 znakov. JSON a texty ostávajú, AI ich potrebuje vidieť.
-- **Ikony:** vetva `pwa-ikony` v repozitári nevznikla, ikony z `claudeprojekt/pwa-ikony/vorkei-pwa.zip` sú preto osadené tu. Samostatnú vetvu už netreba.
+- **Ikony:** vetva `pwa-ikony` v repozitári nevznikla, ikony od používateľa sú preto osadené rovno v `public/icons/`.
 - **Fáza 7, meranie** (4× spomalený procesor, 1,6 Mbit/s, odozva 150 ms): prvé vykreslenie 2 328 ms pred a asi 720 ms po, prihlásenie použiteľné 2 482 a asi 1 330 ms, prenesené 413 a 176 kB, posun rozloženia 0,000.
-- **Fáza 7, koniec:** `lint`, `lint:code`, `build`, `contracts:check` prešli, `npm test` 143 z 143. Celý Playwright beží v CI.
 - **Obnova tokenu a zápisy:** Firestore po každej obnove prihlásenia (raz za hodinu) pošle rozbehnutý zápis znova. Keď server prvú kópiu už prijal, pravidlá druhú odmietnu. Po odmietnutí preto rozhoduje, čo v cloude naozaj je, nie samotná chyba. Nové zápisy musia rátať s tým istým.
 - **Transakcie servera** nad tým istým záznamom idú v jednom procese po sebe. Zatvorenú transakciu server zopakuje, najviac 5×.
 - **Firestore v prehliadači** je v `src/lib/firestore.ts`. Kód prihlasovacej obrazovky ho nesmie importovať, stráži to `e2e/pwa.spec.ts`.
@@ -138,18 +159,13 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 - **Test odhlásenia raz zlyhal** pri prvom celom behu po rozdelení store: stránka nedostala `AppShell.tsx` v tej istej sekunde, keď sa na stroji spustil Docker a pribudlo sieťové rozhranie. Ďalší celý beh s tým istým kódom prešiel. Počas testov nemeň sieť.
 - **Test „Skočiť na koniec“** posielal druhú otázku skôr, než sa pracovisko načítalo, čo človek nevie. Po rozdelení `Workspace.tsx` sa v dev režime načítava viac súborov, preto zlyhal 6× zo 40. So spomaleným načítaním zlyhal aj na kóde pred rozdelením. Test teraz počká na chat a prešiel 40 zo 40.
 - **Kontajner** má 195 MB na stiahnutie. Väčšinu tvoria knižnice prehliadača, ktoré ostávajú v `dependencies` kvôli AI Studiu.
-- **Fáza 8, koniec:** `npm run check` prešlo, `npm test` 145 zo 145, Playwright proti kontajneru 125 zo 125.
-- **`/healthz` na Cloud Run:** Google neodporúča cesty končiace na `z`, zvonka preto používaj `/health`.
 
 ## NEOVERENÉ
 
+- Skutočné prihlásenie cez Google, aj opätovné pred zmazaním účtu, a živé Gemini.
+- Vplyv krokov 5B na kvalitu a cenu. Merať sa dá až so živým modelom, pozri [HODNOTENIE.md](HODNOTENIE.md).
+- Presnosť odhadu ceny pri odpovediach zastavených uprostred.
 - Export do skutočného GitHub repozitára (testy bežia proti náhrade v pamäti).
-- Skutočné prihlásenie cez Google a živé Gemini.
-- Pravidlá a appka v produkcii.
-- Prístup servera do Firestore v produkcii (rola `roles/datastore.user`), správanie na Cloud Run, zobrazenie v ráme AI Studia.
-- Akýkoľvek vplyv krokov 5B na kvalitu a cenu. Merať sa dá až so živým modelom, kód „pred“ je `7a3498c`.
+- Nasadenie: príkazy z [NASADENIE.md](NASADENIE.md), pravidlá databázy v produkcii, Cloud Run, prístup servera do Firestore (rola `roles/datastore.user`) a zobrazenie v ráme AI Studia.
 - Vzhľad na skutočnom iPhone a Androide, čítačka obrazovky a skutočná virtuálna klávesnica (testy ju napodobňujú nižším oknom).
 - Inštalácia appky na skutočnom telefóne, tablete a počítači.
-- Presnosť odhadu ceny pri odpovediach zastavených uprostred.
-- Kontajner na Cloud Run a príkazy z `docs/NASADENIE.md`.
-- Opätovné prihlásenie cez skutočný Google pred zmazaním účtu.

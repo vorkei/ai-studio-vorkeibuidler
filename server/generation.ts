@@ -165,6 +165,16 @@ export async function runGeneration({
     let suppressedPlanHtml = false;
     // Hold back enough trailing chars so partial markers never leak into assistant chat text.
     const HOLD_BACK_CHARS = markers.start.length + 16;
+    const sendText = (delta: string) => {
+      if (!delta) return;
+      emittedTextLength += delta.length;
+      send({ type: 'text', delta });
+    };
+    const sendAllButTail = () => {
+      const end = textBuffer.length - HOLD_BACK_CHARS;
+      sendText(textBuffer.slice(0, end));
+      textBuffer = textBuffer.slice(end);
+    };
 
     for await (const event of stream) {
       if (signal.aborted) break;
@@ -210,18 +220,11 @@ export async function runGeneration({
           textBuffer += chunk;
           const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
           if (boundary) {
-            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-            if (before.length > 0) {
-              emittedTextLength += before.length;
-              send({ type: 'text', delta: before });
-            }
+            sendText(textBuffer.slice(0, boundary.markerIndex).trimEnd());
             textBuffer = '';
             suppressedPlanHtml = true;
           } else if (textBuffer.length > HOLD_BACK_CHARS) {
-            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
-            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
-            emittedTextLength += safeSlice.length;
-            send({ type: 'text', delta: safeSlice });
+            sendAllButTail();
           }
           continue;
         }
@@ -230,20 +233,13 @@ export async function runGeneration({
           textBuffer += chunk;
           const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
           if (boundary) {
-            const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-            if (before.length > 0) {
-              emittedTextLength += before.length;
-              send({ type: 'text', delta: before });
-            }
+            sendText(textBuffer.slice(0, boundary.markerIndex).trimEnd());
             phase = 'code';
             htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
             textBuffer = '';
             send({ type: 'phase', phase: 'code' });
           } else if (textBuffer.length > HOLD_BACK_CHARS) {
-            const safeSlice = textBuffer.slice(0, textBuffer.length - HOLD_BACK_CHARS);
-            textBuffer = textBuffer.slice(textBuffer.length - HOLD_BACK_CHARS);
-            emittedTextLength += safeSlice.length;
-            send({ type: 'text', delta: safeSlice });
+            sendAllButTail();
           }
         } else {
           htmlBuffer += chunk;
@@ -260,11 +256,7 @@ export async function runGeneration({
     if (phase === 'text' && textBuffer.length > 0) {
       const boundary = findHtmlBoundary(textBuffer, markers.start, markers.search);
       if (boundary) {
-        const before = textBuffer.slice(0, boundary.markerIndex).trimEnd();
-        if (before.length > 0) {
-          emittedTextLength += before.length;
-          send({ type: 'text', delta: before });
-        }
+        sendText(textBuffer.slice(0, boundary.markerIndex).trimEnd());
         if (intent !== 'plan') {
           phase = 'code';
           htmlBuffer = textBuffer.slice(boundary.markerIndex + boundary.skipLength);
@@ -272,8 +264,7 @@ export async function runGeneration({
         }
         textBuffer = '';
       } else {
-        emittedTextLength += textBuffer.length;
-        send({ type: 'text', delta: textBuffer });
+        sendText(textBuffer);
         textBuffer = '';
       }
     }

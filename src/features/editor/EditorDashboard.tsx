@@ -7,6 +7,7 @@ import { useOnline } from '../../services/useOnline';
 import { useStore } from '../../stores/useAppStore';
 import { TEMPLATE_PREVIEWS } from './templatePreviews';
 import { QuickFileSwitcher, type QuickSwitchItem } from './QuickFileSwitcher';
+import { useEditorKeys } from '../workspace/useEditorKeys';
 
 const ExportSheet = lazy(() =>
   import('../../components/ExportSheet').then(m => ({ default: m.ExportSheet })),
@@ -29,11 +30,7 @@ export function EditorDashboard() {
   const liveHtml = useStore(s => s.liveHtml);
   const viewing = useStore(s => s.viewing);
   const projectTitle = useStore(s => s.projectTitle);
-  const activeSnap = useStore(s =>
-    s.viewing
-      ? s.viewing
-      : (s.snapshots.find(item => item.id === s.liveId) ?? s.snapshots[s.snapshots.length - 1] ?? null),
-  );
+  const activeSnap = useStore(s => s.edSnap());
   const canExport = useStore(s => Boolean(s.liveHtml || s.snapshots.length > 0));
   const baseHtml = (viewing ? viewing.html : liveHtml) ?? '';
 
@@ -81,20 +78,7 @@ export function EditorDashboard() {
     [hasUnsaved],
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setSwitcherOpen(v => !v);
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && hasUnsaved) {
-        e.preventDefault();
-        commitEdits();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [hasUnsaved, commitEdits]);
+  useEditorKeys(hasUnsaved, commitEdits, setSwitcherOpen);
 
   useEffect(() => {
     if (!hasUnsaved) return;

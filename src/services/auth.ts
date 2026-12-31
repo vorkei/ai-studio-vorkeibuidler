@@ -17,11 +17,8 @@ export interface AuthUser {
 
 export interface ActiveAccountInfo {
   displayName: string;
-  shortLabel: string;
   email?: string;
   initials: string;
-  scopeName: string;
-  photoURL?: string;
   isPilot: boolean;
 }
 

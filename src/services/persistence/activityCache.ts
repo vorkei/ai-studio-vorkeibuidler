@@ -3,7 +3,9 @@ import {
   MAX_ACTIVITY_STEPS_PER_MESSAGE,
   type ActivityStep,
 } from '../../../shared/contracts/schemas';
+import { stripControlChars } from '../../lib/utils';
 import { persistenceScope } from './db';
+import { isStorageQuotaError, removeKeysWithPrefix } from './browserStorage';
 
 const ACTIVITY_PREFIX = 'vorkei_activity_steps::';
 const MAX_MESSAGES_PER_PROJECT = 40;
@@ -17,10 +19,6 @@ const VALID_KINDS = new Set<ActivityStep['kind']>([
 ]);
 
 const VALID_STATUSES = new Set<ActivityStep['status']>(['running', 'done', 'error']);
-
-function stripControlChars(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-}
 
 function cacheKey(databaseName: string, projectId: string): string {
   return `${ACTIVITY_PREFIX}${databaseName}::${projectId}`;
@@ -151,12 +149,7 @@ export function saveProjectActivityMap(
     }
     return true;
   } catch (err) {
-    const isQuota =
-      err instanceof Error &&
-      (err.name === 'QuotaExceededError' ||
-        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-        /quota/i.test(err.message));
-    if (!isQuota || withSteps.length === 0) return false;
+    if (!isStorageQuotaError(err) || withSteps.length === 0) return false;
     // Progressive fallback keeps the most recent messages with shorter details instead of dropping all timelines.
     const tiers: Array<{ maxMessages: number; maxDetail: number }> = [
       { maxMessages: 15, maxDetail: 800 },
@@ -232,17 +225,5 @@ export function clearProjectActivity(projectId: string): void {
 export function clearAllActivityForCurrentScope(): void {
   const scope = persistenceScope();
   if (!scope.databaseName || typeof window === 'undefined') return;
-  const prefix = cachePrefix(scope.databaseName);
-  const toDelete: string[] = [];
-  for (let i = 0; i < window.localStorage.length; i++) {
-    const k = window.localStorage.key(i);
-    if (k && k.startsWith(prefix)) toDelete.push(k);
-  }
-  for (const k of toDelete) {
-    try {
-      window.localStorage.removeItem(k);
-    } catch {
-      /* ignore */
-    }
-  }
+  removeKeysWithPrefix(cachePrefix(scope.databaseName));
 }

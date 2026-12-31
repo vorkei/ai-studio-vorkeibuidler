@@ -119,8 +119,15 @@ async function requireGitHub(req: Request, res: Response, uid: string): Promise<
   return session;
 }
 
-/** Answers the request itself and returns null when the export is not valid. */
-function parseExport(req: Request, res: Response): GitHubPushRequest | null {
+/** Answers the request itself and returns null when GitHub is not connected or the export is not valid. */
+async function readExport(
+  req: Request,
+  res: Response,
+  uid: string,
+): Promise<{ session: GitHubSession; payload: GitHubPushRequest } | null> {
+  const session = await requireGitHub(req, res, uid);
+  if (!session) return null;
+  if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return null;
   const parsed = GitHubPushRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
@@ -138,7 +145,7 @@ function parseExport(req: Request, res: Response): GitHubPushRequest | null {
     );
     return null;
   }
-  return parsed.data;
+  return { session, payload: parsed.data };
 }
 
 function answerExportError(res: Response, route: string, err: unknown): void {
@@ -365,11 +372,9 @@ export function registerGitHubRoutes(app: Express): void {
 
   // 6. What an export would change in an existing repository
   app.post('/api/github/preview', signedIn(async (req, res, uid) => {
-    const session = await requireGitHub(req, res, uid);
-    if (!session) return;
-    if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
-    const payload = parseExport(req, res);
-    if (!payload) return;
+    const asked = await readExport(req, res, uid);
+    if (!asked) return;
+    const { session, payload } = asked;
     try {
       const owner = payload.owner ?? session.user.login;
       const { defaultBranch } = await readTarget(session.accessToken, owner, payload.repo);
@@ -383,12 +388,9 @@ export function registerGitHubRoutes(app: Express): void {
 
   // 7. Create optional new repository and commit all cleaned VFS files in a single Git commit
   app.post('/api/github/push', signedIn(async (req, res, uid) => {
-    const session = await requireGitHub(req, res, uid);
-    if (!session) return;
-    if (!(await readJsonBody(req, res, MAX_PUSH_BODY_BYTES))) return;
-
-    const payload = parseExport(req, res);
-    if (!payload) return;
+    const asked = await readExport(req, res, uid);
+    if (!asked) return;
+    const { session, payload } = asked;
     const token = session.accessToken;
     let owner = payload.mode === 'existing' ? payload.owner! : session.user.login;
     const repoName = payload.repo;

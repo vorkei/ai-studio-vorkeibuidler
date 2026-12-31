@@ -1,3 +1,4 @@
+import { byteLength } from '../../lib/utils';
 import { insertFirst } from './previewDocument';
 
 /**
@@ -16,8 +17,6 @@ const contents = new Map<string, StorageContent>();
 
 /** Called when the account changes. */
 export const clearPreviewStorage = (): void => contents.clear();
-
-const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 /** Data from the preview are not trusted, so the limits are checked again here. */
 export function parsePreviewStorage(

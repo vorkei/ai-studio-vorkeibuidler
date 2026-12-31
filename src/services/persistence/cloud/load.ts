@@ -185,6 +185,27 @@ export async function loadCloudSnapshotBody(
   }
 }
 
+/** The newest documents, or those before the cursor, newest first. */
+async function latestPage(
+  uid: string,
+  projectId: string,
+  kind: 'messages' | 'snapshots',
+  size: number,
+  cursor?: FirestoreCursor,
+) {
+  const { docs } = await getDocs(
+    query(
+      collection(db, 'users', uid, 'projects', projectId, kind),
+      where('ownerId', '==', uid),
+      orderBy(kind === 'messages' ? 'createdAt' : 'v', 'desc'),
+      orderBy(documentId(), 'desc'),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(size + 1),
+    ),
+  );
+  return { docs: docs.slice(0, size), hasMore: docs.length > size };
+}
+
 /** Loads an older page of messages (returned oldest-first for direct prepend). */
 export async function loadOlderCloudMessages(
   uid: string,
@@ -198,21 +219,10 @@ export async function loadOlderCloudMessages(
   const bounded = Math.max(1, Math.min(100, pageSize));
   const path = `users/${uid}/projects/${projectId}/messages`;
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'users', uid, 'projects', projectId, 'messages'),
-        where('ownerId', '==', uid),
-        orderBy('createdAt', 'desc'),
-        orderBy(documentId(), 'desc'),
-        startAfter(cursor),
-        limit(bounded + 1),
-      ),
-    );
-    const hasMore = snap.docs.length > bounded;
-    const slice = hasMore ? snap.docs.slice(0, bounded) : snap.docs;
+    const { docs, hasMore } = await latestPage(uid, projectId, 'messages', bounded, cursor);
     return {
-      messages: sortMessages(slice.map(item => mapMessageDoc(uid, projectId, item))),
-      lastDoc: slice.length > 0 ? slice[slice.length - 1] : null,
+      messages: sortMessages(docs.map(item => mapMessageDoc(uid, projectId, item))),
+      lastDoc: docs.at(-1) ?? null,
       hasMore,
     };
   } catch (error) {
@@ -233,21 +243,10 @@ export async function loadOlderCloudSnapshots(
   const bounded = Math.max(1, Math.min(50, pageSize));
   const path = `users/${uid}/projects/${projectId}/snapshots`;
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'users', uid, 'projects', projectId, 'snapshots'),
-        where('ownerId', '==', uid),
-        orderBy('v', 'desc'),
-        orderBy(documentId(), 'desc'),
-        startAfter(cursor),
-        limit(bounded + 1),
-      ),
-    );
-    const hasMore = snap.docs.length > bounded;
-    const slice = hasMore ? snap.docs.slice(0, bounded) : snap.docs;
+    const { docs, hasMore } = await latestPage(uid, projectId, 'snapshots', bounded, cursor);
     return {
-      snapshots: slice.map(item => mapSnapshotDoc(uid, projectId, item)).reverse(),
-      lastDoc: slice.length > 0 ? slice[slice.length - 1] : null,
+      snapshots: docs.map(item => mapSnapshotDoc(uid, projectId, item)).reverse(),
+      lastDoc: docs.at(-1) ?? null,
       hasMore,
     };
   } catch (error) {
@@ -304,30 +303,12 @@ export async function loadCloudProjectBundle(
       projectMetaSignature(project.title, project.isPublic, project.liveSnapshotId),
     );
 
-    const messagesQ = query(
-      collection(db, 'users', uid, 'projects', projectId, 'messages'),
-      where('ownerId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      orderBy(documentId(), 'desc'),
-      limit(FIRESTORE_LIMITS.MESSAGES_PAGE + 1),
-    );
-    const snapshotsQ = query(
-      collection(db, 'users', uid, 'projects', projectId, 'snapshots'),
-      where('ownerId', '==', uid),
-      orderBy('v', 'desc'),
-      orderBy(documentId(), 'desc'),
-      limit(FIRESTORE_LIMITS.SNAPSHOTS_PAGE + 1),
-    );
-
-    const [messagesSnap, snapshotsSnap] = await Promise.all([
-      getDocs(messagesQ),
-      getDocs(snapshotsQ),
+    const [messagePage, snapshotPage] = await Promise.all([
+      latestPage(uid, projectId, 'messages', FIRESTORE_LIMITS.MESSAGES_PAGE),
+      latestPage(uid, projectId, 'snapshots', FIRESTORE_LIMITS.SNAPSHOTS_PAGE),
     ]);
 
-    const hasMoreMessages = messagesSnap.docs.length > FIRESTORE_LIMITS.MESSAGES_PAGE;
-    const msgSlice = hasMoreMessages
-      ? messagesSnap.docs.slice(0, FIRESTORE_LIMITS.MESSAGES_PAGE)
-      : messagesSnap.docs;
+    const { docs: msgSlice, hasMore: hasMoreMessages } = messagePage;
     // The list of decisions has to be known even when it is older than the first page.
     const older = hasMoreMessages
       ? (
@@ -344,10 +325,7 @@ export async function loadCloudProjectBundle(
       [...msgSlice, ...older].map(item => mapMessageDoc(uid, projectId, item)),
     );
 
-    const hasMoreSnapshots = snapshotsSnap.docs.length > FIRESTORE_LIMITS.SNAPSHOTS_PAGE;
-    const snapSlice = hasMoreSnapshots
-      ? snapshotsSnap.docs.slice(0, FIRESTORE_LIMITS.SNAPSHOTS_PAGE)
-      : snapshotsSnap.docs;
+    const { docs: snapSlice, hasMore: hasMoreSnapshots } = snapshotPage;
     const snapshots = snapSlice.map(item => mapSnapshotDoc(uid, projectId, item)).reverse();
 
     if (!hasMoreMessages && !hasMoreSnapshots) {

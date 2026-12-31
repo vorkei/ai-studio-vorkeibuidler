@@ -6,8 +6,12 @@ import {
   markCloudSynced,
   persistProjectState,
   readLocalWorkspace,
+  markDeletedHere,
   removeLocalProject,
+  wipeLocalCopies,
 } from '../../src/services/persistence/projectStore';
+import { loadProjectActivityMap, saveProjectActivityMap } from '../../src/services/persistence/activityCache';
+import { checkpoint, findRecovery } from '../../src/services/persistence/recovery';
 import { forgetOpenDatabases } from '../../src/services/persistence/localDatabase';
 import { completeSnapshotBodies, mergeWorkspaces, settleWithin } from '../../src/services/persistence/reconcile';
 import { createSuite, isDirectRun } from './helpers';
@@ -31,6 +35,10 @@ interface Browser {
 async function withBrowser(options: { indexedDB: boolean }, fn: (browser: Browser) => Promise<void>): Promise<void> {
   const data = new Map<string, string>();
   const localStorage = {
+    get length() {
+      return data.size;
+    },
+    key: (i: number) => [...data.keys()][i] ?? null,
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => void data.set(k, v),
     removeItem: (k: string) => void data.delete(k),
@@ -151,6 +159,42 @@ export async function runPersistenceTests() {
       });
     });
   }
+
+  suite.test('what AI did in a project disappears from this browser together with the project', async () => {
+    await withBrowser({ indexedDB: true }, async ({ data }) => {
+      const steps = [{ id: 's1', kind: 'thought' as const, title: 'Myšlienka', status: 'done' as const, startedAt: 1 }];
+      const save = async (id: string) => {
+        await persistProjectState({ expectedVersion: null, project: project({ id }), snapshots: [], files: [] });
+        assert.ok(saveProjectActivityMap(id, [{ id: 'a1', steps }]));
+      };
+      await save('gone-local');
+      await removeLocalProject('gone-local');
+      await save('gone-cloud');
+      assert.ok(await markDeletedHere('gone-cloud'));
+      assert.deepEqual([...data.keys()], []);
+
+      await save('kept-by-another-account');
+      selectPersistenceScope({ kind: 'account', userId: 'u2' });
+      await save('p2');
+      await wipeLocalCopies();
+      assert.deepEqual(await loadProjects(), []);
+      assert.deepEqual(loadProjectActivityMap('p2'), {});
+      selectPersistenceScope({ kind: 'account', userId: 'u1' });
+      assert.equal((await loadProjects()).length, 1);
+      assert.equal(loadProjectActivityMap('kept-by-another-account').a1.length, 1);
+    });
+  });
+
+  suite.test('recovered messages keep their place in the conversation', async () => {
+    await withBrowser({ indexedDB: true }, async () => {
+      const messages = [{ ...msg('q1'), seq: 11 }, { ...msg('a1', 'assistant'), seq: 12 }];
+      checkpoint(
+        { projectId: 'p1', projectTitle: 'T', promptDraft: '', isPublic: false, snapshots: [], messages, liveId: null, liveHtml: null },
+        true,
+      );
+      assert.deepEqual(findRecovery('p1')?.changes?.messages?.map(m => m.seq), [11, 12]);
+    });
+  });
 
   suite.test('two tabs saving at once cannot both succeed from the same version', async () => {
     await withBrowser({ indexedDB: true }, async () => {
