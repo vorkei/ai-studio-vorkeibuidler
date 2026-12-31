@@ -142,3 +142,30 @@ test('F5: the faults of a browser extension are not blamed on the app and cost n
     await context.close();
   }
 });
+
+/** The preview check gets no measurements from its first `count` runs, as when the browser stops for a while. */
+const stallChecks = (page: Page, count: number) =>
+  page.addInitScript(limit => {
+    if (window !== window.top) return;
+    const stalled = new Set<string>();
+    window.addEventListener('message', event => {
+      const data = event.data as { previewCheck?: string; findings?: unknown } | null;
+      if (!data?.previewCheck || !('findings' in data)) return;
+      if (stalled.size < limit) stalled.add(data.previewCheck);
+      if (stalled.has(data.previewCheck)) event.stopImmediatePropagation();
+    });
+  }, count);
+
+test('F5: one check that got stuck does not call a good app faulty and costs nothing', async ({ page }) => {
+  await stallChecks(page, 1);
+  const sent = await create(page, [GOOD, BROKEN]);
+  await expect.poll(() => steps(page), { timeout: 40_000 }).toContain('Bez chyby na telefóne');
+  expect(sent).toHaveLength(1);
+});
+
+test('F5: an app that gets stuck in both checks is still reported', async ({ page }) => {
+  await stallChecks(page, 2);
+  const sent = await create(page, [GOOD], 'fast');
+  await expect.poll(() => steps(page), { timeout: 45_000 }).toContain('Našla 1 problém.');
+  expect(sent).toHaveLength(1);
+});

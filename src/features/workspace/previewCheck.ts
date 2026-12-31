@@ -343,10 +343,16 @@ class Stop extends Error {
   }
 }
 
-export async function checkPreview(
-  html: string,
-  options: PreviewCheckOptions = {},
-): Promise<PreviewCheckResult> {
+/**
+ * A busy browser can stop drawing for a while, and then even a good app misses the deadline.
+ * Only an app that misses it twice counts as stuck, because the repair that follows costs money.
+ */
+export async function checkPreview(html: string, options: PreviewCheckOptions = {}): Promise<PreviewCheckResult> {
+  const first = await runCheck(html, options);
+  return first.reason === 'timeout' ? runCheck(html, options) : first;
+}
+
+async function runCheck(html: string, options: PreviewCheckOptions): Promise<PreviewCheckResult> {
   const { widths = PREVIEW_CHECK_WIDTHS, signal, timeoutMs = 15_000, settleMs = 4_000 } = options;
   const token = crypto.randomUUID();
   const frame = document.createElement('iframe');
