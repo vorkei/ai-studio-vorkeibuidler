@@ -25,7 +25,7 @@ import {
 } from 'firebase/firestore';
 
 /**
- * Runs firestore.rules in the emulator: the 16 attacks from security_spec.md
+ * Runs firestore.rules in the emulator: the attacks from security_spec.md
  * and the operations the owner needs. No browser is started.
  */
 test.describe.configure({ mode: 'serial' });

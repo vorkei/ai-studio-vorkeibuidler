@@ -25,16 +25,18 @@ Zadania žiadajú pri dôležitých prvkoch presné `data-testid`. Bez toho by s
 
 ## Dá sa meraniu veriť?
 
-`e2e/eval.spec.ts` má ku každému zadaniu ručne napísanú správnu appku, jej verziu po úprave a pokazenú verziu. Kontrola musí správne prijať a pokazenú aj neupravenú odmietnuť. Výsledok: 24 z 24 testov.
+`e2e/eval.spec.ts` má ku každému zadaniu ručne napísanú správnu appku, jej verziu po úprave a pokazenú verziu. Kontrola musí správne prijať a pokazenú aj neupravenú odmietnuť. Pexeso a nákupný zoznam majú každú pokazenú verziu v samostatnom teste. Výsledok: 29 z 29 testov.
 
 ## Ako sa spúšťa
 
-```
+```bash
 npm run eval                                  vzorové appky, zadarmo
 npm run eval -- --source replay --name pred   uložené odpovede znova, zadarmo
 npm run eval -- --source live --name pred     iba vypíše počet volaní a cenu
 npx tsx scripts/eval/compare.ts pred po       stránka na slepé porovnanie vzhľadu, zadarmo
 ```
+
+Druhý príkaz potrebuje uložené odpovede v `eval-results/pred/`, posledný výsledky dvoch behov. Živý beh je **NEOVERENÝ**, model sa zatiaľ nevolal.
 
 Živý beh potrebuje súhlas majiteľa, `--confirm-live`, `--max-usd <strop>` a `GEMINI_API_KEY`. Pred každým volaním sa overí, či by ani pri najdlhšej odpovedi neprekročil strop. Prerušený beh pokračuje tam, kde skončil. Odpovede ostávajú v `eval-results/` mimo repozitára.
 
@@ -51,7 +53,7 @@ Odhad počíta s 20 000 tokenmi na odpoveď vrátane premýšľania. Je to predp
 
 Východiskový stav: **čaká na súhlas so živým behom.** Kód „pred“ je commit `7a3498c`. Má už merací skript, ale žiadne vylepšenie fázy 5, takže sa dá zmerať kedykoľvek neskôr:
 
-```
+```bash
 git worktree add ../vorkei-pred 7a3498c && cd ../vorkei-pred && npm ci
 cp <nový kód>/scripts/eval/cases.ts scripts/eval/cases.ts
 npm run eval -- --source live --name pred

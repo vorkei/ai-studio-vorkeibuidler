@@ -1,10 +1,18 @@
 # Nasadenie a návrat
 
-Postup pre Cloud Run. Príkazy spúšťa majiteľ projektu, žiadny z nich sa v rámci vývoja nespustil. Zostavenie obrazu, beh bez práv správcu, `/healthz` a testy v prehliadači proti kontajneru sú overené lokálne a stráži ich job `container` v CI. Samotný Cloud Run je **NEOVERENÝ**.
+Postup pre Cloud Run. Príkazy spúšťa majiteľ projektu.
+
+| Čo | Stav |
+|---|---|
+| Všetky príkazy `gcloud` a `firebase-tools` v častiach 1 až 3 | **NEOVERENÉ**, pri vývoji sa nespustili. Sú napísané podľa dokumentácie zo [zdrojov](#zdroje) |
+| Samotný Cloud Run, prihlásenie cez Google a živé Gemini | **NEOVERENÉ** |
+| Zostavenie obrazu, beh bez práv správcu, `/healthz` a testy v prehliadači proti kontajneru | overené, stráži ich job `container` v CI |
+
+Poradie platí vždy: **najprv pravidlá databázy, potom appka.** Nové pravidlá prijmú údaje starej aj novej appky. Naopak nová appka so starými pravidlami by do cloudu neuložila.
 
 Nasadzuješ prvýkrát? Choď po poradí časťou 1. Appka už beží a nasadzuješ novú verziu? Spusti prípravu (kroky 1.1 a 1.2) a pokračuj časťou 2.
 
-## 1. Úplne prvé nasadenie
+## 1. Úplne prvé nasadenie (NEOVERENÉ)
 
 Potrebuješ počítač s macOS alebo Linuxom, [Node.js](https://nodejs.org) 22.18 alebo novší, git, [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install) a Google účet, ktorý je vlastníkom (Owner) projektu so zapnutou fakturáciou. Bloky kopíruj po jednom a pokračuj, až keď predošlý skončil bez chyby. Všetko spúšťaj v tom istom okne Terminálu, nové okno hodnoty z kroku 1.2 nepozná.
 
@@ -128,7 +136,7 @@ npx -y firebase-tools login
 npx -y firebase-tools deploy --only firestore:rules --project "$PROJEKT"
 ```
 
-Prihlás sa tým istým účtom ako v kroku 1.2. Na konci musí byť `Deploy complete!`. Bez toho nepokračuj, nová appka by so starými pravidlami do cloudu neuložila.
+Prihlás sa tým istým účtom ako v kroku 1.2. Na konci musí byť `Deploy complete!`. Bez toho nepokračuj.
 
 ### 1.8 Nasaď appku
 
@@ -206,13 +214,13 @@ gcloud run services update "$SLUZBA" --project "$PROJEKT" --region "$REGION" \
 
 ### Ďalšie nastavenia
 
-Nič z toho na začiatok netreba.
+Nič z toho na začiatok netreba. Význam všetkých premenných je v [README](../README.md#premenné-prostredia).
 
 | Premenná | Hodnota |
 |---|---|
 | `FRAME_ANCESTORS` | iba ak sa má appka ukazovať v ráme inej stránky, napríklad AI Studia |
-| `GEMINI_MODEL` | nechaj prázdne pre `gemini-helium`. Pri inom modeli najprv uprav ceny v `server/usageLimits.ts`, inak denný strop počíta nesprávne |
-| `DAILY_REQUESTS_PER_ACCOUNT`, `DAILY_COST_LIMIT_USD` | nechaj prázdne pre 50 požiadaviek a 10 USD |
+| `GEMINI_MODEL` | nechaj nenastavené. Pri inom modeli najprv uprav ceny v `server/usageLimits.ts`, inak denný strop počíta nesprávne |
+| `DAILY_REQUESTS_PER_ACCOUNT`, `DAILY_COST_LIMIT_USD` | nechaj nenastavené, platí 50 požiadaviek a 10 USD |
 
 `SERVER_STORE` nenastavuj. Hodnota `memory` je len na skúšanie s jedným serverom.
 
@@ -224,9 +232,7 @@ Nič z toho na začiatok netreba.
 gcloud firestore fields ttls update ttl --collection-group=serverState --enable-ttl --database="$DB" --project="$PROJEKT"
 ```
 
-## 2. Každé nasadenie
-
-Poradie je dôležité: **najprv pravidlá databázy, potom appka.** Nové pravidlá prijmú údaje starej aj novej appky. Naopak nová appka so starými pravidlami by do cloudu neuložila.
+## 2. Každé nasadenie (NEOVERENÉ)
 
 1. **Kontroly.** Stiahni si súčasný `main` a nastav hodnoty podľa krokov 1.1 a 1.2. CI na tomto commite musí byť zelené (`check`, `browser`, `container`).
 
@@ -235,7 +241,7 @@ Poradie je dôležité: **najprv pravidlá databázy, potom appka.** Nové pravi
 3. **Pravidlá**, ak sa `firestore.rules` zmenili. `firebase.json` už ukazuje na správnu databázu:
 
    ```bash
-   npx firebase-tools deploy --only firestore:rules --project "$PROJEKT"
+   npx -y firebase-tools deploy --only firestore:rules --project "$PROJEKT"
    ```
 
    Potom v starej appke ulož projekt a skontroluj, že je v stave uložené v cloude.
@@ -267,7 +273,7 @@ Poradie je dôležité: **najprv pravidlá databázy, potom appka.** Nové pravi
 
 Otvorené karty na novú verziu samy neprejdú. Človek uvidí „Nová verzia je pripravená“ a obnoví ju, keď chce.
 
-## 3. Návrat
+## 3. Návrat (NEOVERENÉ)
 
 **Appka.** Vráti návštevnosť hneď, nič sa nezostavuje:
 
@@ -297,6 +303,8 @@ docker run --rm -p 3000:3000 -e APP_URL=http://localhost:3000 -e SERVER_STORE=me
   -e GEMINI_API_KEY=… -e SESSION_SECRET="$(openssl rand -hex 32)" vorkei
 curl http://localhost:3000/healthz
 ```
+
+Tieto príkazy nič nenasadzujú. Potrebujú spustený Docker, v CI ich rovnako púšťa job `container`.
 
 Server beží pod používateľom `node`, svoje súbory nemôže prepísať a na `SIGTERM` dokončí rozbehnuté odpovede do 9 sekúnd (Cloud Run dáva 10).
 
