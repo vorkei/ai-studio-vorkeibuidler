@@ -140,7 +140,7 @@ test('K3: changes from two devices are both kept', async ({ page, browser }) => 
   await page.evaluate(html => window.__store.getState().saveEditedCode(html, 'prvé'), page1('zariadenie 1'));
   await page.waitForTimeout(300);
 
-  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const other = await browser.newContext();
   const second = await other.newPage();
   await open(second, account);
   await second.evaluate(html => window.__store.getState().saveEditedCode(html, 'druhé'), page1('zariadenie 2'));
@@ -428,7 +428,7 @@ test('F2.10: a device with an old copy does not bring a deleted project back', a
   await generate(page, 'Spoločný');
   const { projectId } = await state(page);
 
-  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const other = await browser.newContext();
   const second = await other.newPage();
   await open(second, account);
   expect((await state(second)).projectId).toBe(projectId);

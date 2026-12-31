@@ -16,6 +16,8 @@ Produkčnej databázy ani modelu Gemini sa nedotknú.
 
 Potrebujú `npm ci`, Javu 11 alebo novšiu (emulátory Firebase) a `npx playwright install chromium`.
 
+Predvolene bežia v zjednodušenom Chromiu, ktoré si Playwright stiahne. `E2E_CHANNEL=chromium npm run test:e2e` použije plné Chromium a `E2E_CHANNEL=chrome` Chrome nainštalovaný v počítači. Kontexty nevytváraj so `serviceWorkers: 'block'`: Playwright tým vloží skript aj do náhľadu, kde v plnom Chrome spadne a kontrola ho pripíše appke.
+
 Zmenené pravidlá vyskúšaš bez prepísania súboru: `RULES_FILE=cesta/k/pravidlam npx playwright test rules`.
 
 Tie isté testy proti hotovému kontajneru spúšťa job `container` v CI. Ručne: `E2E_BASE_URL=http://localhost:3000 npm run test:e2e`, obraz musí byť zostavený s `--build-arg VITE_E2E=1`.

@@ -80,6 +80,8 @@ jobs:
       - run: npm run test:e2e
         env:
           E2E_BASE_URL: http://localhost:3000
+          # The whole Chromium, as people have it; the job above uses the stripped down one.
+          E2E_CHANNEL: chromium
       - run: docker logs vorkei
         if: always()
       - uses: actions/upload-artifact@v5
