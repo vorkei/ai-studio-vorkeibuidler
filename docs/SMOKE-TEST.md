@@ -10,7 +10,7 @@ npx playwright install chromium          # iba prvýkrát
 npm run smoke -- https://adresa-appky
 ```
 
-Spusti ho najprv na adrese kandidáta (`https://kandidat---…`, krok 5 v [NASADENIE.md](NASADENIE.md)) a po prepnutí ešte raz na ostrej adrese. Trvá niekoľko sekúnd. Keď je všetko v poriadku, skončí kódom 0, pri chybe 1.
+Spusti ho najprv na adrese kandidáta (`https://kandidat---…`, krok 5 v [NASADENIE.md](NASADENIE.md)) a po prepnutí ešte raz na ostrej adrese. Pri úplne prvom nasadení kandidát nie je, vtedy ho spusti rovno na adrese appky. Trvá niekoľko sekúnd. Keď je všetko v poriadku, skončí kódom 0, pri chybe 1.
 
 | Značka | Význam |
 |---|---|
