@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { answer } from '../scripts/tests/fakeGemini.ts';
-import { user, state } from './support/app.ts';
+import { clickInPreview, state, user } from './support/app.ts';
 import { fakeGoogle, googleButton } from './support/google.ts';
 import { serveWholeApp } from './support/wholeApp.ts';
 
@@ -45,7 +45,7 @@ test('from the Google button to a working app, a change and another device', asy
   await signInAndAsk(page, name, 'Zoznam úloh s pridávaním');
   await expect(preview(page).getByRole('heading', { name: 'Úlohy' })).toBeVisible({ timeout: 20_000 });
   await preview(page).getByLabel('Úloha').fill('Kúpiť chlieb');
-  await preview(page).getByRole('button', { name: 'Pridať' }).click();
+  await clickInPreview(preview(page).getByRole('button', { name: 'Pridať' }));
   await expect(preview(page).getByRole('listitem')).toHaveText('Kúpiť chlieb');
 
   await ask(page, 'Zmeň nadpis na Úlohy rodiny');

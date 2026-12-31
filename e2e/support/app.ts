@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /* The page exposes these two hooks only when it is served with VITE_E2E=1. */
 export type File = { name: string; content: string };
@@ -116,6 +116,18 @@ export async function wipeDevice(page: Page) {
       ),
     );
   });
+}
+
+/**
+ * The first click into a new preview. For about 100 ms after the frame appears, the whole Chromium still
+ * gives the mouse to the page around it, so a click by a machine would get lost; a person is not that fast.
+ */
+export async function clickInPreview(target: Locator) {
+  await expect(async () => {
+    await target.hover();
+    expect(await target.evaluate(element => element.matches(':hover'))).toBe(true);
+  }).toPass({ timeout: 10_000 });
+  await target.click();
 }
 
 export const user = (name: string) => `${name}${Date.now()}${Math.floor(Math.random() * 1e6)}`;

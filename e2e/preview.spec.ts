@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { generate, open, state, user } from './support/app.ts';
+import { clickInPreview, generate, open, state, user } from './support/app.ts';
 
 const app = (name: string) => `<!doctype html><html lang="sk"><head><title>${name}</title></head><body><header><h1>${name}</h1></header>
 <p id="out"></p><button id="add">Pridať</button><button id="reload">Obnoviť</button><button id="fill">Zaplniť</button>
@@ -28,7 +28,7 @@ test('F4.2: an app with localStorage works in the preview and stays closed off f
   await start(page);
   const out = frame(page).locator('#out');
   await expect(out).toHaveText('položky: 0, téma: undefined, kľúče: ');
-  await frame(page).getByRole('button', { name: 'Pridať' }).click();
+  await clickInPreview(frame(page).getByRole('button', { name: 'Pridať' }));
   await frame(page).getByRole('button', { name: 'Pridať' }).click();
   await expect(out).toContainText('položky: 2, téma: Tmavá $& </script>, kľúče: items+theme');
 
@@ -39,7 +39,7 @@ test('F4.2: an app with localStorage works in the preview and stays closed off f
   await expect(frame(page).getByText('Verzia 2')).toBeVisible();
   await expect(out).toContainText('položky: 2');
 
-  await frame(page).getByRole('button', { name: 'Zaplniť' }).click();
+  await clickInPreview(frame(page).getByRole('button', { name: 'Zaplniť' }));
   await expect(out).toHaveText('QuotaExceededError');
 
   // Nothing reaches the storage of VORKEI, the iframe stays sandboxed and the export is clean.
@@ -89,7 +89,7 @@ test('F4.2: forms of the app work in the preview and never leave it', async ({ p
     if (request.url().includes('example.com')) asked.push(request.url());
   });
   await start(page);
-  await frame(page).getByRole('button', { name: 'Zavrieť okno' }).click();
+  await clickInPreview(frame(page).getByRole('button', { name: 'Zavrieť okno' }));
   await expect(frame(page).getByRole('dialog')).toHaveCount(0);
   await frame(page).getByLabel('Úloha').fill('Kúpiť chlieb');
   await frame(page).getByLabel('Úloha').press('Enter');
