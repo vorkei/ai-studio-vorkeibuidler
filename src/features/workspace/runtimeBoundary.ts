@@ -4,7 +4,7 @@
  * čistý panel s bezpečným 1-klik prepojením na AI opravu v chate.
  */
 
-import { insertFirst } from './previewDocument';
+import { insertFirst, isExtensionFault } from './previewDocument';
 
 export const RUNTIME_CRASH_MESSAGE_TYPE = 'VORKEI_RUNTIME_CRASH_REPAIR' as const;
 export const RUNTIME_ERROR_DETECTED_TYPE = 'VORKEI_RUNTIME_ERROR_DETECTED' as const;
@@ -78,6 +78,7 @@ export function getRuntimeBoundaryScript(token: string): string {
   window.__vorkei_boundary_installed = true;
 
   var TOKEN = ${safeToken};
+  var fromExtension = ${isExtensionFault.toString()};
   var lastReportedError = '';
   var lastReportedTime = 0;
   var reduceMotion = false;
@@ -279,6 +280,7 @@ export function getRuntimeBoundaryScript(token: string): string {
   }
 
   window.onerror = function(message, source, lineno, colno, error) {
+    if (fromExtension(error, source)) return false;
     var strMsg = typeof message === 'string' ? message : (error && error.message) || 'Chyba skriptu';
     var stack = error && error.stack ? error.stack : '';
     handleCrash(strMsg, stack, '', source, lineno, colno);
@@ -287,6 +289,7 @@ export function getRuntimeBoundaryScript(token: string): string {
 
   window.addEventListener('unhandledrejection', function(event) {
     var reason = event.reason;
+    if (fromExtension(reason)) return;
     var message = reason instanceof Error ? reason.message : String(reason || 'Nespracovaná Promise chyba');
     var stack = reason instanceof Error && reason.stack ? reason.stack : '';
     handleCrash(message, stack, '', '', 0, 0);

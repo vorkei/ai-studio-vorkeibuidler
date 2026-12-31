@@ -70,6 +70,8 @@ export function SplitHandle({ width, onChange }: { width: number; onChange: (wid
       className="hidden lg:flex w-2 -mx-1 z-10 shrink-0 items-center justify-center cursor-col-resize touch-none group"
     >
       <span className={`w-px h-full ${from ? 'bg-accent' : 'bg-line group-hover:bg-dim'}`} aria-hidden="true" />
+      {/* The preview runs in a process of its own in Chrome and would take the pointer in spite of the capture. */}
+      {from && <span className="fixed inset-0 cursor-col-resize" aria-hidden="true" />}
     </div>
   );
 }

@@ -95,6 +95,10 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 | Odobratý prístup na GitHube: prehľad a nahratie ponúkali opakovanie, ktoré nemohlo prejsť, zoznam ostal prázdny | opravené, oba testy predtým zlyhali | `npm run test:github` 15 z 15, `e2e/github.spec.ts` | `21f5c52` |
 | Log účtoval odhad ceny aj za volanie, ktoré Google odmietol (limity nie) | opravené, test predtým zlyhal | `npm run test:ai` 37 z 37 | `7b1d8e7` |
 | Stav „uložené v cloude“ sa ukázal, kým sa nová verzia ešte len posielala (našla to kontrola kontajnera na `main`, 1 zo 136) | opravené, test predtým zlyhal | `e2e/critical.spec.ts` „not called saved“ 10 z 10, duplikát 40 zo 40, celý Playwright 137 zo 137 | `0776c28` |
+| Rozšírenie prehliadača, ktoré v náhľade spadne, spustilo platenú opravu a panel s chybou na dobrej appke | opravené, test predtým zlyhal; rozšírenie, ktoré odmietne sľub bez objektu `Error`, sa rozoznať nedá | `e2e/autorepair.spec.ts` so skutočným rozšírením | `9c06c38` |
+| Šírka chatu sa v plnom Chrome nedala potiahnuť myšou | opravené, test predtým zlyhal 4 zo 4, Chrome na Macu NEOVERENÝ | `e2e/comfort.spec.ts` 5 z 5 v plnom Chromiu | `ed0f87b` |
+| Audit na Macu: 11 zlyhaní v systémovom Chrome. Skript Playwrightu zo `serviceWorkers: 'block'` padal v náhľade a kontrola ho pripísala appke | opravené v testoch, CI púšťa kontajner v plnom Chromiu | tých 11 testov 3× po sebe v plnom Chromiu bez chyby | `954c7a2` |
+| Obmedzovač podľa IP prechádza celú mapu | nemení sa: 0,6 ms na požiadavku pri 8 000 adresách za minútu | jednorazové meranie | |
 
 ## Rozhodnutia a zistenia
 

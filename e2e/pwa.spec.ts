@@ -3,7 +3,6 @@ import { generate, open, state, user } from './support/app.ts';
 import { serveBuiltApp, type BuiltApp } from './support/built.ts';
 
 test.describe.configure({ mode: 'serial' });
-test.use({ serviceWorkers: 'allow' });
 
 let app: BuiltApp;
 test.beforeAll(async () => {
@@ -25,7 +24,7 @@ async function slowDown(page: Page) {
 }
 
 test('F7: signing in is ready within two seconds on a slow phone and nothing jumps', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   const loaded: string[] = [];
   let bytes = 0;
@@ -62,7 +61,7 @@ const kept = (page: Page) =>
   });
 
 test('F7: after the first visit the app opens without the internet, with the work and its fonts', async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: app.url, serviceWorkers: 'allow', viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ baseURL: app.url, viewport: { width: 390, height: 844 } });
   const first = await context.newPage();
   await open(first, user('offline'));
   await generate(first, 'Zoznam úloh');
@@ -89,7 +88,7 @@ test('F7: after the first visit the app opens without the internet, with the wor
 });
 
 test('F7: a new version waits for the work and for the person, and leaves other tabs alone', async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: app.url, serviceWorkers: 'allow' });
+  const context = await browser.newContext({ baseURL: app.url });
   const page = await context.newPage();
   await open(page, user('update'));
   await generate(page, 'Zoznam úloh');
@@ -158,7 +157,6 @@ test('F7: a new version waits for the work and for the person, and leaves other 
 test('F7: installing is offered once, after the first app, with steps for the device', async ({ browser }) => {
   const context = await browser.newContext({
     baseURL: app.url,
-    serviceWorkers: 'block',
     viewport: { width: 390, height: 844 },
     userAgent:
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',

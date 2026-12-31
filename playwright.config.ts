@@ -8,7 +8,8 @@ export default defineConfig({
   timeout: 60_000,
   fullyParallel: true,
   workers: 3,
-  use: { baseURL, serviceWorkers: 'block' },
+  // The default is a stripped down Chromium. E2E_CHANNEL=chromium is the whole one, `chrome` the installed one.
+  use: { baseURL, serviceWorkers: 'allow', channel: process.env.E2E_CHANNEL },
   webServer: [
     {
       // Firebase emulators need Java 11 or newer.
