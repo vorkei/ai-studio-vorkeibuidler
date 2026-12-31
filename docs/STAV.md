@@ -103,6 +103,7 @@ Osem nových testov (F2.4, F2.6, F2.7, F2.8, F2.10) na starom klientovi `11bfb13
 | Šírka chatu sa v plnom Chrome nedala potiahnuť myšou | opravené, test predtým zlyhal 4 zo 4, Chrome na Macu NEOVERENÝ | `e2e/comfort.spec.ts` 5 z 5 v plnom Chromiu | `ed0f87b` |
 | Audit na Macu: 11 zlyhaní v systémovom Chrome. Skript Playwrightu zo `serviceWorkers: 'block'` padal v náhľade a kontrola ho pripísala appke | opravené v testoch, CI púšťa kontajner v plnom Chromiu | tých 11 testov 3× po sebe v plnom Chromiu bez chyby | `954c7a2` |
 | Obmedzovač podľa IP prechádza celú mapu | nemení sa: 0,6 ms na požiadavku pri 8 000 adresách za minútu | jednorazové meranie | |
+| Kontrola náhľadu sa raz zasekla na 15 s a dobrú appku označila za zamrznutú, v appke by to spustilo platenú opravu (CI, `container`, commit `f2875de`) | opravené, za zamrznutú platí až po dvoch neúspechoch; test predtým zlyhal. Prečo sa prehliadač na GitHube zasekol, je NEOVERENÉ: tu sa to nezopakovalo ani raz z 5 251 kontrol | `e2e/autorepair.spec.ts` 9 z 9 | `28273ae` |
 
 ## Rozhodnutia a zistenia
 
