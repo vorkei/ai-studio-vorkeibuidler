@@ -18,17 +18,24 @@ const fine = { complete: true, errors: [], layout: [], action: null, lost: [], a
 for (const evalCase of CASES) {
   const app = REFERENCE_APPS[evalCase.id];
 
-  test(`F5 eval ${evalCase.id}: a working app passes, a broken one does not`, async () => {
+  const refuses = async ([from, to]: [string, string]) => {
     const first = app.build(false);
-    expect(await lab.measure(evalCase, 'create', first, null)).toEqual(fine);
-    for (const [from, to] of [app.spoil, ...(app.alsoSpoil ?? [])]) {
-      const broken = first.replace(from, () => to);
-      expect(broken).not.toBe(first);
-      const result = await lab.measure(evalCase, 'create', broken, null);
-      expect(result.ok, `accepted: ${from} → ${to}`).toBe(false);
-      expect(result.action).toBeTruthy();
-    }
+    const broken = first.replace(from, () => to);
+    expect(broken).not.toBe(first);
+    const result = await lab.measure(evalCase, 'create', broken, null);
+    expect(result.ok, `accepted: ${from} → ${to}`).toBe(false);
+    expect(result.action).toBeTruthy();
+  };
+
+  test(`F5 eval ${evalCase.id}: a working app passes, a broken one does not`, async () => {
+    expect(await lab.measure(evalCase, 'create', app.build(false), null)).toEqual(fine);
+    await refuses(app.spoil);
   });
+
+  // Each one plays the app again in real time, so together they would not fit into the limit of one test.
+  for (const [index, change] of (app.alsoSpoil ?? []).entries()) {
+    test(`F5 eval ${evalCase.id}: broken in another way does not pass (${index + 1})`, () => refuses(change));
+  }
 
   test(`F5 eval ${evalCase.id}: the second edit`, async () => {
     const [first, edited] = [app.build(false), app.build(true)];
