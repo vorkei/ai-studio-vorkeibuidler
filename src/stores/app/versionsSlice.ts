@@ -16,26 +16,28 @@ import type { Snapshot, VersionsSlice, Slice, Store } from './types';
 const nextVersion = (snapshots: Snapshot[]) => Math.max(0, ...snapshots.map(item => item.v)) + 1;
 
 /**
- * Reads the code of a version from the cloud. Null means that the cloud does not have it, undefined
- * that there is nothing to do: no account, another project was opened, or the person knows of the error.
+ * Reads the code of a version from the cloud. Null means that there is nothing to show: no account,
+ * another project was opened, or the person was told why it did not work.
  */
 async function loadBody(
   set: Store['setState'],
   get: Store['getState'],
   id: string,
-): Promise<VersionBody | null | undefined> {
+): Promise<VersionBody | null> {
   const { kind, userId, epoch } = persistenceScope();
   const { projectId } = get();
-  if (kind !== 'account' || !userId) return undefined;
+  if (kind !== 'account' || !userId) return null;
 
   set({ loadingSnapshotBodyId: id });
   try {
     const body = await loadCloudSnapshotBody(userId, projectId, id);
-    return persistenceScope().epoch === epoch && get().projectId === projectId ? body : undefined;
+    if (persistenceScope().epoch !== epoch || get().projectId !== projectId) return null;
+    if (!body) get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
+    return body;
   } catch (err) {
     console.warn('Načítanie tela snímky zlyhalo:', errorKind(err));
     get().toast('Verziu sa nepodarilo načítať z cloudu.', 'warn');
-    return undefined;
+    return null;
   } finally {
     if (get().loadingSnapshotBodyId === id) set({ loadingSnapshotBodyId: null });
   }
@@ -170,7 +172,6 @@ export const createVersionsSlice: Slice<VersionsSlice> = (set, get) => ({
 
     void loadBody(set, get, id).then(body => {
       if (body) applyRestore(body);
-      else if (body === null) get().toast('Obsah tejto verzie sa v cloude nenašiel.', 'warn');
     });
   },
 

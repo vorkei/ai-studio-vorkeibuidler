@@ -130,13 +130,14 @@ export function checkpoint(state: CheckpointSource, includeChanges = false, part
       ? {
           snapshots: state.snapshots.length > 0 ? state.snapshots : undefined,
           messages: state.messages.length > 0
-            ? state.messages.filter(m => m.done !== false && !m.failed).map(({ id, role, text, done, intent, steps }) => {
+            ? state.messages.filter(m => m.done !== false && !m.failed).map(({ id, role, text, done, seq, intent, steps }) => {
                 const safeSteps = steps && steps.length > 0 ? sanitizeActivitySteps(steps) : [];
                 return {
                   id,
                   role,
                   text,
                   done,
+                  ...(seq !== undefined ? { seq } : {}),
                   ...(intent ? { intent } : {}),
                   ...(safeSteps.length > 0 ? { steps: safeSteps } : {}),
                 };

@@ -4,13 +4,11 @@ import { fuzzyFilterItems } from '../features/editor/fuzzy';
 import { formatRelativeTime } from '../lib/utils';
 import type { FirestoreCursor } from '../services/persistence/cloudStore';
 import {
-  clearCurrentAccountData,
   loadProjects,
   persistenceScope,
   type StoredProject,
 } from '../services/persistence/db';
 import {
-  clearAllRecoveryForCurrentScope,
   listRecoveryEntriesForCurrentScope,
   type Recovery,
 } from '../services/persistence/recovery';
@@ -18,6 +16,7 @@ import {
   listDeletedElsewhere,
   loadAccountProjects,
   removeLocalProject,
+  wipeLocalCopies,
 } from '../services/persistence/projectStore';
 import { PROJECTS_PATH } from '../lib/navigation';
 import { openLocalWorkspace } from '../services/projects/workspace';
@@ -126,8 +125,7 @@ export function ProjectLibrary({ onClose }: ProjectLibraryProps) {
   };
 
   const handleWipeCurrentAccount = async () => {
-    await clearCurrentAccountData();
-    clearAllRecoveryForCurrentScope();
+    await wipeLocalCopies();
     setConfirmWipe(false);
     useStore.getState().newProject();
     useStore.getState().goHome();
