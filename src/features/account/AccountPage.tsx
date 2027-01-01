@@ -11,39 +11,39 @@ import { LegalDraft } from './LegalDraft';
 const PLACES = [
   {
     name: 'Google Gemini',
-    when: 'Keď pošleš zadanie, chceš plán alebo sa vytvorená appka sama opravuje.',
+    when: 'Keď odošleš zadanie na vytvorenie alebo úpravu, požiadaš o plán alebo spustíš automatickú opravu.',
     sent: [
-      'text zadania, názov projektu a schválený plán',
-      'posledné tri výmeny z rozhovoru a zoznam rozhodnutí projektu',
-      'kód appky, ktorú upravuješ, bez veľkých vložených obrázkov a dát',
-      'obrázky a texty, ktoré priložíš',
-      'popis chyby, ktorú appka v náhľade nahlásila',
+      'text zadania a názov projektu; pri plánovaní aj schválený plán',
+      'kontext z posledných troch výmen rozhovoru a rozhodnutia projektu',
+      'kód aplikácie pri jej úprave; rozsah vynechaných vložených dát: [DOPLNIŤ: potvrdiť pri kontrole dátového toku]',
+      'priložené obrázky a textové úryvky',
+      'popis chyby z náhľadu pri automatickej oprave',
     ],
-    not: 'Tvoje meno, e-mail ani číslo účtu, pokiaľ ich sám nenapíšeš do zadania alebo príloh.',
+    note: 'Profilové údaje z Google účtu sa neposielajú ako samostatné polia. Ak ich uvedieš v zadaní alebo prílohe, môžu byť súčasťou odoslaného obsahu.',
   },
   {
     name: 'Google Firebase',
-    when: 'Stále, keď si prihlásený. Drží tvoj účet a projekty, aby si ich mal na každom zariadení.',
+    when: 'Pri prihlásení a synchronizácii projektov do cloudu.',
     sent: [
-      'e-mail, meno a adresa profilovej fotky z účtu Google',
-      'projekty, rozhovory a všetky verzie s kódom',
+      'identifikátor účtu, e-mail, meno a profilová fotka, ak ju účet Google poskytne',
+      'cloudové projekty, správy a dostupné verzie aplikácií',
       'rozpísaný nápad z domovskej stránky',
-      'čísla vymazaných projektov, aby sa nevrátili z iného zariadenia',
-      'počet dnešných požiadaviek na AI pod označením, z ktorého sa účet nedá prečítať, najviac dva dni',
+      'označenia vymazaných projektov, aby sa neobnovili pri synchronizácii',
+      'technický záznam denného limitu AI pod hashom UID; v aktuálnom kóde jeho platnosť vyprší po 2 dňoch [OVERIŤ pred zverejnením]',
     ],
-    not: 'Obsah príloh v plnej veľkosti. V rozhovore ostane iba ich názov a krátka ukážka.',
+    note: 'Text správy sa ukladá v cloudovom rozhovore a môže obsahovať textový úryvok prílohy. Úplný rozsah ukladania obrázkov a príloh: [DOPLNIŤ: overiť podľa dátového toku].',
   },
   {
     name: 'GitHub',
-    when: 'Iba keď ho pripojíš a sám spustíš export.',
-    sent: ['súbory verzie, ktorú exportuješ', 'názov a popis repozitára, ktorý zadáš'],
-    not: 'Rozhovory a ostatné projekty. Prístup ku GitHubu držíme zašifrovaný najviac 7 dní alebo do odpojenia.',
+    when: 'Keď pripojíš GitHub a potom spustíš export.',
+    sent: ['vybrané súbory projektu', 'názov a popis repozitára, ktorý zadáš'],
+    note: 'Rozhovory a ostatné projekty sa do repozitára neposielajú. Platnosť pripojenia je v aplikácii nastavená na 7 dní alebo do odpojenia; fyzické odstránenie záznamu zo serverového úložiska: [DOPLNIŤ: overiť TTL].',
   },
   {
     name: 'Toto zariadenie',
-    when: 'Aby appka fungovala aj bez internetu a nič sa nestratilo.',
+    when: 'Projekty, rozpísaná práca a nastavenia sa ukladajú aj v prehliadači; časť práce je dostupná bez internetu.',
     sent: ['kópia projektov, rozpísaná práca a nastavenia'],
-    not: 'Z účtu tu nič neostane.',
+    note: 'Pri odhlásení aplikácia vymazáva svoje lokálne účtové údaje. Zálohy a údaje mimo úložísk spravovaných aplikáciou: [DOPLNIŤ: potvrdiť rozsah].',
   },
 ];
 
@@ -64,8 +64,8 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
       const { projects, missing } = await downloadAccountData((done, all) => setProgress(`Projekt ${done + 1} z ${all}…`));
       setResult(
         missing.length === 0
-          ? { tone: 'ok', text: `Hotovo. V súbore ZIP sú všetky údaje, počet projektov: ${projects}.` }
-          : { tone: 'warn', text: `Súbor je stiahnutý, ale obsah týchto verzií sa nenašiel: ${missing.join(', ')}.` },
+          ? { tone: 'ok', text: `Export je pripravený. Počet zahrnutých projektov: ${projects}.` }
+          : { tone: 'warn', text: `Export je stiahnutý, ale nepodarilo sa načítať tieto verzie: ${missing.join(', ')}.` },
       );
     } catch (err) {
       console.warn('Export údajov zlyhal:', errorKind(err));
@@ -100,8 +100,8 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
           </h2>
           <Card className="p-4 sm:p-6 flex flex-col items-start gap-4">
             <p className="text-ui text-muted">
-              Stiahneš si všetky projekty s každou verziou, rozhovory, rozpísané nápady a údaje o účte. Appky sa dajú otvoriť aj bez
-              VORKEI, záznamy sú v súbore <span className="font-mono">udaje.json</span>.
+              Stiahneš si export dostupných údajov o účte, projektoch, rozhovoroch a verziách. Ak sa niektorú verziu nepodarí
+              načítať, aplikácia to oznámi. ZIP obsahuje aj súbor <span className="font-mono">udaje.json</span>.
             </p>
             <Button
               icon={<Download className="w-4 h-4" aria-hidden="true" />}
@@ -109,7 +109,7 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
               disabled={!online || progress !== null}
               onClick={() => void download()}
             >
-              Stiahnuť všetky údaje
+              Stiahnuť export údajov
             </Button>
             <p role="status" className="text-ui text-muted empty:hidden">
               {progress}
@@ -125,12 +125,15 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
         <section className="space-y-4" aria-labelledby="account-places">
           <div className="space-y-1">
             <h2 id="account-places" className="text-body font-semibold">
-              Čo kam odchádza
+              Kam sa údaje ukladajú alebo odosielajú
             </h2>
-            <p className="text-ui text-muted">Nič iné z tvojej práce VORKEI nikam neposiela.</p>
+            <p className="text-ui text-muted">
+              Technický prehľad podľa aktuálnej implementácie. Úplnosť zoznamu, podmienky poskytovateľov, lehoty a prenosy treba
+              potvrdiť pred zverejnením zásad ochrany údajov.
+            </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            {PLACES.map(({ name, when, sent, not }) => (
+            {PLACES.map(({ name, when, sent, note }) => (
               <Card key={name} className="p-4 sm:p-6 space-y-3 text-ui">
                 <h3 className="text-body font-semibold">{name}</h3>
                 <p className="text-muted">{when}</p>
@@ -140,7 +143,8 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
                   ))}
                 </ul>
                 <p className="text-muted">
-                  <strong className="font-semibold text-ink">{name === 'Toto zariadenie' ? 'Po odhlásení:' : 'Neodchádza:'}</strong> {not}
+                  <strong className="font-semibold text-ink">{name === 'Toto zariadenie' ? 'Pri odhlásení:' : 'Poznámka:'}</strong>{' '}
+                  {note}
                 </p>
               </Card>
             ))}
@@ -155,8 +159,8 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
           </h2>
           <Card className="p-4 sm:p-6 space-y-4">
             <p className="text-ui text-muted">
-              Natrvalo zmaže účet VORKEI, všetky projekty, verzie a rozhovory v cloude aj v tomto prehliadači a odpojí GitHub.
-              Repozitáre na GitHube a tvoj účet Google ostanú bez zmeny.
+              Po potvrdení aplikácia spustí odstránenie účtu VORKEI, cloudových projektov a lokálnej kópie v tomto prehliadači a
+              odpojí GitHub. Tvoj účet Google ani existujúce repozitáre na GitHube sa tým nezmažú.
             </p>
             <Button
               variant="danger"
@@ -173,8 +177,8 @@ export function AccountPage({ account }: { account: ActiveAccountInfo }) {
       <Dialog
         open={asking}
         onClose={closeDialog}
-        title="Natrvalo zmazať účet?"
-        description="Nedá sa to vrátiť a nikto ti údaje neobnoví. Ak ich chceš, najprv si ich stiahni."
+        title="Zmazať účet?"
+        description="Aplikácia nemá možnosť obnoviť údaje, ktoré úspešne odstráni. Ak si ich chceš ponechať, najprv si stiahni export."
         width="sm"
         footer={
           <>

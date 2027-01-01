@@ -50,6 +50,36 @@ export async function runApiTests() {
     assert.ok(!outputMode('code', false, false, markers).includes('ODPOVEĎ'));
   });
 
+  suite.test('generation instructions do not invent facts or present legal copy as approved', () => {
+    const instructions = [
+      systemInstructionFor('plan', false, false),
+      systemInstructionFor('code', false, false),
+      systemInstructionFor('code', true, false),
+    ];
+    for (const instruction of instructions) {
+      assert.ok(instruction.includes('[DOPLNIŤ: konkrétny údaj]'));
+      assert.ok(instruction.includes('právne texty'));
+      assert.ok(instruction.includes('odbornú kontrolu'));
+    }
+    assert.ok(instructions[0].includes('nie pre chýbajúce fakty'));
+    assert.ok(instructions[1].includes('ukážkové'));
+  });
+
+  suite.test('complete navigation instructions apply to creation and edits, not plans or automatic repairs', () => {
+    for (const instruction of [
+      systemInstructionFor('code', false, false),
+      systemInstructionFor('code', true, false),
+      systemInstructionFor('auto', true, false),
+    ]) {
+      assert.ok(instruction.includes('ÚPLNOSŤ OBRAZOVIEK A NAVIGÁCIE'));
+      assert.ok(instruction.includes('zobraz zrozumiteľný prázdny stav'));
+      assert.ok(instruction.includes('Nepredstieraj úspech operácie'));
+      assert.ok(instruction.includes('zachovaj nesúvisiace funkcie a obsah'));
+    }
+    assert.ok(!systemInstructionFor('plan', true, false).includes('ÚPLNOSŤ OBRAZOVIEK A NAVIGÁCIE'));
+    assert.ok(!systemInstructionFor('code', true, true).includes('ÚPLNOSŤ OBRAZOVIEK A NAVIGÁCIE'));
+  });
+
   suite.test('POST /api/generate refuses callers without a valid Firebase ID token', async () => {
     const project = 'vorkei-test';
     const mine = await generateKeyPair('RS256');

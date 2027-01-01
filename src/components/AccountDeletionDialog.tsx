@@ -20,7 +20,7 @@ export function AccountDeletionDialog() {
       open={step === 'failed'}
       onClose={close}
       title="Zmazanie sa nedokončilo"
-      description="Účet ešte existuje a časť údajov už môže byť zmazaná. Skontroluj pripojenie a skús to znova, mazanie bude pokračovať."
+      description="Účet ešte existuje a časť údajov už môže byť zmazaná. Skontroluj pripojenie a skús to znova; aplikácia bude v mazaní pokračovať."
       width="sm"
       footer={
         <>

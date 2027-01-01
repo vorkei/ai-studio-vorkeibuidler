@@ -60,13 +60,13 @@ export function LoginScreen({ legacyDraftRemoved = false, onStart }: LoginScreen
               Prihlás sa do svojho pracoviska
             </h1>
             <p className="text-body text-muted">
-              Opíš nápad vlastnými slovami a o chvíľu si vyskúšaš hotovú aplikáciu.
+              Opíš nápad vlastnými slovami a vytvor prvú verziu, ktorú si môžeš prezrieť a ďalej upravovať.
             </p>
           </div>
 
           {legacyDraftRemoved && (
             <Notice tone="ok" role="status">
-              Staré nechránené koncepty z prehliadača boli bezpečne odstránené.
+              Staré koncepty z prehliadača boli odstránené.
             </Notice>
           )}
           {!online && (
@@ -91,7 +91,7 @@ export function LoginScreen({ legacyDraftRemoved = false, onStart }: LoginScreen
           >
             {busy ? 'Overujem účet…' : 'Pokračovať cez Google'}
           </Button>
-          <p className="text-ui text-dim">Tvoje projekty vidíš iba ty.</p>
+          <p className="text-ui text-dim">Po prihlásení sa tvoje projekty synchronizujú s účtom.</p>
         </div>
 
         <figure className="rounded-xl border border-line-strong bg-surface overflow-hidden">
